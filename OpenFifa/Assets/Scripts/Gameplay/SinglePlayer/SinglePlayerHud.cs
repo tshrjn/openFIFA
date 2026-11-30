@@ -273,6 +273,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             Panel(new Rect(0, 0, w, h), new Color(0f, 0f, 0f, 0.6f));
             GUI.Label(new Rect(0, h * 0.3f, w, 50), "Paused", _title);
             if (GUI.Button(new Rect(w * 0.5f - 110, h * 0.45f, 220, 50), "Resume", _button)) _c.Session.Resume();
+            if (GUI.Button(new Rect(w * 0.5f - 110, h * 0.45f + 62, 220, 44), SinglePlayerFeedback.ButtonLabel, _button))
+                SinglePlayerFeedback.Open(_c);
         }
 
         /// <summary>Result plus the way out: Rematch (same clubs and level, new seed), change teams/difficulty, quit to menu.</summary>
@@ -311,7 +313,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
             {
                 _c.QuitToMenu();
                 _pick = _c.Level;
+                return;
             }
+            if (GUI.Button(new Rect(w * 0.5f - 110, y + bh + 16f, 220, 44), SinglePlayerFeedback.ButtonLabel, _button))
+                SinglePlayerFeedback.Open(_c);
         }
     }
 }
