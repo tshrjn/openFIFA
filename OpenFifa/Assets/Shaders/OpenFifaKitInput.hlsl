@@ -35,8 +35,15 @@ CBUFFER_START(UnityPerMaterial)
     float _BodyEdgeSoftness; // skinned mode: extra edge blur in limb-parameter / metre units
     half _SkinWrap;
     half4 _HairColor;
-    float4 _HeadStyle;       // x hair style (0 bald, 1 buzz, 2 short), y facial hair (0 none, 1 stubble, 2 beard, 3 goatee), z hairline offset, w eye tone
-    float4 _HeadParams;      // kit-space head centre y, centre z, half width, half depth          // wrap-diffuse amount on skin (soft subsurface-like terminator)
+    float4 _HeadStyle;       // x hair style (0..7), y facial hair (0 none, 1 stubble, 2 beard, 3 goatee, 4 moustache), z hairline offset, w eye tone
+    float4 _HeadParams;      // kit-space head centre y, centre z, half width, half depth
+
+    // Face and skin maps (Athlete mode when _UseFaceMaps > 0.5)
+    float _UseFaceMaps;
+    half4 _IrisColor;
+    half _SkinPoreScale;
+    half _SkinSweat;
+    float _FacialHairStyle;
 
     // Name / number print
     half4 _NumberColor;
@@ -78,5 +85,8 @@ TEXTURE2D(_SponsorTex);     SAMPLER(sampler_SponsorTex);
 TEXTURE2D(_KitAlbedo);      SAMPLER(sampler_KitAlbedo);
 TEXTURE2D(_KitNormal);      SAMPLER(sampler_KitNormal);
 TEXTURE2D(_KitMask);        SAMPLER(sampler_KitMask);
+TEXTURE2D(_FaceAOData);     SAMPLER(sampler_FaceAOData);
+TEXTURE2D(_FaceNormalMap);  SAMPLER(sampler_FaceNormalMap);
+TEXTURE2D(_SkinSSSLut);     SAMPLER(sampler_SkinSSSLut);
 
 #endif // OPENFIFA_KIT_INPUT_INCLUDED

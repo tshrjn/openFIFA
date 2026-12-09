@@ -134,7 +134,7 @@ void KitForwardFragment(
         tangentWS = normalize(tangentWS - geomNormalWS * dot(geomNormalWS, tangentWS));
         bitangentWS = cross(geomNormalWS, tangentWS);
     }
-    else if (kit.isSkinned > 0.5)
+    else if (kit.isSkinned > 0.5 && (_UseFaceMaps < 0.5 || surf.skinMask <= 0.5))
     {
         // Knit runs around the body: horizontal tangent from the world normal (no reliance on mesh UVs).
         float3 t = cross(float3(0.0, 1.0, 0.0), geomNormalWS);
@@ -148,6 +148,14 @@ void KitForwardFragment(
     }
     half3x3 tangentToWorld = half3x3(tangentWS, bitangentWS, geomNormalWS);
     float3 normalWS = TransformTangentToWorld(surf.normalTS, tangentToWorld);
+    if (_UseFaceMaps > 0.5 && surf.skinMask > 0.001)
+    {
+        // Athlete face/skin pore normal uses the real tangentOS & UV0 TBN frame.
+        float3 meshT = normalize(input.tangentWS.xyz);
+        float3 meshB = input.tangentWS.w * cross(geomNormalWS, meshT);
+        float3 skinNWS = TransformTangentToWorld(surf.skinNormalTS, half3x3(meshT, meshB, geomNormalWS));
+        normalWS = normalize(lerp(normalWS, skinNWS, surf.skinMask));
+    }
     normalWS = KitPerturbNormalByHeight(normalize(normalWS), input.positionWS, surf.printHeight);
     normalWS = NormalizeNormalPerPixel(normalWS);
 
@@ -188,29 +196,53 @@ void KitForwardFragment(
 
     half4 color = UniversalFragmentPBR(inputData, surfaceData);
 
-    // --- Skin: wrap diffuse (light bleeding past the terminator, warm tint), a cheap subsurface look ---
-    if (surf.skinMask > 0.001 && _SkinWrap > 0.001)
+    // --- Skin shading: Penner Pre-Integrated SSS LUT when _UseFaceMaps > 0.5, else legacy wrap ---
+    if (surf.skinMask > 0.001)
     {
         Light skinLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
-        half ndl = dot(inputData.normalWS, skinLight.direction);
-        half wrapD = saturate((ndl + _SkinWrap) / (1.0 + _SkinWrap));
-        half extra = max(wrapD - saturate(ndl), 0.0);
-        half3 lightCol = skinLight.color * skinLight.distanceAttenuation * lerp(0.6, 1.0, skinLight.shadowAttenuation);
-        color.rgb += surf.albedo * lightCol * extra * half3(1.0, 0.62, 0.5) * surf.skinMask;
+        if (_UseFaceMaps > 0.5)
+        {
+            half ndl = dot(inputData.normalWS, skinLight.direction);
+            half ndlSat = saturate(ndl);
+            float curv = saturate(length(fwidth(geomNormalWS)) / max(length(fwidth(input.positionWS)), 1e-4) * 0.015);
+            half3 sssIrradiance = SAMPLE_TEXTURE2D(_SkinSSSLut, sampler_SkinSSSLut, float2(saturate(ndl * 0.5 + 0.5), curv)).rgb;
+            // Subtract Lambert diffuse already accumulated by UniversalFragmentPBR so energy is conserved.
+            half3 sssDelta = max(sssIrradiance - half3(ndlSat, ndlSat, ndlSat), half3(0.0, 0.0, 0.0));
+            half softShadow = lerp(0.45, 1.0, skinLight.shadowAttenuation);
+            half3 lightCol = skinLight.color * skinLight.distanceAttenuation * softShadow;
+            color.rgb += surf.albedo * lightCol * sssDelta * surf.skinMask;
 
-        // Soft sebum highlight and sky rim: keep forms (brow, nose, cheekbones) readable on deep skin tones
-        // and in shadow, where the albedo alone crushes to a silhouette.
-        half3 V = inputData.viewDirectionWS;
-        half3 H = normalize(skinLight.direction + V);
-        // Deep tones get more sheen and rim (as on real dark skin under floodlights) so facial planes read.
-        // _SkinColor is linear (linear colour space), Y = Rec.709 luminance: deep ~0 for the four lighter tones,
-        // ~0.59 / 0.85 / 1.0 for the three deepest (Y 0.122 / 0.094 / 0.063, KitSkinTones).
-        half deep = 1.0 - smoothstep(0.06, 0.20, dot(_SkinColor.rgb, half3(0.2126, 0.7152, 0.0722)));
-        half spec = pow(saturate(dot(inputData.normalWS, H)), 28.0) * lerp(0.10, 0.22, deep) * saturate(ndl * 4.0);
-        half fres = pow(1.0 - saturate(dot(inputData.normalWS, V)), 3.0);
-        half3 specLight = skinLight.color * skinLight.distanceAttenuation * skinLight.shadowAttenuation;
-        half3 skinAdd = specLight * spec + inputData.bakedGI * surf.occlusion * (0.30 * surf.albedo + lerp(0.05, 0.14, deep) * fres);
-        color.rgb += skinAdd * surf.skinMask;
+            // Subtle warm back-scattering through ears & nasal wings under strong backlight.
+            half3 V = inputData.viewDirectionWS;
+            half backScatter = pow(saturate(dot(V, -skinLight.direction + inputData.normalWS * 0.35)), 3.0) * saturate(0.25 + curv);
+            color.rgb += surf.albedo * skinLight.color * skinLight.distanceAttenuation * half3(1.0, 0.34, 0.18) * (backScatter * 0.35 * surf.skinMask);
+
+            // Dynamic sweat micro-sheen lobe (energy-weighted GGX-like tight pore glints, only when _SkinSweat > 0).
+            if (_SkinSweat > 0.01)
+            {
+                half3 H = SafeNormalize(skinLight.direction + V);
+                half ndh = saturate(dot(inputData.normalWS, H));
+                half sweatSpec = pow(ndh, 64.0) * 0.25 * _SkinSweat * saturate(ndl * 4.0);
+                color.rgb += skinLight.color * skinLight.distanceAttenuation * skinLight.shadowAttenuation * sweatSpec * surf.skinMask;
+            }
+        }
+        else if (_SkinWrap > 0.001)
+        {
+            half ndl = dot(inputData.normalWS, skinLight.direction);
+            half wrapD = saturate((ndl + _SkinWrap) / (1.0 + _SkinWrap));
+            half extra = max(wrapD - saturate(ndl), 0.0);
+            half3 lightCol = skinLight.color * skinLight.distanceAttenuation * lerp(0.6, 1.0, skinLight.shadowAttenuation);
+            color.rgb += surf.albedo * lightCol * extra * half3(1.0, 0.62, 0.5) * surf.skinMask;
+
+            half3 V = inputData.viewDirectionWS;
+            half3 H = normalize(skinLight.direction + V);
+            half deep = 1.0 - smoothstep(0.06, 0.20, dot(_SkinColor.rgb, half3(0.2126, 0.7152, 0.0722)));
+            half spec = pow(saturate(dot(inputData.normalWS, H)), 28.0) * lerp(0.10, 0.22, deep) * saturate(ndl * 4.0);
+            half fres = pow(1.0 - saturate(dot(inputData.normalWS, V)), 3.0);
+            half3 specLight = skinLight.color * skinLight.distanceAttenuation * skinLight.shadowAttenuation;
+            half3 skinAdd = specLight * spec + inputData.bakedGI * surf.occlusion * (0.30 * surf.albedo + lerp(0.05, 0.14, deep) * fres);
+            color.rgb += skinAdd * surf.skinMask;
+        }
     }
 
     // --- Sheen: soft grazing highlight of polyester knit -----------------------------------
