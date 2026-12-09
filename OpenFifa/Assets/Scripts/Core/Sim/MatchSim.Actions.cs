@@ -428,6 +428,8 @@ namespace OpenFifa.Core
                 _s.PassLive = false;
                 if (p.Team == SimTeam.Home) _s.HomeShots++; else _s.AwayShots++;
                 Emit(MatchEventType.Shot, id, -1, p.Team, bp, speed, xg, (int)grade, act, style);
+                if (grade != TimedFinishGrade.None)
+                    Emit(MatchEventType.TimedFinish, id, -1, p.Team, bp, speed, xg, (int)grade, act, style);
             }
             else
             {

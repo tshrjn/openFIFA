@@ -640,6 +640,22 @@ namespace OpenFifa.Core
                 if (slot.Input != null) SeatRestartGuard.Apply(Sim, slot.ControlledId, CameraYaw, ref ci);
                 slot.LastControlIntent = ci;
                 if (ci.Tactic != TacticCommand.None) ApplyQuickTactic(ci.Tactic, slot.Team);
+                if (ci.TriggerRun)
+                    AI.World.Directives[(int)slot.Team].RequestRun(-1, SimVec3.Zero, false, AI.World.Time + TeammateCallResolver.RunSeconds);
+                if (ci.CallShort && slot.ControlledId >= 0)
+                {
+                    var cp = Sim.State.Players[slot.ControlledId].Position;
+                    float sign = Sim.AttackSign(slot.Team);
+                    float targetZ = SimMath.Clamp(cp.Z - sign * 6.5f, -Sim.Config.Pitch.HalfLength + 2f, Sim.Config.Pitch.HalfLength - 2f);
+                    AI.World.Directives[(int)slot.Team].RequestRun(-1, new SimVec3(cp.X * 0.8f, 0f, targetZ), true, AI.World.Time + 2.0f);
+                }
+                if (ci.PassAndGo && ci.Action == ControlAction.Pass && slot.ControlledId >= 0)
+                {
+                    var cp = Sim.State.Players[slot.ControlledId].Position;
+                    float sign = Sim.AttackSign(slot.Team);
+                    float targetZ = SimMath.Clamp(cp.Z + sign * 16f, -Sim.Config.Pitch.HalfLength + 2f, Sim.Config.Pitch.HalfLength - 2f);
+                    AI.World.Directives[(int)slot.Team].RequestRun(slot.ControlledId, new SimVec3(cp.X, 0f, targetZ), true, AI.World.Time + TeammateCallResolver.RunSeconds);
+                }
                 if (k < _slotIntents.Length) _slotIntents[k] = ci;
             }
 
@@ -719,6 +735,11 @@ namespace OpenFifa.Core
                 var slot = HumanSlots[k];
                 int controlled = slot.ControlledId;
                 if ((slot.LastControlIntent.Held & ControlHeld.TeammatePress) != 0) ApplyTeammatePress(slot.Team, humanMask);
+                if ((slot.LastControlIntent.KeeperRush || (slot.LastControlIntent.Held & ControlHeld.KeeperRush) != 0) &&
+                    Sim.State.Phase == SimMatchPhase.InPlay)
+                {
+                    ApplyKeeperRush(slot.Team, humanMask);
+                }
                 if (controlled >= 0 && slot.Input != null)
                 {
                     _intents[controlled] = HumanControlAdapter.ToIntent(slot.LastControlIntent, CameraYaw, Sim, controlled,
@@ -804,6 +825,18 @@ namespace OpenFifa.Core
             if (to.SqrMagnitude < 1e-4f) return;
             _intents[best] = PlayerIntent.MoveOnly(to.Normalized, true);
             if (to.Magnitude < 1.6f) { _intents[best].Action = IntentAction.Jockey; }
+        }
+
+        /// <summary>Held GK rush: sends the user team's goalkeeper out toward the ball.</summary>
+        private void ApplyKeeperRush(SimTeam team, long humanMask)
+        {
+            var s = Sim.State;
+            int keeperId = MatchSim.KeeperId(team);
+            if ((humanMask & (1L << keeperId)) != 0 || s.Players[keeperId].SentOff) return;
+            if (s.Owner >= 0 && MatchSim.TeamOf(s.Owner) == team) return;
+            SimVec3 to = (s.Ball.Position - s.Players[keeperId].Position).Flat;
+            if (to.SqrMagnitude < 1e-4f) return;
+            _intents[keeperId] = PlayerIntent.MoveOnly(to.Normalized, true);
         }
     }
 }
