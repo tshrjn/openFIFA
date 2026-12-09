@@ -20,6 +20,10 @@ namespace OpenFifa.Core
     {
         private readonly MatchSimConfig _cfg;
         private readonly MatchSetup _setup;
+        private readonly SimPlayerAttributes[] _starterHome = new SimPlayerAttributes[MatchSetup.PlayersPerTeam];
+        private readonly SimPlayerAttributes[] _starterAway = new SimPlayerAttributes[MatchSetup.PlayersPerTeam];
+        private readonly SimPlayerAttributes[] _homeBench;
+        private readonly SimPlayerAttributes[] _awayBench;
         private readonly List<MatchEvent> _events = new List<MatchEvent>(32);
         private readonly float[] _scratchCoords = new float[MatchSetup.PlayersPerTeam];
         private readonly int[] _scratchContacts = new int[MatchSimState.PlayerCount];
@@ -31,6 +35,14 @@ namespace OpenFifa.Core
             _setup = setup ?? throw new ArgumentNullException(nameof(setup));
             if (setup.Home.Length != MatchSetup.PlayersPerTeam || setup.Away.Length != MatchSetup.PlayersPerTeam)
                 throw new ArgumentException("Each squad needs exactly 11 players.");
+
+            for (int i = 0; i < MatchSetup.PlayersPerTeam; i++)
+            {
+                _starterHome[i] = setup.Home[i];
+                _starterAway[i] = setup.Away[i];
+            }
+            _homeBench = CopyBench(setup.HomeBench);
+            _awayBench = CopyBench(setup.AwayBench);
 
             _s = new MatchSimState { Rng = new SimRng(setup.Seed) };
             for (int i = 0; i < MatchSimState.PlayerCount; i++)
@@ -48,6 +60,15 @@ namespace OpenFifa.Core
             BeginKickOff(setup.FirstKickOff);
         }
 
+        private static SimPlayerAttributes[] CopyBench(SimPlayerAttributes[] src)
+        {
+            if (src == null || src.Length == 0) return Array.Empty<SimPlayerAttributes>();
+            int n = src.Length > MatchSetup.MaxBenchPlayers ? MatchSetup.MaxBenchPlayers : src.Length;
+            var dst = new SimPlayerAttributes[n];
+            for (int i = 0; i < n; i++) dst[i] = src[i]?.Clone();
+            return dst;
+        }
+
         public MatchSimConfig Config => _cfg;
         public MatchSetup Setup => _setup;
 
@@ -60,6 +81,8 @@ namespace OpenFifa.Core
         public int Tick => _s.Tick;
         public SimMatchPhase Phase => _s.Phase;
         public float Dt => _cfg.Dt;
+        public int AddedTimeMinutes => _s.AddedTimeMinutes;
+        public float AddedTimeSeconds => _cfg.EnableStoppageTime ? _s.AddedTimeMinutes * (_cfg.HalfDurationSeconds / 45f) : 0f;
 
         public static SimTeam TeamOf(int id) => id < MatchSetup.PlayersPerTeam ? SimTeam.Home : SimTeam.Away;
         public static SimTeam Opponent(SimTeam t) => t == SimTeam.Home ? SimTeam.Away : (t == SimTeam.Away ? SimTeam.Home : SimTeam.None);
@@ -68,6 +91,47 @@ namespace OpenFifa.Core
 
         public SimPlayerAttributes AttributesOf(int id) =>
             id < MatchSetup.PlayersPerTeam ? _setup.Home[id] : _setup.Away[id - MatchSetup.PlayersPerTeam];
+
+        public SimPlayerAttributes[] GetBenchPlayers(int team)
+        {
+            if (team != 0 && team != 1) return Array.Empty<SimPlayerAttributes>();
+            var src = team == 0 ? _homeBench : _awayBench;
+            if (src.Length == 0) return Array.Empty<SimPlayerAttributes>();
+            var copy = new SimPlayerAttributes[src.Length];
+            for (int i = 0; i < src.Length; i++) copy[i] = src[i]?.Clone();
+            return copy;
+        }
+
+        public SimPlayerAttributes[] GetBenchPlayers(SimTeam team) =>
+            GetBenchPlayers(team == SimTeam.Home ? 0 : (team == SimTeam.Away ? 1 : -1));
+
+        public int SubsUsed(int team) => team == 0 ? _s.HomeSubsUsed : (team == 1 ? _s.AwaySubsUsed : 0);
+
+        public int SubsUsed(SimTeam team) => SubsUsed(team == SimTeam.Home ? 0 : (team == SimTeam.Away ? 1 : -1));
+
+        public bool IsBenchUsed(int team, int benchIndex)
+        {
+            if (team != 0 && team != 1) return false;
+            var bench = team == 0 ? _homeBench : _awayBench;
+            if (benchIndex < 0 || benchIndex >= bench.Length) return false;
+            int mask = team == 0 ? _s.HomeBenchUsedMask : _s.AwayBenchUsedMask;
+            return (mask & (1 << benchIndex)) != 0;
+        }
+
+        public bool CanSubstitute(int team)
+        {
+            if (team != 0 && team != 1) return false;
+            if (_s.Phase == SimMatchPhase.FullTime) return false;
+            if (SubsUsed(team) >= MatchSetup.MaxSubstitutions) return false;
+            var bench = team == 0 ? _homeBench : _awayBench;
+            int mask = team == 0 ? _s.HomeBenchUsedMask : _s.AwayBenchUsedMask;
+            for (int i = 0; i < bench.Length; i++)
+                if (bench[i] != null && (mask & (1 << i)) == 0) return true;
+            return false;
+        }
+
+        public bool CanSubstitute(SimTeam team) =>
+            CanSubstitute(team == SimTeam.Home ? 0 : (team == SimTeam.Away ? 1 : -1));
 
         /// <summary>+1 if the team attacks the +Z goal in the current half, -1 otherwise.</summary>
         public int AttackSign(SimTeam team)
@@ -88,7 +152,7 @@ namespace OpenFifa.Core
             _s.Tick++;
             if (_s.Phase == SimMatchPhase.HalfTime)
             {
-                if (_s.Tick >= _s.PhaseEndTick) StartSecondHalf();
+                if (!_cfg.HoldAtHalfTime && _s.Tick >= _s.PhaseEndTick) StartSecondHalf();
                 return _events;
             }
 
@@ -122,6 +186,32 @@ namespace OpenFifa.Core
         {
             if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
             _s = snapshot.Clone();
+            for (int s = 0; s < MatchSetup.PlayersPerTeam; s++)
+            {
+                int hb = _s.SlotBenchIndex[s];
+                if (hb >= 0 && hb < _homeBench.Length && _homeBench[hb] != null)
+                {
+                    var attr = _homeBench[hb].Clone();
+                    attr.IsGoalkeeper = s == 0;
+                    _setup.Home[s] = attr;
+                }
+                else
+                {
+                    _setup.Home[s] = _starterHome[s];
+                }
+
+                int ab = _s.SlotBenchIndex[s + MatchSetup.PlayersPerTeam];
+                if (ab >= 0 && ab < _awayBench.Length && _awayBench[ab] != null)
+                {
+                    var attr = _awayBench[ab].Clone();
+                    attr.IsGoalkeeper = s == 0;
+                    _setup.Away[s] = attr;
+                }
+                else
+                {
+                    _setup.Away[s] = _starterAway[s];
+                }
+            }
             _events.Clear();
         }
 
@@ -150,6 +240,8 @@ namespace OpenFifa.Core
             h.Add(_s.ShotLive ? 1 : 0); h.Add(_s.Shooter); h.Add(_s.PenaltyKicker); h.Add(_s.PenaltyKickTick);
             h.Add(_s.IndirectRestartLive ? 1 : 0); h.Add(_s.KickSerial); h.Add(_s.HomeSaveSerial); h.Add(_s.AwaySaveSerial);
             h.Add(_s.HomeShots); h.Add(_s.AwayShots); h.Add(_s.HomePossessionTicks); h.Add(_s.AwayPossessionTicks);
+            h.Add(_s.HalfStoppages); h.Add(_s.HalfGoalsAndCards); h.Add(_s.AddedTimeMinutes);
+            h.Add(_s.HomeSubsUsed); h.Add(_s.AwaySubsUsed); h.Add(_s.HomeBenchUsedMask); h.Add(_s.AwayBenchUsedMask);
             for (int i = 0; i < MatchSimState.PlayerCount; i++)
             {
                 ref SimPlayer p = ref _s.Players[i];
@@ -161,7 +253,7 @@ namespace OpenFifa.Core
                 h.Add((int)p.Skill); h.Add(p.SkillStartTick); h.Add(p.SkillEntryYaw); h.Add(p.SkillExitYaw); h.Add(p.SkillEntryFacing);
                 h.Add(p.SkillEntrySpeed); h.Add(p.SkillBallFrom); h.Add(p.SkillQuality); h.Add(p.WrongFootedUntilTick); h.Add(p.OffBalanceUntilTick);
                 h.Add(p.KnockImmuneUntilTick); h.Add(p.NextSkillTick);
-                h.Add(_s.OffsidePositions[i]); h.Add(_s.OffsideMargins[i]);
+                h.Add(_s.OffsidePositions[i]); h.Add(_s.OffsideMargins[i]); h.Add(_s.SlotBenchIndex[i]);
             }
 
             return h.Value;

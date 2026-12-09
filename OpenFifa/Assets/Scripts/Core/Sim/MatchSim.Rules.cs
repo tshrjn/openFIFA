@@ -37,6 +37,8 @@ namespace OpenFifa.Core
             _s.PendingRestart = type;
             _s.RestartTeam = team;
             _s.RestartSpot = spot;
+            _s.HalfStoppages++;
+            UpdateAddedTime();
             _s.Owner = -1;
             _s.KeeperHolding = false;
             _s.PassLive = false;
@@ -311,6 +313,8 @@ namespace OpenFifa.Core
 
             int assist = !ownGoal && _s.AssistCandidate >= 0 && _s.AssistCandidate != scorer
                          && TeamOf(_s.AssistCandidate) == scoring ? _s.AssistCandidate : -1;
+            _s.HalfGoalsAndCards++;
+            UpdateAddedTime();
             Emit(MatchEventType.Goal, scorer, assist, scoring, _s.Ball.Position, _s.Ball.Velocity.Magnitude, 0f, ownGoal ? 1 : 0);
             AwardRestart(RestartType.KickOff, Opponent(scoring), SimVec3.Zero, _cfg.GoalDelay);
         }
@@ -343,6 +347,11 @@ namespace OpenFifa.Core
                 o.Velocity = SimVec3.Zero;
                 o.Position = new SimVec3(SimMath.Sign(o.Position.X) * (_cfg.Pitch.HalfWidth + 3f), 0f, o.Position.Z);
                 o.ActionState = SimPlayerActionState.Free;
+            }
+            if (card > 0)
+            {
+                _s.HalfGoalsAndCards++;
+                UpdateAddedTime();
             }
 
             SimTeam awarded = Opponent(offTeam);
@@ -434,7 +443,8 @@ namespace OpenFifa.Core
                 && (_s.Ball.Velocity.SqrMagnitude == 0f || _s.Tick > _s.PenaltyKickTick + _cfg.SecondsToTicks(6f)))
                 _s.PenaltyKicker = -1;
 
-            if (_s.Clock < _cfg.HalfDurationSeconds) return;
+            float endClock = _cfg.HalfDurationSeconds + AddedTimeSeconds;
+            if (_s.Clock < endClock) return;
             if (_s.Phase == SimMatchPhase.HalfTime || _s.Phase == SimMatchPhase.FullTime) return;
             // A penalty awarded before the whistle must still be taken, and played out until its outcome.
             if (_s.PendingRestart == RestartType.Penalty || _s.PenaltyKicker >= 0) return;
@@ -457,10 +467,102 @@ namespace OpenFifa.Core
             }
         }
 
+        private void UpdateAddedTime()
+        {
+            _s.AddedTimeMinutes = SimMath.Clamp(1 + (_s.HalfStoppages / 4) + (_s.HalfGoalsAndCards / 2), 1, 5);
+        }
+
+        /// <summary>Leaves <see cref="SimMatchPhase.HalfTime"/> and kicks off the second half (used when <see cref="MatchSimConfig.HoldAtHalfTime"/> is true).</summary>
+        public bool ResumeSecondHalf()
+        {
+            if (_s.Phase != SimMatchPhase.HalfTime) return false;
+            StartSecondHalf();
+            return true;
+        }
+
+        /// <summary>Substitutes an active player on <paramref name="team"/> (0 = Home, 1 = Away) with a bench player.</summary>
+        public bool TrySubstitute(SimTeam team, int onPitchSlot, int benchIndex) =>
+            TrySubstitute(team == SimTeam.Home ? 0 : (team == SimTeam.Away ? 1 : -1), onPitchSlot, benchIndex);
+
+        /// <summary>Substitutes an active player on <paramref name="team"/> (0 = Home, 1 = Away) with a bench player.</summary>
+        public bool TrySubstitute(int team, int onPitchSlot, int benchIndex)
+        {
+            if (team != 0 && team != 1) return false;
+            if (_s.Phase == SimMatchPhase.FullTime) return false;
+            if (onPitchSlot < 0 || onPitchSlot >= MatchSetup.PlayersPerTeam) return false;
+            var bench = team == 0 ? _homeBench : _awayBench;
+            if (bench == null || benchIndex < 0 || benchIndex >= bench.Length) return false;
+            if (bench[benchIndex] == null) return false;
+            int used = team == 0 ? _s.HomeSubsUsed : _s.AwaySubsUsed;
+            if (used >= MatchSetup.MaxSubstitutions) return false;
+            int mask = team == 0 ? _s.HomeBenchUsedMask : _s.AwayBenchUsedMask;
+            if ((mask & (1 << benchIndex)) != 0) return false;
+
+            SimTeam simTeam = team == 0 ? SimTeam.Home : SimTeam.Away;
+            int id = team * MatchSetup.PlayersPerTeam + onPitchSlot;
+            ref SimPlayer p = ref _s.Players[id];
+            if (p.SentOff) return false;
+
+            var incoming = bench[benchIndex].Clone();
+            incoming.IsGoalkeeper = onPitchSlot == 0;
+            if (team == 0) _setup.Home[onPitchSlot] = incoming;
+            else _setup.Away[onPitchSlot] = incoming;
+
+            if (team == 0)
+            {
+                _s.HomeSubsUsed++;
+                _s.HomeBenchUsedMask |= 1 << benchIndex;
+            }
+            else
+            {
+                _s.AwaySubsUsed++;
+                _s.AwayBenchUsedMask |= 1 << benchIndex;
+            }
+            _s.SlotBenchIndex[id] = benchIndex;
+
+            if (_s.Owner == id && _s.Phase == SimMatchPhase.InPlay)
+            {
+                _s.Owner = -1;
+                _s.KeeperHolding = false;
+                _s.PassLive = false;
+                _s.ShotLive = false;
+            }
+
+            p.Stamina = 1.0f;
+            p.ActionState = SimPlayerActionState.Free;
+            p.PendingAction = IntentAction.None;
+            p.PendingPower = 0f;
+            p.PendingAim = SimVec3.Zero;
+            p.PendingTarget = -1;
+            p.PendingStyle = KickStyle.Default;
+            p.ContactTick = 0;
+            p.StateEndTick = 0;
+            p.ControlBlockedUntilTick = 0;
+            p.NextTouchTick = 0;
+            p.Skill = SkillMoveKind.None;
+            p.WrongFootedUntilTick = 0;
+            p.OffBalanceUntilTick = 0;
+            p.KnockImmuneUntilTick = 0;
+            p.NextSkillTick = 0;
+            p.Jockeying = false;
+            p.Shielding = false;
+            p.Sprinting = false;
+            p.YellowCards = 0;
+            p.Velocity = SimVec3.Zero;
+
+            _s.HalfStoppages++;
+            UpdateAddedTime();
+            Emit(MatchEventType.Substitution, id, benchIndex, simTeam, p.Position, detail: onPitchSlot);
+            return true;
+        }
+
         private void StartSecondHalf()
         {
             _s.Half = 2;
             _s.Clock = 0f;
+            _s.HalfStoppages = 0;
+            _s.HalfGoalsAndCards = 0;
+            _s.AddedTimeMinutes = 1;
             _s.PossessionTeam = SimTeam.None;
             for (int i = 0; i < MatchSimState.PlayerCount; i++) _s.Players[i].Stamina = SimMath.Clamp01(_s.Players[i].Stamina + 0.15f);
             _s.Phase = SimMatchPhase.AwaitingRestart;

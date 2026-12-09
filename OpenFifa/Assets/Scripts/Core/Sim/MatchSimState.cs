@@ -89,12 +89,33 @@ namespace OpenFifa.Core
         public int HomePossessionTicks;
         public int AwayPossessionTicks;
 
+        /// <summary>Stoppage / substitution / goal / card counters in the current half, used to compute <see cref="AddedTimeMinutes"/>.</summary>
+        public int HalfStoppages;
+        public int HalfGoalsAndCards;
+        /// <summary>Added stoppage time for the current half (1..5 football minutes).</summary>
+        public int AddedTimeMinutes = 1;
+
+        public int HomeSubsUsed;
+        public int AwaySubsUsed;
+        public int HomeBenchUsedMask;
+        public int AwayBenchUsedMask;
+        /// <summary>Per active player slot (0..21): -1 = starter, 0..6 = bench index currently playing in this slot.</summary>
+        public int[] SlotBenchIndex = NewMinusOneArray();
+
+        private static int[] NewMinusOneArray()
+        {
+            var a = new int[PlayerCount];
+            for (int i = 0; i < PlayerCount; i++) a[i] = -1;
+            return a;
+        }
+
         public MatchSimState Clone()
         {
             var c = (MatchSimState)MemberwiseClone();
             c.Players = (SimPlayer[])Players.Clone();
             c.OffsidePositions = (SimVec3[])OffsidePositions.Clone();
             c.OffsideMargins = (float[])OffsideMargins.Clone();
+            c.SlotBenchIndex = (int[])SlotBenchIndex.Clone();
             c.Rng = Rng?.Clone();
             return c;
         }
