@@ -37,7 +37,7 @@ INTONATIONS = ["neutral", "excited", "question"]
 NAME_TOKEN = "{name}"
 TEAM_TOKEN = "{team}"
 TTS_PUNCT = {"neutral": ".", "excited": "!", "question": "?"}
-VOICE_IDS = {"pbp": "lead", "analyst": "analyst"}
+VOICE_IDS = {"pbp": "lead", "analyst": "analyst", "pa": "pa"}
 
 
 SPELLED = {"ø": "o", "Ø": "o", "ı": "i", "ł": "l", "Ł": "l", "đ": "d", "Đ": "d", "ß": "ss", "æ": "ae", "Æ": "ae",
@@ -111,6 +111,8 @@ def line_clips(bank):
             text, placement, kind = split_name(raw.strip())
             if not text:
                 continue  # bare name call: only the name clip plays
+            if voice == "pa" and placement != "none":
+                raise ValueError("stadium PA lines cannot use {name} or {team}: %r" % raw)
             clips.append({
                 "clipId": "line." + lid,
                 "kind": "line",
@@ -196,7 +198,8 @@ def build(lines_path, roster_paths):
         "schemaVersion": 1,
         "language": bank.get("language", "en"),
         "voices": {"lead": "play-by-play (stock/licensed synthetic voice)",
-                   "analyst": "co-commentator (stock/licensed synthetic voice)"},
+                   "analyst": "co-commentator (stock/licensed synthetic voice)",
+                   "pa": "stadium public-address announcer (stock/licensed synthetic voice)"},
         "audioFormat": {"container": "ogg", "sampleRate": 24000, "channels": 1,
                         "fileName": "<clipId>.ogg", "folder": "StreamingAssets/Commentary/audio/<language>/<voice>/"},
         "stats": {"clips": len(clips),

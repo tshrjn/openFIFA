@@ -21,6 +21,8 @@ namespace OpenFifa.Core
         public const float ProgressiveMetres = 18f;
         /// <summary>Uninterrupted possession for this long is a possession spell (one call per spell).</summary>
         public const float PossessionSpellSeconds = 20f;
+        /// <summary>Shot launch speed (m/s) at or above which the strike is called as a PowerShot.</summary>
+        public const float PowerShotSpeed = 25f;
 
         private readonly MatchSim _sim;
         private readonly string[] _names;
@@ -139,6 +141,9 @@ namespace OpenFifa.Core
                     case MatchEventType.DribbleTouch:
                         TrackDribble(e, now);
                         break;
+                    case MatchEventType.SkillMove:
+                        Add(CommentaryEventType.SkillMove, e, now, e.PlayerId);
+                        break;
                     case MatchEventType.WrongFooted:
                         // Player = the beaten defender, other = the carrier who beat him.
                         if (e.OtherPlayerId >= 0)
@@ -179,7 +184,8 @@ namespace OpenFifa.Core
                         _shotRestart = s.LastKickRestart;
                         var goal = new SimVec3(0f, 0f, _sim.AttackSign(e.Team) * _sim.Config.Pitch.HalfLength);
                         _shotDistance = SimMath.FlatDistance(e.Position, goal);
-                        var st = Add(CommentaryEventType.ShotTaken, e, now, e.PlayerId);
+                        var shotEvt = e.Speed >= PowerShotSpeed ? CommentaryEventType.PowerShot : CommentaryEventType.ShotTaken;
+                        var st = Add(shotEvt, e, now, e.PlayerId);
                         st.ShotQuality = _shotXg;
                         st.DistanceMetres = _shotDistance;
                         break;
@@ -318,6 +324,41 @@ namespace OpenFifa.Core
                 return CommentaryEventType.PossessionSpell;
             }
             return CommentaryEventType.OnTheBall;
+        }
+
+        /// <summary>Creates a <see cref="CommentaryEventType.TacticShift"/> event for runtime tactical adjustments.</summary>
+        public CommentaryEvent EmitTacticShift(SimTeam team, double now, string playerName = null)
+        {
+            var s = _sim.State;
+            int t = team == SimTeam.Away ? 1 : 0;
+            return new CommentaryEvent
+            {
+                Type = CommentaryEventType.TacticShift,
+                Time = now,
+                Minute = Minute(_sim),
+                Team = t,
+                TeamName = _teamNames[t],
+                PlayerName = playerName,
+                HomeScore = s.HomeScore,
+                AwayScore = s.AwayScore,
+            };
+        }
+
+        /// <summary>Creates a <see cref="CommentaryEventType.PreMatchIntro"/> event before kick-off.</summary>
+        public CommentaryEvent EmitPreMatchIntro(double now, SimTeam team = SimTeam.Home)
+        {
+            var s = _sim.State;
+            int t = team == SimTeam.Away ? 1 : 0;
+            return new CommentaryEvent
+            {
+                Type = CommentaryEventType.PreMatchIntro,
+                Time = now,
+                Minute = 0,
+                Team = t,
+                TeamName = _teamNames[t],
+                HomeScore = s.HomeScore,
+                AwayScore = s.AwayScore,
+            };
         }
 
         private CommentaryEvent Add(CommentaryEventType type, in MatchEvent e, double now, int player, int other = -1)

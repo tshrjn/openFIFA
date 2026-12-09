@@ -163,11 +163,11 @@ namespace OpenFifa.Core
             }
         }
 
-        /// <summary>Open-play build-up descriptions (switches, progressive passes, dribbles, pressing, possession spells).</summary>
+        /// <summary>Open-play build-up descriptions (switches, progressive passes, dribbles, skill moves, pressing, possession spells).</summary>
         public static bool IsBuildUpEvent(CommentaryEventType t) =>
             t == CommentaryEventType.SwitchOfPlay || t == CommentaryEventType.ProgressivePass ||
             t == CommentaryEventType.DribblePast || t == CommentaryEventType.PressWon ||
-            t == CommentaryEventType.PossessionSpell;
+            t == CommentaryEventType.PossessionSpell || t == CommentaryEventType.SkillMove;
 
         public static bool IsLivePlayEvent(CommentaryEventType t)
         {
@@ -179,10 +179,65 @@ namespace OpenFifa.Core
                 case CommentaryEventType.ThroughBall:
                 case CommentaryEventType.Tackle:
                 case CommentaryEventType.ShotTaken:
+                case CommentaryEventType.PowerShot:
                     return true;
                 default:
                     return false;
             }
+        }
+
+        /// <summary>Triggers pre-match stadium broadcast commentary before kick-off.</summary>
+        public IReadOnlyList<CommentaryCue> EmitPreMatchIntro(double now, int team = 0, string teamName = null,
+            int homeScore = 0, int awayScore = 0)
+        {
+            return Push(new CommentaryEvent
+            {
+                Type = CommentaryEventType.PreMatchIntro,
+                Time = now,
+                Minute = 0,
+                Team = team == 1 ? 1 : 0,
+                TeamName = teamName,
+                HomeScore = homeScore,
+                AwayScore = awayScore,
+            });
+        }
+
+        /// <summary>Triggers commentary about a tactical mentality or formation shift.</summary>
+        public IReadOnlyList<CommentaryCue> EmitTacticShift(double now, int team = 0, string teamName = null,
+            int minute = 0, int homeScore = 0, int awayScore = 0, string playerName = null)
+        {
+            return Push(new CommentaryEvent
+            {
+                Type = CommentaryEventType.TacticShift,
+                Time = now,
+                Minute = minute,
+                Team = team == 1 ? 1 : 0,
+                TeamName = teamName,
+                PlayerName = playerName,
+                HomeScore = homeScore,
+                AwayScore = awayScore,
+            });
+        }
+
+        /// <summary>
+        /// Picks a non-repeating Stadium PA clip from <paramref name="categoryId"/> (e.g. "pa_goal", "pa_halftime",
+        /// "pa_added_time", "pa_yellow_card", "pa_red_card") without interrupting the broadcast commentary voices.
+        /// </summary>
+        public bool TryPickStadiumPa(string categoryId, double now, out CommentaryClip clip, out double durationSeconds)
+        {
+            clip = null;
+            durationSeconds = 0;
+            var cat = _bank.Find(categoryId);
+            if (cat == null || cat.Voice != CommentaryVoice.StadiumPA) return false;
+            var e = _lull;
+            var line = PickLine(cat, e, CrowdIntensity, now);
+            if (line == null) return false;
+            _categoryLastUsed[cat.Id] = now;
+            _lineLastUsed[line.Id] = now;
+            SessionMemory?.Note(line.Id);
+            clip = new CommentaryClip(line.ClipId, line.Text, CommentaryVoice.StadiumPA, line.Tone, false);
+            durationSeconds = ClipSeconds(CommentaryVoice.StadiumPA, line.ClipId, line.Text, 0.5);
+            return true;
         }
 
         /// <summary>
@@ -571,6 +626,7 @@ namespace OpenFifa.Core
                     break;
                 }
                 case CommentaryEventType.ShotTaken:
+                case CommentaryEventType.PowerShot:
                 case CommentaryEventType.ShotSaved:
                 case CommentaryEventType.ShotWide:
                 case CommentaryEventType.ShotPost:
