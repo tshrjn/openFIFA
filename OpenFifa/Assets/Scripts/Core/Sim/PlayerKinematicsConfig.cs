@@ -13,12 +13,15 @@ namespace OpenFifa.Core
         /// <summary>Jog (no sprint) top speed as a fraction of sprint speed.</summary>
         public float JogFraction = 0.62f;
 
-        /// <summary>Top speed fraction while dribbling: close control and sprint-dribble.</summary>
+        /// <summary>Top speed fraction while dribbling: close control, agile strafe, controlled sprint and full sprint-dribble.</summary>
         public float DribbleJogFraction = 0.55f;
+        public float AgileStrafeFraction = 0.62f;
+        public float DribbleControlledSprintFraction = 0.78f;
         public float DribbleSprintFraction = 0.90f;
 
-        /// <summary>Speed caps for jockeying and shielding (m/s).</summary>
+        /// <summary>Speed caps for jockeying, sprint-jockey fraction of sprint speed, and shielding.</summary>
         public float JockeySpeed = 3.6f;
+        public float SprintJockeyFraction = 0.78f;
         public float ShieldSpeed = 2.6f;
 
         /// <summary>Peak forward acceleration = AccelMin + AccelRange * acceleration (m/s^2).</summary>

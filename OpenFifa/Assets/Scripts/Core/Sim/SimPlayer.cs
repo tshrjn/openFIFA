@@ -71,10 +71,21 @@ namespace OpenFifa.Core
         public int NextSkillTick;
 
         public bool Jockeying;
+        public bool SprintJockeying;
         public bool Shielding;
         public bool Sprinting;
+        public bool ControlledSprinting;
+        public bool AgileStrafing;
         public int YellowCards;
         public bool SentOff;
+
+        /// <summary>Latest movement stick intent (used for directional first touch and agile cuts).</summary>
+        public SimVec3 MoveIntent;
+
+        /// <summary>Wind-up start tick and timed-finishing evaluation state for shots.</summary>
+        public int WindUpStartTick;
+        public TimedFinishGrade TimedFinishGrade;
+        public float TimedFinishProgress;
 
         public bool IsFree => ActionState == SimPlayerActionState.Free;
 

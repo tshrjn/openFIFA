@@ -124,5 +124,49 @@ namespace OpenFifa.Tests.Editor.Sim
             for (int t = 0; t < 600; t++) PlayerKinematics.Step(ref p, a, Cfg, new SimVec3(1f, 0f, 0f), true, 3.6f, SimVec3.Zero, Dt);
             Assert.LessOrEqual(p.Speed, 3.6f + 1e-4f);
         }
+
+        [Test]
+        public void AccelerationCurve_SevenTiers_StrictlyOrderedAtLaunchAndTopSpeed()
+        {
+            SimAccelerationType[] tiers =
+            {
+                SimAccelerationType.Explosive,
+                SimAccelerationType.MostlyExplosive,
+                SimAccelerationType.ControlledExplosive,
+                SimAccelerationType.Controlled,
+                SimAccelerationType.ControlledLengthy,
+                SimAccelerationType.MostlyLengthy,
+                SimAccelerationType.Lengthy,
+            };
+
+            for (int i = 0; i < tiers.Length - 1; i++)
+            {
+                Assert.Greater(PlayerKinematics.AccelerationCurve(tiers[i], 0f),
+                    PlayerKinematics.AccelerationCurve(tiers[i + 1], 0f),
+                    $"{tiers[i]} vs {tiers[i + 1]} at f=0");
+                Assert.Less(PlayerKinematics.AccelerationCurve(tiers[i], 0.95f),
+                    PlayerKinematics.AccelerationCurve(tiers[i + 1], 0.95f),
+                    $"{tiers[i]} vs {tiers[i + 1]} at f=0.95");
+            }
+        }
+
+        [Test]
+        public void DeriveAccelerationType_AllSevenTiersDeriveCleanly()
+        {
+            Assert.AreEqual(SimAccelerationType.Explosive,
+                new SimPlayerAttributes { Acceleration = 88, Agility = 90, Strength = 55, Height = 1.72f }.AccelerationType);
+            Assert.AreEqual(SimAccelerationType.MostlyExplosive,
+                new SimPlayerAttributes { Acceleration = 80, Agility = 82, Strength = 68, Height = 1.78f }.AccelerationType);
+            Assert.AreEqual(SimAccelerationType.ControlledExplosive,
+                new SimPlayerAttributes { Acceleration = 72, Agility = 76, Strength = 70, Height = 1.80f }.AccelerationType);
+            Assert.AreEqual(SimAccelerationType.Controlled,
+                new SimPlayerAttributes { Acceleration = 70, Agility = 70, Strength = 70, Height = 1.80f }.AccelerationType);
+            Assert.AreEqual(SimAccelerationType.ControlledLengthy,
+                new SimPlayerAttributes { Acceleration = 68, Agility = 70, Strength = 76, Height = 1.82f }.AccelerationType);
+            Assert.AreEqual(SimAccelerationType.MostlyLengthy,
+                new SimPlayerAttributes { Acceleration = 68, Agility = 66, Strength = 76, Height = 1.84f }.AccelerationType);
+            Assert.AreEqual(SimAccelerationType.Lengthy,
+                new SimPlayerAttributes { Acceleration = 70, Agility = 60, Strength = 86, Height = 1.92f }.AccelerationType);
+        }
     }
 }

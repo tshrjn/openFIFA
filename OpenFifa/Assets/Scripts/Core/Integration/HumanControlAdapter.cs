@@ -66,6 +66,7 @@ namespace OpenFifa.Core
             float attack = sim.AttackCoord(humanTeam, p.Position);
             ctx.InCrossingZone = SimMath.Abs(p.Position.X) > pitch.HalfWidth - CrossingChannel
                                  && attack > pitch.HalfLength - CrossingDepth;
+            ctx.InShotWindup = p.ActionState == SimPlayerActionState.WindUp && PlayerIntent.IsShotAction(p.PendingAction);
             return ctx;
         }
 
@@ -84,7 +85,9 @@ namespace OpenFifa.Core
                 case ControlAction.Shoot:
                 case ControlAction.LowShot:
                 case ControlAction.ChipShot:
-                case ControlAction.KnuckleShot: return IntentAction.Shoot;
+                case ControlAction.KnuckleShot:
+                case ControlAction.PowerShot:
+                case ControlAction.TrivelaShot: return IntentAction.Shoot;
                 case ControlAction.FinesseShot: return IntentAction.FinesseShot;
                 case ControlAction.DrivenShot: return IntentAction.DrivenShot;
                 case ControlAction.Tackle: return IntentAction.Tackle;
@@ -110,6 +113,8 @@ namespace OpenFifa.Core
                 case ControlAction.ChipShot: return KickStyle.Chip;
                 case ControlAction.LowShot: return KickStyle.Low;
                 case ControlAction.KnuckleShot: return KickStyle.Knuckle;
+                case ControlAction.PowerShot: return KickStyle.PowerShot;
+                case ControlAction.TrivelaShot: return KickStyle.Trivela;
                 default: return KickStyle.Default;
             }
         }
@@ -131,6 +136,15 @@ namespace OpenFifa.Core
 
             intent.Move = StickToPitch(ci.Move, cameraYaw);
             intent.Sprint = ci.Sprint || (ci.Held & ControlHeld.Sprint) != 0;
+            intent.TimedFinishPressed = ci.TimedFinishPressed;
+            intent.SuperCancel = ci.SuperCancel;
+            intent.KeeperRush = ci.KeeperRush || (ci.Held & ControlHeld.KeeperRush) != 0;
+            intent.SprintJockey = ci.SprintJockey || (ci.Held & ControlHeld.SprintJockey) != 0;
+            intent.ControlledSprint = ci.ControlledSprint || (ci.Held & ControlHeld.ControlledSprint) != 0;
+            intent.AgileStrafe = ci.AgileStrafe || (ci.Held & ControlHeld.AgileStrafe) != 0;
+            intent.TriggerRun = ci.TriggerRun;
+            intent.CallShort = ci.CallShort;
+            intent.PassAndGo = ci.PassAndGo;
 
             IntentAction act = MapAction(ci.Action);
             if (act == IntentAction.None) return intent;
@@ -141,7 +155,7 @@ namespace OpenFifa.Core
                 flick = flick.Normalized;
                 float rel = SimMath.DeltaAngle(p.Facing, SimMath.Yaw(flick)) * SimMath.Rad2Deg;
                 intent.Action = act;
-                intent.Skill = SkillMoveCatalog.FromFlick(rel, intent.Sprint);
+                intent.Skill = SkillMoveCatalog.FromFlick(rel, intent.Sprint, intent.AgileStrafe);
                 intent.Aim = flick;
                 return intent;
             }

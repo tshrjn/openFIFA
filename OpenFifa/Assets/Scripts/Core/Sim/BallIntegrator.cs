@@ -38,10 +38,12 @@ namespace OpenFifa.Core
 
             if (ball.Grounded)
             {
-                // Ground contact: the normal force cancels gravity. Magnus is deliberately NOT applied on the
-                // ground: grass contact dominates a rolling ball, so side spin only decays (no curl along the turf).
+                // Ground contact: the normal force cancels gravity. Apply gentle ground swerve only when side spin
+                // and ground speed exceed the threshold so zero-spin ground rolls stay strictly straight.
                 force = new SimVec3(force.X, 0f, force.Z);
                 v = new SimVec3(v.X, 0f, v.Z);
+                if (cfg.GroundSwerveCoefficient > 0f && SimMath.Abs(w.Y) > 3f && v.Magnitude > 2f)
+                    force += SimVec3.Cross(new SimVec3(0f, w.Y, 0f), v) * cfg.GroundSwerveCoefficient;
                 v += force * (dt / m);
                 ApplyGroundFriction(ref v, ref w, cfg, dt);
             }

@@ -323,6 +323,8 @@ namespace OpenFifa.Core
             if (!DribbleBallLowEnough(_s.Ball.Position.Y)) return;
 
             SimVec3 dir = p.Speed > 0.5f ? p.Velocity.Flat.Normalized : p.FacingDir;
+            if (p.AgileStrafing && p.MoveIntent.Flat.SqrMagnitude > 0.04f)
+                dir = p.MoveIntent.Flat.Normalized;
             float dirYaw = SimMath.Yaw(dir);
             bool due = _s.Tick >= p.NextTouchTick;
             bool sharpTurn = SimMath.Abs(SimMath.DeltaAngle(p.LastTouchYaw, dirYaw)) > ac.RetouchTurnDeg * SimMath.Deg2Rad
@@ -332,11 +334,26 @@ namespace OpenFifa.Core
 
             SimPlayerAttributes a = AttributesOf(id);
             float drib = SimPlayerAttributes.N(a.Dribbling);
-            bool sprint = p.Sprinting;
-            float interval = SimMath.Lerp(ac.TouchIntervalSlow, ac.TouchIntervalFast, drib) * (sprint ? ac.SprintTouchIntervalFactor : 1f);
-            float lead = sprint
-                ? ac.SprintTouchLead + ac.SprintTouchLeadLowSkill * (1f - drib)
-                : ac.CloseTouchLead + 0.25f * (1f - SimPlayerAttributes.N(a.BallControl));
+            bool sprint = p.Sprinting && !p.ControlledSprinting && !p.AgileStrafing;
+            float interval;
+            float lead;
+            if (p.ControlledSprinting)
+            {
+                interval = ac.ControlledSprintTouchInterval;
+                lead = ac.ControlledSprintTouchLead;
+            }
+            else if (p.AgileStrafing)
+            {
+                interval = ac.AgileStrafeTouchInterval;
+                lead = ac.AgileStrafeTouchLead;
+            }
+            else
+            {
+                interval = SimMath.Lerp(ac.TouchIntervalSlow, ac.TouchIntervalFast, drib) * (sprint ? ac.SprintTouchIntervalFactor : 1f);
+                lead = sprint
+                    ? ac.SprintTouchLead + ac.SprintTouchLeadLowSkill * (1f - drib)
+                    : ac.CloseTouchLead + 0.25f * (1f - SimPlayerAttributes.N(a.BallControl));
+            }
 
             if (p.Shielding)
             {
@@ -359,7 +376,7 @@ namespace OpenFifa.Core
             // Attachment cap: the ball can never be pushed faster than the player can follow (no magnet dribbling).
             v = SimVec3.ClampMagnitude(v, p.Speed + ac.MaxTouchSpeedOverPlayer);
 
-            float errSigma = (1f - drib) * 0.08f * (sprint ? 2f : 1f);
+            float errSigma = (1f - drib) * 0.08f * (sprint ? 2f : (p.ControlledSprinting || p.AgileStrafing ? 0.6f : 1f));
             float err = _s.Rng.NextGaussian() * errSigma;
             v = SimMath.RotateY(v, err);
 
@@ -553,9 +570,26 @@ namespace OpenFifa.Core
                          + (1f - control) * 0.3f * _s.Rng.NextFloat()) * (1f + 0.5f * pressure);
             float quality = SimMath.Clamp01(1f - err / 2.5f);
 
-            SimVec3 ahead = p.Speed > 0.5f ? p.Velocity.Flat.Normalized : p.FacingDir;
-            SimVec3 randomDir = SimMath.FromYaw(_s.Rng.Range(-SimMath.Pi, SimMath.Pi));
-            SimVec3 v = p.Velocity.Flat + ahead * 0.6f + randomDir * (err * 1.5f);
+            SimVec3 stick = p.MoveIntent.Flat;
+            bool hasStick = stick.SqrMagnitude > 0.04f;
+            SimVec3 ahead = hasStick
+                ? stick.Normalized
+                : (p.Speed > 0.5f ? p.Velocity.Flat.Normalized : p.FacingDir);
+            SimVec3 v;
+            if (hasStick)
+            {
+                // Directional first touch: cushion smoothly along the receiver's stick direction instead of isotropic scatter.
+                SimVec3 carry = SimVec3.Lerp(p.Velocity.Flat, ahead * p.Speed, 0.45f + 0.35f * control);
+                float nudge = 0.55f + 0.35f * SimMath.Clamp01(stick.Magnitude);
+                float coneSigma = 0.55f - 0.35f * control;
+                SimVec3 scatterDir = SimMath.RotateY(ahead, _s.Rng.NextGaussian() * coneSigma);
+                v = carry + ahead * nudge + scatterDir * (err * 1.1f);
+            }
+            else
+            {
+                SimVec3 randomDir = SimMath.FromYaw(_s.Rng.Range(-SimMath.Pi, SimMath.Pi));
+                v = p.Velocity.Flat + ahead * 0.6f + randomDir * (err * 1.5f);
+            }
             ApplyFirstTouchHeight(v, err);
             p.NextTouchTick = _s.Tick + _cfg.SecondsToTicks(0.25f + (1f - quality) * 0.3f);
             p.LastTouchYaw = SimMath.Yaw(ahead);

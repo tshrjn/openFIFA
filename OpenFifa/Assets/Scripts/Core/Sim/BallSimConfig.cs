@@ -24,11 +24,11 @@ namespace OpenFifa.Core
         public float DragCoefficientLowSpeed = 0.45f;
 
         /// <summary>Drag coefficient above the drag crisis (fast ball, turbulent boundary layer).</summary>
-        public float DragCoefficientHighSpeed = 0.22f;
+        public float DragCoefficientHighSpeed = 0.18f;
 
         /// <summary>Speeds (m/s) over which Cd blends from the low-speed to the high-speed value.</summary>
-        public float DragCrisisStartSpeed = 9f;
-        public float DragCrisisEndSpeed = 15f;
+        public float DragCrisisStartSpeed = 10f;
+        public float DragCrisisEndSpeed = 16f;
 
         /// <summary>
         /// Legacy linear Magnus factor S in F = S (omega x v), in kg. Only used when <see cref="UseSpinParameterLift"/>
@@ -56,7 +56,7 @@ namespace OpenFifa.Core
         public float LiftLinear = 0.981f;
 
         /// <summary>Overall multiplier on the fitted lift, for feel tuning (1 = the fit).</summary>
-        public float LiftScale = 1.0f;
+        public float LiftScale = 1.5f;
 
         /// <summary>
         /// Extra drag from spin while airborne: Cd += this * min(Sp, 1). A heavily spun ball loses pace a little
@@ -70,7 +70,7 @@ namespace OpenFifa.Core
         /// pattern along the flight path, seeded per strike. Only <see cref="KickStyle.Knuckle"/> shots knuckle
         /// (<see cref="SimBall.KnuckleSeed"/>). 0 disables it.
         /// </summary>
-        public float KnuckleForceCoefficient = 0.4f;
+        public float KnuckleForceCoefficient = 0.16f;
 
         /// <summary>Knuckle effect fades in between these speeds (m/s).</summary>
         public float KnuckleMinSpeed = 19f;
@@ -83,7 +83,7 @@ namespace OpenFifa.Core
         public float KnuckleWavelength = 8f;
 
         /// <summary>Spin time constant in flight (s). Spin decays as exp(-t / tau).</summary>
-        public float AirSpinDecayTime = 5f;
+        public float AirSpinDecayTime = 26f;
 
         /// <summary>Coefficient of restitution for the vertical component on grass. 0.6-0.8 is plausible.</summary>
         public float GroundRestitution = 0.65f;
@@ -92,7 +92,13 @@ namespace OpenFifa.Core
         public float GroundRestitutionSpeedLoss = 0.1f;
 
         /// <summary>Tangential friction coefficient during a bounce (couples spin and velocity).</summary>
-        public float BounceFriction = 0.5f;
+        public float BounceFriction = 0.80f;
+
+        /// <summary>
+        /// Gentle lateral swerve factor for spinning ground passes (F = this * (w_side x v)). Applied only when
+        /// |Spin.Y| &gt; 3 rad/s and flat speed &gt; 2 m/s, leaving zero-spin rolls unaffected.
+        /// </summary>
+        public float GroundSwerveCoefficient = 0.00045f;
 
         /// <summary>Kinetic friction while the ball slides on grass (drives it toward pure rolling).</summary>
         public float SlidingFriction = 0.4f;
@@ -178,7 +184,7 @@ namespace OpenFifa.Core
             switch (surface)
             {
                 case PitchSurface.Dry:
-                    c.GroundRestitution *= 1.14f;
+                    c.GroundRestitution *= 1.04f;
                     c.BounceFriction *= 1.1f;
                     c.RollingResistance *= 0.85f;
                     break;

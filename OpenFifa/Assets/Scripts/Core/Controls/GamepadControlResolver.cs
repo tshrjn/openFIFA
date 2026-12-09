@@ -62,6 +62,7 @@ namespace OpenFifa.Core
         private bool _latchLeft;
         private bool _latchRight;
         private bool _latchTrigger;
+        private ControlVec2 _chargeEntryMove;
         private bool _chargeStartedThisTick;
         private float _lastShootRelease = float.NegativeInfinity;
         private bool _swallowShootRelease;
@@ -121,11 +122,24 @@ namespace OpenFifa.Core
             _chargeStartedThisTick = false;
             if (attack)
             {
+                bool superCancel = lt && rt;
+                if (superCancel)
+                {
+                    _meter.Cancel();
+                    _buffer.Clear();
+                    _swallowShootRelease = false;
+                    intent.SuperCancel = true;
+                }
+
+                if (ctx.InShotWindup && (pressed & Preset.ShootButton) != 0 && !superCancel)
+                    intent.TimedFinishPressed = true;
+
                 for (int i = 0; i < FaceButtons.Length; i++)
                 {
                     GamepadButton b = FaceButtons[i];
                     if ((pressed & b) == 0) continue;
                     FaceRole role = Preset.RoleOf(b);
+                    if (ctx.InShotWindup && role == FaceRole.Shoot) continue;
                     if (role == FaceRole.Shoot && !_meter.IsCharging
                         && ctx.Time - _lastShootRelease <= s.DoubleTapSeconds
                         && _buffer.TryUpgrade(ControlAction.Shoot, ControlAction.LowShot))
@@ -133,7 +147,7 @@ namespace OpenFifa.Core
                         _swallowShootRelease = true;
                         continue;
                     }
-                    if (!_meter.IsCharging && role != FaceRole.None)
+                    if (!_meter.IsCharging && !superCancel && role != FaceRole.None)
                     {
                         bool shot = role == FaceRole.Shoot;
                         _meter.Begin(ctx.Time, shot ? s.ShotFullChargeSeconds : s.PassFullChargeSeconds, s.MinPower);
@@ -141,6 +155,7 @@ namespace OpenFifa.Core
                         _chargeButton = b;
                         _latchLeft = lb;
                         _latchRight = rb;
+                        _chargeEntryMove = intent.Move;
                         // LT is also Shield, so a trigger already held when the kick starts is the player shielding,
                         // not asking for a knuckleball: only a fresh LT press after the kick press counts (below).
                         _latchTrigger = false;
@@ -156,8 +171,11 @@ namespace OpenFifa.Core
                     if ((released & _chargeButton) != 0)
                     {
                         float power = _meter.Release(ctx.Time);
-                        ControlAction action = Preset.ResolveAttack(_chargeRole, _latchLeft, _latchRight, ctx.InCrossingZone, _latchTrigger);
-                        _buffer.Push(action, power, intent.Move.Normalized, ctx.Time);
+                        bool angled = IsTrivelaAngle(_chargeEntryMove, intent.Move);
+                        ControlAction action = Preset.ResolveAttack(_chargeRole, _latchLeft, _latchRight,
+                            ctx.InCrossingZone, _latchTrigger, angled);
+                        bool passAndGo = _chargeRole == FaceRole.Pass && _latchLeft && !_latchRight;
+                        _buffer.Push(action, power, intent.Move.Normalized, ctx.Time, passAndGo);
                         if (_chargeRole == FaceRole.Shoot) _lastShootRelease = ctx.Time;
                     }
                     else
@@ -169,15 +187,32 @@ namespace OpenFifa.Core
                 if (_swallowShootRelease && (released & Preset.ShootButton) != 0)
                     _swallowShootRelease = false;
 
-                if (_buffer.TryConsume(ctx, s.BufferWindowSeconds, out var kick, out var kickPower, out var kickAim))
+                if (_buffer.TryConsume(ctx, s.BufferWindowSeconds, out var kick, out var kickPower, out var kickAim, out var passAndGoFired))
                 {
                     oneShot = kick;
                     intent.Power = kickPower;
                     intent.Aim = kickAim;
+                    intent.PassAndGo = passAndGoFired;
                 }
                 intent.KickBuffered = _buffer.HasPending;
 
-                if (lt) intent.Held |= ControlHeld.Shield;
+                if (lt && !superCancel) intent.Held |= ControlHeld.Shield;
+
+                if (!_meter.IsCharging && !superCancel)
+                {
+                    if (rb)
+                    {
+                        intent.Held |= ControlHeld.ControlledSprint;
+                        intent.ControlledSprint = true;
+                    }
+                    if (lb)
+                    {
+                        intent.Held |= ControlHeld.AgileStrafe;
+                        intent.AgileStrafe = true;
+                    }
+                    if ((pressed & GamepadButton.LeftShoulder) != 0) intent.TriggerRun = true;
+                    if ((pressed & GamepadButton.RightShoulder) != 0) intent.CallShort = true;
+                }
 
                 if (flick && oneShot == ControlAction.None)
                 {
@@ -199,6 +234,17 @@ namespace OpenFifa.Core
                 if ((held & Preset.PassButton) != 0) intent.Held |= ControlHeld.Contain;
                 if (rb) intent.Held |= ControlHeld.TeammatePress;
                 if (lt) intent.Held |= ControlHeld.Jockey;
+                if (lt && rt)
+                {
+                    intent.Held |= ControlHeld.SprintJockey;
+                    intent.SprintJockey = true;
+                    intent.SuperCancel = true;
+                }
+                if ((held & GamepadButton.North) != 0)
+                {
+                    intent.Held |= ControlHeld.KeeperRush;
+                    intent.KeeperRush = true;
+                }
 
                 if (oneShot == ControlAction.None && (pressed & GamepadButton.LeftShoulder) != 0)
                 {
@@ -215,6 +261,20 @@ namespace OpenFifa.Core
             intent.Tactic = ResolveTactic(pressed, ctx.Time);
             intent.Action = oneShot != ControlAction.None ? oneShot : HeldToAction(intent.Held);
             return intent;
+        }
+
+        /// <summary>True when the shot aim indicates an angled trivela/curl rather than a straight knuckleball.</summary>
+        private static bool IsTrivelaAngle(ControlVec2 entryMove, ControlVec2 currentMove)
+        {
+            if (currentMove.Magnitude <= 0.3f) return false;
+            ControlVec2 cur = currentMove.Normalized;
+            if (entryMove.Magnitude > 0.25f)
+            {
+                ControlVec2 entry = entryMove.Normalized;
+                float dot = entry.X * cur.X + entry.Y * cur.Y;
+                return dot < 0.92718385f; // >= ~22 degrees angled away from entry run
+            }
+            return System.Math.Abs(cur.X) >= 0.35f;
         }
 
         private bool DetectFlick(ControlVec2 rightStick)

@@ -20,6 +20,17 @@ namespace OpenFifa.Core
         /// tick, layered on locomotion (the player keeps running). See <see cref="DribbleTouchSolver"/>.
         /// </summary>
         DribbleTouch = 12,
+        SkillMove = 13,
+        Stumble = 14,
+        ThrowIn = 15,
+        GkCatch = 16,
+        GkDiveHigh = 17,
+        GkDiveLow = 18,
+        Shield = 19,
+        Volley = 20,
+        PowerShot = 21,
+        CelebrateSlide = 22,
+        CelebrateJump = 23,
     }
 
     /// <summary>Which foot (or hand side, for dives) performs the action.</summary>
@@ -45,6 +56,17 @@ namespace OpenFifa.Core
         public const string GetUp = "GetUp";
         public const string Celebrate = "Celebrate";
         public const string GoalkeeperThrow = "GkThrow";
+        public const string SkillMove = "SkillMove";
+        public const string Stumble = "Stumble";
+        public const string ThrowIn = "ThrowIn";
+        public const string GkCatch = "GkCatch";
+        public const string GkDiveHigh = "GkDiveHigh";
+        public const string GkDiveLow = "GkDiveLow";
+        public const string Shield = "Shield";
+        public const string Volley = "Volley";
+        public const string PowerShot = "PowerShot";
+        public const string CelebrateSlide = "CelebrateSlide";
+        public const string CelebrateJump = "CelebrateJump";
 
         // Parameters
         public const string ParamSpeed = "Speed";
@@ -83,6 +105,17 @@ namespace OpenFifa.Core
                 case AnimActionKind.Celebrate: return Celebrate;
                 case AnimActionKind.GoalkeeperThrow: return GoalkeeperThrow;
                 case AnimActionKind.DribbleTouch: return Locomotion; // layered on locomotion, no state of its own
+                case AnimActionKind.SkillMove: return SkillMove;
+                case AnimActionKind.Stumble: return Stumble;
+                case AnimActionKind.ThrowIn: return ThrowIn;
+                case AnimActionKind.GkCatch: return GkCatch;
+                case AnimActionKind.GkDiveHigh: return GkDiveHigh;
+                case AnimActionKind.GkDiveLow: return GkDiveLow;
+                case AnimActionKind.Shield: return Shield;
+                case AnimActionKind.Volley: return Volley;
+                case AnimActionKind.PowerShot: return PowerShot;
+                case AnimActionKind.CelebrateSlide: return CelebrateSlide;
+                case AnimActionKind.CelebrateJump: return CelebrateJump;
                 default: return Locomotion;
             }
         }

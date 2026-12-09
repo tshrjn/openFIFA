@@ -30,5 +30,20 @@ namespace OpenFifa.Core
 
         /// <summary>2 stars. Shape to shoot or cross, stop the swing and push the ball past the blocker.</summary>
         FakeShot = 7,
+
+        /// <summary>4 stars. Quick inside-to-inside lateral touch gliding across the defender.</summary>
+        LaCroqueta = 8,
+
+        /// <summary>5 stars. Whip the ball outside with the outside of the boot then snap it sharply back inside.</summary>
+        Elastico = 9,
+
+        /// <summary>4 stars. Stop-and-spin 90 degree cut exiting cleanly at right angles.</summary>
+        BerbaSpin = 10,
+
+        /// <summary>3 stars. Sharp heel-to-heel flick burst forward past a tackle.</summary>
+        HeelToHeel = 11,
+
+        /// <summary>5 stars. Flick the ball overhead with a brief aerial lift over an oncoming challenger.</summary>
+        RainbowFlick = 12,
     }
 }

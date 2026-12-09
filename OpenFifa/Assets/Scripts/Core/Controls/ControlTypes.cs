@@ -30,6 +30,10 @@ namespace OpenFifa.Core
         ChipShot,
         /// <summary>Knuckleball: struck with almost no spin so it wobbles and dips (<see cref="KickStyle.Knuckle"/>).</summary>
         KnuckleShot,
+        /// <summary>Power shot: longer wind-up, flatter high-speed laser strike (<see cref="KickStyle.PowerShot"/>).</summary>
+        PowerShot,
+        /// <summary>Trivela: outside-of-foot strike with reversed curl and dipping trajectory (<see cref="KickStyle.Trivela"/>).</summary>
+        TrivelaShot,
 
         // Attack: dribbling
         SkillMove,
@@ -54,6 +58,10 @@ namespace OpenFifa.Core
         Jockey = 1 << 2,
         Contain = 1 << 3,
         TeammatePress = 1 << 4,
+        KeeperRush = 1 << 5,
+        ControlledSprint = 1 << 6,
+        AgileStrafe = 1 << 7,
+        SprintJockey = 1 << 8,
     }
 
     /// <summary>Team instructions issued from the d-pad (generic names).</summary>
@@ -161,9 +169,11 @@ namespace OpenFifa.Core
         public bool CanStrike;
         /// <summary>True when the controlled player is in a wide crossing zone: lob becomes cross.</summary>
         public bool InCrossingZone;
+        /// <summary>True while the controlled player is in an active shot wind-up (enables Timed Finishing tap).</summary>
+        public bool InShotWindup;
 
-        public static ControlContext Attack(float time, bool canStrike = true, bool crossingZone = false)
-            => new ControlContext { Time = time, InPossession = true, CanStrike = canStrike, InCrossingZone = crossingZone };
+        public static ControlContext Attack(float time, bool canStrike = true, bool crossingZone = false, bool inShotWindup = false)
+            => new ControlContext { Time = time, InPossession = true, CanStrike = canStrike, InCrossingZone = crossingZone, InShotWindup = inShotWindup };
 
         public static ControlContext Defence(float time)
             => new ControlContext { Time = time, InPossession = false, CanStrike = false };
@@ -193,6 +203,24 @@ namespace OpenFifa.Core
         public float Charge;
         /// <summary>True while a released kick is waiting for the contact frame.</summary>
         public bool KickBuffered;
+        /// <summary>Second Shoot press during a shot wind-up (timed finishing).</summary>
+        public bool TimedFinishPressed;
+        /// <summary>LT + RT held to cancel an active wind-up back to Free movement.</summary>
+        public bool SuperCancel;
+        /// <summary>North/Y held on defence to rush the goalkeeper out.</summary>
+        public bool KeeperRush;
+        /// <summary>LT + RT held on defence for faster jockeying.</summary>
+        public bool SprintJockey;
+        /// <summary>RB held while dribbling for tighter cadence and close ball control.</summary>
+        public bool ControlledSprint;
+        /// <summary>LB held while dribbling for agile lateral cuts and body-feint stance.</summary>
+        public bool AgileStrafe;
+        /// <summary>Attack LB press: trigger an off-ball teammate run.</summary>
+        public bool TriggerRun;
+        /// <summary>Attack RB press: call an off-ball teammate short.</summary>
+        public bool CallShort;
+        /// <summary>LB + Pass combo: passer immediately sprints forward after releasing the pass.</summary>
+        public bool PassAndGo;
 
         public bool IsOneShot => IsOneShotAction(Action);
 
@@ -211,9 +239,9 @@ namespace OpenFifa.Core
             }
         }
 
-        public static bool IsKickAction(ControlAction a) => a >= ControlAction.Pass && a <= ControlAction.KnuckleShot;
+        public static bool IsKickAction(ControlAction a) => a >= ControlAction.Pass && a <= ControlAction.TrivelaShot;
 
-        public static bool IsShotAction(ControlAction a) => a >= ControlAction.Shoot && a <= ControlAction.KnuckleShot;
+        public static bool IsShotAction(ControlAction a) => a >= ControlAction.Shoot && a <= ControlAction.TrivelaShot;
     }
 
     /// <summary>Tunable feel settings shared by gamepad and touch.</summary>

@@ -12,7 +12,11 @@ namespace OpenFifa.Core
     public static class KickSolver
     {
         public static SimKickResult Solve(SimKickRequest req, SimPlayerAttributes a, SimActionConfig cfg,
-            BallSimConfig ball, SimRng rng)
+            BallSimConfig ball, SimRng rng) =>
+            Solve(req, a, cfg, ball, rng, TimedFinishGrade.None);
+
+        public static SimKickResult Solve(SimKickRequest req, SimPlayerAttributes a, SimActionConfig cfg,
+            BallSimConfig ball, SimRng rng, TimedFinishGrade timedFinish)
         {
             var result = new SimKickResult();
             SimVec3 aim = req.Aim.Flat.Normalized;
@@ -53,10 +57,13 @@ namespace OpenFifa.Core
                     float d = req.HasTarget ? distance : 15f + 35f * power;
                     elevation = cfg.CrossElevationDeg * SimMath.Deg2Rad;
                     speed = LoftedSpeed(d, elevation, -5f, ball);
-                    // Right foot whips the ball with the inside: curls to the kicker's left (negative side spin).
+                    // Right foot inside-whip curls left (-sideSpin); outside-of-foot Trivela reverses curl (+sideSpin).
                     float s = cfg.CrossSideSpin * (0.5f + 0.5f * SimPlayerAttributes.N(a.Crossing));
-                    spinLocal = new SimVec3(-5f, foot == SimFoot.Right ? -s : s, 0f);
-                    curlPreAim = CurlPreAim(spinLocal.Y, d, speed, ball) * 0.5f;
+                    float sideSpin = req.Style == KickStyle.Trivela
+                        ? (foot == SimFoot.Right ? s : -s)
+                        : (foot == SimFoot.Right ? -s : s);
+                    spinLocal = new SimVec3(-5f, sideSpin, 0f);
+                    curlPreAim = CurlPreAim(sideSpin, d, speed, ball) * 0.5f;
                     break;
                 }
                 case IntentAction.Shoot when req.Style == KickStyle.Chip:
@@ -67,6 +74,29 @@ namespace OpenFifa.Core
                     elevation = cfg.ChipElevationDeg * SimMath.Deg2Rad;
                     spinLocal = new SimVec3(-cfg.ChipBackSpin, 0f, 0f);
                     speed = SimMath.Min(LoftedSpeed(d, elevation, spinLocal.X, ball), cfg.ChipMaxSpeed);
+                    break;
+                }
+                case IntentAction.Shoot when req.Style == KickStyle.Trivela:
+                case IntentAction.FinesseShot when req.Style == KickStyle.Trivela:
+                {
+                    // Outside of the foot: reversed curl spin relative to inside-foot finesse + distinctive dipping topspin.
+                    speed = cfg.TrivelaSpeedMin + cfg.TrivelaSpeedRange * power * (0.6f + 0.4f * SimPlayerAttributes.N(a.ShotPower));
+                    elevation = cfg.TrivelaElevationDeg * SimMath.Deg2Rad;
+                    float s = cfg.TrivelaSideSpin * (0.6f + 0.4f * SimPlayerAttributes.N(a.Curve));
+                    float sideSpin = foot == SimFoot.Right ? s : -s;
+                    spinLocal = new SimVec3(cfg.TrivelaTopSpin, sideSpin, 0f);
+                    float d = req.HasTarget ? distance : 22f;
+                    curlPreAim = CurlPreAim(sideSpin, d, speed, ball, spinLocal.Magnitude);
+                    break;
+                }
+                case IntentAction.Shoot when req.Style == KickStyle.PowerShot:
+                case IntentAction.DrivenShot when req.Style == KickStyle.PowerShot:
+                {
+                    // PowerShot: +18% pace (clamped to 22..36 m/s) with a flatter high-speed dipping trajectory.
+                    float baseSpeed = cfg.ShotSpeedMin + cfg.ShotSpeedRange * power * (0.6f + 0.4f * SimPlayerAttributes.N(a.ShotPower));
+                    speed = SimMath.Clamp(baseSpeed * cfg.PowerShotSpeedFactor, cfg.PowerShotSpeedMin, cfg.PowerShotSpeedMax);
+                    elevation = (cfg.PowerShotElevationDeg + cfg.PowerShotElevationPowerDeg * power * power) * SimMath.Deg2Rad;
+                    spinLocal = new SimVec3(cfg.PowerShotTopSpin, 0f, 0f);
                     break;
                 }
                 case IntentAction.Shoot:
@@ -140,7 +170,7 @@ namespace OpenFifa.Core
             }
 
             // Error cone.
-            float sigma = ErrorSigma(req, a, cfg, power, result.UsedWeakFoot, distance);
+            float sigma = ErrorSigma(req, a, cfg, power, result.UsedWeakFoot, distance) * TimedFinishing.ErrorScale(timedFinish);
             result.ErrorSigma = sigma;
             float hErr = rng.NextGaussian() * sigma;
             float vErr = rng.NextGaussian() * sigma * 0.5f;
@@ -215,7 +245,11 @@ namespace OpenFifa.Core
                 case IntentAction.Cross:
                     baseDeg = cfg.CrossErrorDeg; skill = a.Crossing; break;
                 case IntentAction.Shoot:
-                    baseDeg = cfg.ShotErrorDeg; skill = distance > 0f && distance < 18f ? a.Finishing : 0.5f * (a.Finishing + a.LongShots); break;
+                    baseDeg = cfg.ShotErrorDeg;
+                    skill = req.Style == KickStyle.Trivela
+                        ? 0.5f * (a.Finishing + a.Curve)
+                        : (distance > 0f && distance < 18f ? a.Finishing : 0.5f * (a.Finishing + a.LongShots));
+                    break;
                 case IntentAction.FinesseShot:
                     baseDeg = cfg.FinesseErrorDeg; skill = 0.5f * (a.Finishing + a.Curve); break;
                 case IntentAction.DrivenShot:

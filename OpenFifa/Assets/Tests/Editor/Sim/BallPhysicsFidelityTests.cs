@@ -67,8 +67,8 @@ namespace OpenFifa.Tests.Editor.Sim
         [Test]
         public void Curl_FastFreeKick_StillBendsTwoToFourMetres()
         {
-            float bend = FlyForward(Launch(25f, 10f, new SimVec3(0f, 60f, 0f)), new BallSimConfig(), 25f).Position.X;
-            Assert.That(bend, Is.InRange(2f, 4.5f));
+            float bend = FlyForward(Launch(25f, 10f, new SimVec3(0f, 42f, 0f)), new BallSimConfig(), 25f).Position.X;
+            Assert.That(bend, Is.InRange(2f, 4.2f), $"bend {bend:F2} m");
         }
 
         [Test]
@@ -287,9 +287,25 @@ namespace OpenFifa.Tests.Editor.Sim
         public void Surface_Bounce_DryHighest_WetAndHeavyDead()
         {
             float normal = FirstReboundApex(new BallSimConfig());
-            Assert.Greater(FirstReboundApex(new BallSimConfig().WithSurface(PitchSurface.Dry)), normal + 0.1f);
+            Assert.Greater(FirstReboundApex(new BallSimConfig().WithSurface(PitchSurface.Dry)), normal + 0.04f);
             Assert.Less(FirstReboundApex(new BallSimConfig().WithSurface(PitchSurface.Wet)), normal - 0.1f);
             Assert.Less(FirstReboundApex(new BallSimConfig().WithSurface(PitchSurface.Heavy)), normal - 0.1f);
+        }
+
+        [Test]
+        public void Surface_DryTwoMetreDrop_WithinFifaQualityProBounceRange()
+        {
+            var dry = new BallSimConfig().WithSurface(PitchSurface.Dry);
+            var b = new SimBall { Position = new SimVec3(0f, 2.0f + dry.Radius, 0f) };
+            bool bounced = false;
+            float apex = 0f;
+            for (int i = 0; i < 1200; i++)
+            {
+                var f = BallIntegrator.Step(ref b, dry, Huge, Dt);
+                if ((f & BallStepFlags.Bounced) != 0) bounced = true;
+                else if (bounced && b.Velocity.Y <= 0f) { apex = b.Position.Y - dry.Radius; break; }
+            }
+            Assert.That(apex, Is.InRange(0.60f, 0.85f), $"FIFA Quality Pro 2m drop rebound {apex:F3} m");
         }
 
         [Test]

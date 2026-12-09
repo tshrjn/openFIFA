@@ -19,14 +19,16 @@ namespace OpenFifa.Core
         public ControlAction ShotWithRight;
         /// <summary>Shot with both shoulders held.</summary>
         public ControlAction ShotWithBoth;
-        /// <summary>Shot with the left trigger pressed during the charge (overrides the shoulders). Knuckleball in both presets.</summary>
+        /// <summary>Shot with the left trigger pressed during the charge (overrides the shoulders). Knuckleball when straight, Trivela when angled.</summary>
         public ControlAction ShotWithLeftTrigger = ControlAction.KnuckleShot;
+        /// <summary>Shot with the left trigger pressed during the charge while aiming at a curl/finesse angle.</summary>
+        public ControlAction ShotWithLeftTriggerAngled = ControlAction.TrivelaShot;
 
         /// <summary>
-        /// Default. Follows the FC 26 Classic table in the research note (FIFPlay source):
+        /// Default. Follows the FC 26/27 Classic table:
         /// South pass, West lob/cross, North through, East shoot; LB+shoot chip, RB+shoot finesse,
-        /// LB+RB+shoot power (driven) shot; shoot twice = low shot. shoot then LT (pressed during the charge) = knuckleball (a combo the reference
-        /// layout leaves free: LT is shield/jockey and not a shot modifier there).
+        /// LB+RB+shoot power shot; shoot twice = low shot. shoot then LT (pressed during the charge) = knuckleball
+        /// (straight) or trivela (angled).
         /// </summary>
         public static ControlPreset Classic() => new ControlPreset
         {
@@ -37,12 +39,12 @@ namespace OpenFifa.Core
             ShootButton = GamepadButton.East,
             ShotWithLeft = ControlAction.ChipShot,
             ShotWithRight = ControlAction.FinesseShot,
-            ShotWithBoth = ControlAction.DrivenShot,
+            ShotWithBoth = ControlAction.PowerShot,
         };
 
         /// <summary>
         /// Alternate: shoot on West and lob/cross on East (the other common console football layout),
-        /// with LB+shoot finesse, RB+shoot driven, LB+RB+shoot chip; LT+shoot knuckleball as in Classic.
+        /// with LB+shoot finesse, RB+shoot power shot, LB+RB+shoot chip; LT+shoot knuckleball / trivela as in Classic.
         /// </summary>
         public static ControlPreset Alternate() => new ControlPreset
         {
@@ -52,7 +54,7 @@ namespace OpenFifa.Core
             ThroughButton = GamepadButton.North,
             ShootButton = GamepadButton.West,
             ShotWithLeft = ControlAction.FinesseShot,
-            ShotWithRight = ControlAction.DrivenShot,
+            ShotWithRight = ControlAction.PowerShot,
             ShotWithBoth = ControlAction.ChipShot,
         };
 
@@ -81,13 +83,13 @@ namespace OpenFifa.Core
         /// Resolves an attacking face-button press plus shoulder (and, for shots, left-trigger) modifiers into an action.
         /// </summary>
         public ControlAction ResolveAttack(FaceRole role, bool leftShoulder, bool rightShoulder, bool inCrossingZone,
-            bool leftTrigger = false)
+            bool leftTrigger = false, bool angledLeftTrigger = false)
         {
             bool both = leftShoulder && rightShoulder;
             switch (role)
             {
                 case FaceRole.Pass:
-                    // RB + pass = driven pass. LB + pass is pass-and-go in the reference layout; reported as a pass.
+                    // RB + pass = driven pass. LB + pass is pass-and-go (flagged separately on ControlIntent).
                     return rightShoulder && !leftShoulder ? ControlAction.DrivenPass : ControlAction.Pass;
                 case FaceRole.Through:
                     if (both) return ControlAction.DrivenThrough;
@@ -97,7 +99,11 @@ namespace OpenFifa.Core
                     if (both) return ControlAction.DrivenLob;
                     return inCrossingZone ? ControlAction.Cross : ControlAction.Lob;
                 case FaceRole.Shoot:
-                    if (leftTrigger && ShotWithLeftTrigger != ControlAction.None) return ShotWithLeftTrigger;
+                    if (leftTrigger)
+                    {
+                        if (angledLeftTrigger && ShotWithLeftTriggerAngled != ControlAction.None) return ShotWithLeftTriggerAngled;
+                        if (ShotWithLeftTrigger != ControlAction.None) return ShotWithLeftTrigger;
+                    }
                     if (both) return ShotWithBoth;
                     if (leftShoulder) return ShotWithLeft;
                     if (rightShoulder) return ShotWithRight;
