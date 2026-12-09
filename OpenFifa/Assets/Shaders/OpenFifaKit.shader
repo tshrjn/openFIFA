@@ -35,8 +35,18 @@ Shader "OpenFifa/Kit"
 
         [Header(Head (skinned body))]
         _HairColor("Hair", Color) = (0.1, 0.07, 0.05, 1)
-        _HeadStyle("Hair style (0 bald, 1 buzz, 2 short), facial hair (0-3), hairline offset (m), eye tone (0-1)", Vector) = (2, 0, 0, 0.2)
+        _HeadStyle("Hair style (0-7), facial hair (0-4), hairline offset (m), eye tone (0-1)", Vector) = (2, 0, 0, 0.2)
         _HeadParams("Head centre Y, centre Z, half width, half depth (kit space)", Vector) = (0.201, -0.012, 0.087, 0.118)
+
+        [Header(Face and Skin Maps (Athlete))]
+        [ToggleUI] _UseFaceMaps("Use Face Maps", Float) = 0
+        [NoScaleOffset] _FaceAOData("Face AO Data (R AO, G warmth, B brow/lash, A rough)", 2D) = "white" {}
+        [NoScaleOffset][Normal] _FaceNormalMap("Face Pore Normal", 2D) = "bump" {}
+        [NoScaleOffset] _SkinSSSLut("Skin SSS LUT", 2D) = "white" {}
+        _IrisColor("Iris Color", Color) = (0.24, 0.16, 0.09, 1)
+        _SkinPoreScale("Skin Pore Normal Scale", Range(0, 2)) = 1
+        _SkinSweat("Skin Sweat Gloss", Range(0, 1)) = 0
+        _FacialHairStyle("Facial Hair Style (-1 = HeadStyle.y, 0-4)", Float) = -1
 
         [Header(Pattern)]
         [Enum(Solid,0,Stripes,1,Hoops,2,Halves,3,Gradient,4,Pinstripes,5,Chevron,6,Sash,7)]

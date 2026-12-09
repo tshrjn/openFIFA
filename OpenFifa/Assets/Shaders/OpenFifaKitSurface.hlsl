@@ -44,6 +44,7 @@ struct KitSpace
     float2 frontUV;      // front print panel coordinates 0..1 (viewer-facing)
     float  frontMask;
     float2 licensedUV;   // uv used to sample licensed textures
+    float2 meshUV;       // original mesh UV0 (used for Athlete face maps)
     float  isObjectMode;
     float  isSkinned;    // skinned body map (mode 2)
     float  bodySpace;    // 1 when kitPos / uv describe a whole body (object or skinned mode)
@@ -204,6 +205,7 @@ void KitComputeSkinnedSpace(inout KitSpace k, float4 body0, float4 body1)
 KitSpace KitComputeSpace(float3 positionOS, float3 normalOS, float2 meshUV, float4 body0, float4 body1)
 {
     KitSpace k = (KitSpace)0;
+    k.meshUV = meshUV;
 
     if (_MappingMode > 1.5)
     {
@@ -454,7 +456,7 @@ half KitPaintHead(KitSpace k, half skin, inout half3 albedo)
     half3 skinCol = _SkinColor.rgb;
     half3 hairCol = _HairColor.rgb;
     int hairStyle = (int)round(_HeadStyle.x);
-    int facial = (int)round(_HeadStyle.y);
+    int facial = _FacialHairStyle >= -0.5 ? (int)round(_FacialHairStyle) : (int)round(_HeadStyle.y);
 
     float grain = KitValueNoise(kp * float3(900.0, 900.0, 900.0));
     float strands = KitValueNoise(kp * float3(700.0, 90.0, 700.0));
@@ -505,8 +507,15 @@ half KitPaintHead(KitSpace k, half skin, inout half3 albedo)
     if (facial == 1) { facialMask = saturate(beardZone + 0.6 * moustache); facialAmount = 0.30 * dots; } // stubble
     else if (facial == 2) { facialMask = saturate(beardZone + 0.8 * moustache); facialAmount = lerp(0.35, 0.75, dots); }
     else if (facial == 3) { facialMask = saturate(goatee + 0.7 * moustache); facialAmount = lerp(0.35, 0.75, dots); }
+    else if (facial == 4) { facialMask = moustache; facialAmount = lerp(0.45, 0.82, dots); } // true moustache without chin
     // Short trimmed hair over skin: blend toward a skin-tinted hair colour so the skin shows through.
     albedo = lerp(albedo, lerp(hairShade, skinCol * 0.55, 0.25), facialMask * facialAmount * (1.0 - hair));
+
+    if (_UseFaceMaps > 0.5)
+    {
+        // High-res UV0 face maps provide geometry-aligned pores, eyebrows, lashes, hemoglobin warmth, and cavity AO.
+        return saturate(hair * hairAmount * step(1.5, hairStyle) + facialMask * step(1.5, facial));
+    }
 
     // Face features (front only): soft, anatomical shading instead of sticker shapes.
     half f = onHead * front * (1.0 - hair);
@@ -590,8 +599,9 @@ struct KitSurface
     half  occlusion;
     half  sheenMask;       // 1 = knit fabric, 0 = prints / skin / boots
     half3 normalTS;        // micro detail in the knit tangent frame
+    half3 skinNormalTS;    // UV0 pore/lip/brow normal in mesh tangent frame (when _UseFaceMaps > 0.5)
     half  printHeight;     // metres, applied with KitPerturbNormalByHeight
-    half  skinMask;        // 1 on bare skin (wrap lighting)
+    half  skinMask;        // 1 on bare skin (wrap / Penner SSS lighting)
 };
 
 KitSurface KitBuildSurface(KitSpace k)
@@ -768,8 +778,36 @@ KitSurface KitBuildSurface(KitSpace k)
         hairCover = KitPaintHead(k, skin, albedo);
         o.smoothness = lerp(o.smoothness, 0.45, hairCover);
     }
-    o.albedo = albedo;
     o.skinMask = skin * (1.0 - hairCover);
+
+    half3 skinNormalTS = half3(0, 0, 1);
+    if (_UseFaceMaps > 0.5)
+    {
+        half4 aoData = SAMPLE_TEXTURE2D(_FaceAOData, sampler_FaceAOData, k.meshUV);
+        skinNormalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_FaceNormalMap, sampler_FaceNormalMap, k.meshUV), _SkinPoreScale);
+        half bareSkinMask = skin * (1.0 - hairCover);
+        half3 skinCol = _SkinColor.rgb;
+
+        // Hemoglobin warmth on lips, cheeks, nose bridge, and ears.
+        half warmMask = saturate((aoData.g - 0.06) * 1.15);
+        half3 warmTint = skinCol * half3(1.16, 0.70, 0.66);
+        albedo = lerp(albedo, warmTint, warmMask * bareSkinMask);
+
+        // Detailed eyebrow strand and upper/lower eyelash definition.
+        half3 browCol = lerp(skinCol * 0.28, _HairColor.rgb * 0.72, 0.65);
+        albedo = lerp(albedo, browCol, aoData.b * skin * 0.88);
+
+        // Baked cavity AO (nostrils, mouth cavity, ear concha, lid fold).
+        albedo *= lerp(1.0, lerp(0.42, 1.0, aoData.r), skin);
+        o.occlusion *= lerp(1.0, aoData.r, skin);
+
+        // Facial roughness from map (T-zone oiliness, damp lips, matte cheeks) + dynamic sweat gloss.
+        half tzoneMask = saturate(1.0 - aoData.a * 1.45);
+        half skinSmooth = lerp(1.0 - aoData.a, 0.78, _SkinSweat * (0.45 + 0.55 * tzoneMask));
+        o.smoothness = lerp(o.smoothness, skinSmooth, bareSkinMask);
+    }
+    o.albedo = albedo;
+    o.skinNormalTS = skinNormalTS;
 
     // --- Micro normal ------------------------------------------------------------------------
     half3 knit = KitKnitNormalTS(k.knitCoord, knitStrength, fabric);
