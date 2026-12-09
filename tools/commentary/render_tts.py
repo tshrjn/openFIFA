@@ -32,6 +32,7 @@ SR = 24000
 VOICES = {
     "lead": {"blend": {"bm_george": 0.65, "bm_fable": 0.35}, "speed": 1.08},
     "analyst": {"blend": {"bm_lewis": 0.55, "bm_daniel": 0.45}, "speed": 1.0},
+    "pa": {"blend": {"bm_daniel": 0.78, "bm_george": 0.22}, "speed": 0.96},
 }
 # Intonation: tempo factor, pitch factor (resample trick), gain in dB.
 TONES = {
@@ -107,6 +108,53 @@ def process(audio, pitch, gain_db):
     return y.astype(np.float32)
 
 
+def process_pa(audio):
+    """Tannoy stadium PA processing: 350-3200 Hz megaphone bandpass, subtle horn saturation, and stadium slapback delay."""
+    import numpy as np
+    x = np.asarray(audio, dtype=np.float64)
+    # Pad tail for stadium slapback reflections
+    pad_n = int(0.35 * SR)
+    x_pad = np.concatenate([x, np.zeros(pad_n, dtype=np.float64)])
+    n = len(x_pad)
+    # Zero-phase Butterworth bandpass 350 - 3200 Hz + mild 1.4 kHz horn presence boost
+    f = np.fft.rfftfreq(n, 1.0 / SR)
+    bp = (1.0 / np.sqrt(1.0 + (350.0 / np.maximum(f, 1e-6)) ** 6)) * (1.0 / np.sqrt(1.0 + (f / 3200.0) ** 6))
+    bp[0] = 0.0
+    presence = 1.0 + 0.38 / (1.0 + ((f - 1450.0) / 520.0) ** 2)
+    horn = np.fft.irfft(np.fft.rfft(x_pad) * bp * presence, n)
+    horn = np.tanh(horn * 1.30) / np.tanh(1.30)
+    # Stadium bowl slapback echoes (low-pass damped)
+    taps = [(0.048, 0.26), (0.098, 0.19), (0.155, 0.13), (0.225, 0.08)]
+    echo = np.zeros(n, dtype=np.float64)
+    for d_s, g in taps:
+        d = int(round(d_s * SR))
+        if d < n:
+            echo[d:] += horn[: n - d] * g
+    lp = 1.0 / np.sqrt(1.0 + (f / 2200.0) ** 4)
+    echo = np.fft.irfft(np.fft.rfft(echo) * lp, n)
+    y = horn + echo
+    # Trim silent tail & re-level to -18 dBFS RMS, peak -1 dBFS
+    env = np.abs(y)
+    thr = max(1e-4, env.max() * 0.015)
+    idx = np.where(env > thr)[0]
+    if len(idx):
+        a = max(0, idx[0] - int(0.03 * SR))
+        b = min(len(y), idx[-1] + int(0.08 * SR))
+        y = y[a:b]
+    voiced = y[np.abs(y) > np.abs(y).max() * 0.05] if len(y) else y
+    rms = np.sqrt(np.mean(voiced ** 2)) if len(voiced) else 1.0
+    y *= (10 ** (-18 / 20)) / max(rms, 1e-6)
+    lim = 10 ** (-1 / 20)
+    peak = np.abs(y).max() if len(y) else 0
+    if peak > lim:
+        y = np.tanh(y / lim * 0.9) * lim / np.tanh(0.9)
+    fade_n = min(len(y) // 4, int(0.01 * SR))
+    if fade_n > 0:
+        y[:fade_n] *= np.linspace(0, 1, fade_n)
+        y[-fade_n:] *= np.linspace(1, 0, fade_n)
+    return y.astype(np.float32)
+
+
 def render_one(args):
     clip, out_path = args
     import soundfile as sf
@@ -115,6 +163,8 @@ def render_one(args):
     audio, sr = _kokoro.create(clip["ttsText"], voice=_style(clip["voice"]), speed=speed, lang="en-gb")
     assert sr == SR, sr
     y = process(audio, pitch, gain)
+    if clip["voice"] == "pa":
+        y = process_pa(y)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     sf.write(out_path, y, SR, format="OGG", subtype="VORBIS")
     with open(out_path, "rb") as f:
@@ -159,7 +209,7 @@ def main(argv=None):
         with open(index_path, encoding="utf-8") as f:
             old_doc = json.load(f)
         old, old_release = old_doc.get("voices", {}), old_doc.get("clipsRelease")
-    index = {"lead": {}, "analyst": {}}
+    index = {v: {} for v in VOICES}
     todo = []
     for c in clips:
         h = clip_hash(c)
@@ -185,7 +235,7 @@ def main(argv=None):
 
     if not a.only:  # drop clips that left the manifest
         keep = {(c["voice"], c["clipId"]) for c in clips}
-        for voice in ("lead", "analyst"):
+        for voice in VOICES:
             folder = os.path.join(a.out, voice)
             if os.path.isdir(folder):
                 for fn in os.listdir(folder):
@@ -200,7 +250,7 @@ def main(argv=None):
            "sampleRate": SR, "engine": "kokoro-82m v1.0 (Apache-2.0), stock voice blends",
            # The release that holds these exact files; cleared when anything was re-rendered (pack a new one).
            "clipsRelease": old_release if not todo else None,
-           "voices": {v: dict(sorted(index[v].items())) for v in ("lead", "analyst")}}
+           "voices": {v: dict(sorted(index[v].items())) for v in VOICES}}
     os.makedirs(a.out, exist_ok=True)
     with open(index_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(index_text(doc))
