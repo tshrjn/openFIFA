@@ -59,17 +59,19 @@ namespace OpenFifa.Core
         private float _power;
         private ControlVec2 _aim;
         private float _queuedAt;
+        private bool _passAndGo;
 
         public bool HasPending => _action != ControlAction.None;
         public ControlAction PendingAction => _action;
         public float QueuedAt => _queuedAt;
 
-        public void Push(ControlAction action, float power, ControlVec2 aim, float time)
+        public void Push(ControlAction action, float power, ControlVec2 aim, float time, bool passAndGo = false)
         {
             _action = action;
             _power = power;
             _aim = aim;
             _queuedAt = time;
+            _passAndGo = passAndGo;
         }
 
         /// <summary>Replaces the pending action if it is <paramref name="from"/> (for example Shoot -> LowShot on double tap).</summary>
@@ -81,11 +83,16 @@ namespace OpenFifa.Core
         }
 
         /// <summary>Fires the pending kick if the player can strike this tick; drops it once the window has passed.</summary>
-        public bool TryConsume(in ControlContext ctx, float windowSeconds, out ControlAction action, out float power, out ControlVec2 aim)
+        public bool TryConsume(in ControlContext ctx, float windowSeconds, out ControlAction action, out float power, out ControlVec2 aim) =>
+            TryConsume(ctx, windowSeconds, out action, out power, out aim, out _);
+
+        /// <summary>Fires the pending kick and reports whether LB + Pass (Pass-and-Go) was requested.</summary>
+        public bool TryConsume(in ControlContext ctx, float windowSeconds, out ControlAction action, out float power, out ControlVec2 aim, out bool passAndGo)
         {
             action = ControlAction.None;
             power = 0f;
             aim = ControlVec2.Zero;
+            passAndGo = false;
             if (!HasPending) return false;
             if (ctx.Time - _queuedAt > windowSeconds)
             {
@@ -96,6 +103,7 @@ namespace OpenFifa.Core
             action = _action;
             power = _power;
             aim = _aim;
+            passAndGo = _passAndGo;
             Clear();
             return true;
         }
@@ -105,6 +113,7 @@ namespace OpenFifa.Core
             _action = ControlAction.None;
             _power = 0f;
             _aim = ControlVec2.Zero;
+            _passAndGo = false;
         }
     }
 }

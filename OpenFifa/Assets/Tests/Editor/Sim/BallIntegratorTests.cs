@@ -64,9 +64,9 @@ namespace OpenFifa.Tests.Editor.Sim
         public void DragCoefficient_AcrossDragCrisis_DropsFromLowToHighSpeedValue()
         {
             Assert.AreEqual(0.45f, BallIntegrator.DragCoefficient(Cfg, 5f), 1e-6f);
-            Assert.AreEqual(0.22f, BallIntegrator.DragCoefficient(Cfg, 25f), 1e-6f);
+            Assert.AreEqual(0.18f, BallIntegrator.DragCoefficient(Cfg, 25f), 1e-6f);
             float mid = BallIntegrator.DragCoefficient(Cfg, 12f);
-            Assert.That(mid, Is.InRange(0.22f, 0.45f));
+            Assert.That(mid, Is.InRange(0.18f, 0.45f));
         }
 
         [Test]
@@ -86,9 +86,9 @@ namespace OpenFifa.Tests.Editor.Sim
         }
 
         [Test]
-        public void Step_FreeKick25ms60radPerSec_Bends2To4mOver25m()
+        public void Step_FreeKick25ms42radPerSec_Bends2To4mOver25m()
         {
-            var b = Launch(25f, 10f, new SimVec3(0f, 60f, 0f));
+            var b = Launch(25f, 10f, new SimVec3(0f, 42f, 0f));
             int guard = 0;
             while (b.Position.Z < 25f && guard++ < 1000) BallIntegrator.Step(ref b, Cfg, Huge, Dt);
             Assert.That(b.Position.X, Is.InRange(2f, 4f), $"bend {b.Position.X} m");

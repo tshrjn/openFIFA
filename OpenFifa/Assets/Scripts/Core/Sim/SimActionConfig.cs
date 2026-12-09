@@ -15,6 +15,8 @@ namespace OpenFifa.Core
         public float ShotWindupPerPower = 0.15f;
         public float FinesseWindup = 0.24f;
         public float DrivenWindup = 0.22f;
+        public float PowerShotWindup = 0.34f;
+        public float PowerShotWindupPerPower = 0.16f;
         public float TackleWindup = 0.15f;
         public float SlideWindup = 0.12f;
 
@@ -56,7 +58,7 @@ namespace OpenFifa.Core
         public float ThroughLeadDistance = 5f;
         public float LobElevationDeg = 40f;
         public float CrossElevationDeg = 22f;
-        public float CrossSideSpin = 25f;
+        public float CrossSideSpin = 18f;
         public float ShotSpeedMin = 15f;
         public float ShotSpeedRange = 17f;
         public float ShotElevationDeg = 3f;
@@ -64,12 +66,23 @@ namespace OpenFifa.Core
         public float ShotTopSpin = 25f;
         public float FinesseSpeedMin = 14f;
         public float FinesseSpeedRange = 9f;
-        public float FinesseSideSpin = 60f;
+        public float FinesseSideSpin = 42f;
         public float FinesseElevationDeg = 6f;
         public float DrivenSpeedMin = 18f;
         public float DrivenSpeedRange = 14f;
         public float DrivenElevationDeg = 1.5f;
         public float DrivenTopSpin = 35f;
+        public float TrivelaSpeedMin = 17f;
+        public float TrivelaSpeedRange = 13f;
+        public float TrivelaElevationDeg = 7.5f;
+        public float TrivelaSideSpin = 38f;
+        public float TrivelaTopSpin = 24f;
+        public float PowerShotSpeedMin = 22f;
+        public float PowerShotSpeedMax = 36f;
+        public float PowerShotSpeedFactor = 1.18f;
+        public float PowerShotElevationDeg = 2.5f;
+        public float PowerShotElevationPowerDeg = 2.0f;
+        public float PowerShotTopSpin = 40f;
         public float HeaderSpeedFactor = 0.55f;
 
         // ---- Kick variants (KickStyle). ----
@@ -91,6 +104,10 @@ namespace OpenFifa.Core
         /// <summary>Kick reach: ball centre within this flat distance and height at the contact frame.</summary>
         public float KickReach = 1.1f;
         public float KickMaxHeight = 0.9f;
+        /// <summary>Maximum ball height (m) for waist-high volleys and half-volleys (bridges the 0.9-1.2 m dead zone).</summary>
+        public float VolleyMaxHeight = 1.35f;
+        /// <summary>Fraction of incoming horizontal ball velocity transferred onto a volley strike.</summary>
+        public float VolleyBallVelocityTransfer = 0.25f;
         public float HeaderMinHeight = 1.2f;
         public float HeaderMaxHeight = 2.6f;
 
@@ -125,6 +142,13 @@ namespace OpenFifa.Core
         /// <summary>A sharp change of direction (deg) triggers an early touch.</summary>
         public float RetouchTurnDeg = 40f;
         public float MinTouchInterval = 0.12f;
+
+        /// <summary>Touch cadence (s) and ball lead (m) while holding RB Controlled Sprint.</summary>
+        public float ControlledSprintTouchInterval = 0.24f;
+        public float ControlledSprintTouchLead = 0.42f;
+        /// <summary>Touch cadence (s) and ball lead (m) while holding LB Agile Strafe Dribble.</summary>
+        public float AgileStrafeTouchInterval = 0.26f;
+        public float AgileStrafeTouchLead = 0.40f;
 
         /// <summary>First touch: incoming relative speed (m/s) a 0 / 99 control player can kill cleanly.</summary>
         public float FirstTouchCleanSpeedMin = 6f;
@@ -216,10 +240,9 @@ namespace OpenFifa.Core
 
         // ---- Skill moves (SkillMoveCatalog has the per-move shapes). ----
         /// <summary>
-        /// Master switch. Off until the skill-move clips exist: without them the body path plays over the run cycle and
-        /// a roulette or drag back reads as skating. Tests and the clip work turn it on.
+        /// Master switch for skill moves. Enabled by default with the full 1-5 star catalog.
         /// </summary>
-        public bool SkillMovesEnabled = false;
+        public bool SkillMovesEnabled = true;
         /// <summary>Gap after a skill move ends before the next one can start (s): no chained roulettes.</summary>
         public float SkillCooldown = 0.5f;
         /// <summary>The ball must be within this flat distance of the carrier's feet to start a skill move.</summary>

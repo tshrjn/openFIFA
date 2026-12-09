@@ -155,6 +155,46 @@ namespace OpenFifa.Core
                     // Plays Quaternius UAL1 "Dance_Loop" (1 s loop) for 2.5 s.
                     return new ActionClipProfile(kind, 2.50f, 0f, 0f, 1f, 1f,
                         NoOffset, NoOffset, NoOffset, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false);
+                case AnimActionKind.SkillMove:
+                    return new ActionClipProfile(kind, 0.55f, 0.25f, 0.08f, 0.8f, 1.6f,
+                        new SimVec3(0.10f, 0.11f, 0.35f), new SimVec3(-0.14f, 0f, 0.15f), NoOffset,
+                        0f, 0.35f, 45f, 0.20f, 0.10f, 0.20f, 0.12f, false);
+                case AnimActionKind.Stumble:
+                    return new ActionClipProfile(kind, 0.45f, 0f, 0f, 0.8f, 1.3f,
+                        NoOffset, NoOffset, NoOffset, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false);
+                case AnimActionKind.ThrowIn:
+                    return new ActionClipProfile(kind, 1.10f, 0.55f, 0.15f, 0.8f, 1.4f,
+                        new SimVec3(0.15f, 1.95f, 0.25f), new SimVec3(-0.15f, 0f, 0.20f), NoOffset,
+                        0f, 0.20f, 30f, 0.30f, 0.12f, 0.25f, 0.15f, false);
+                case AnimActionKind.GkCatch:
+                    return new ActionClipProfile(kind, 0.90f, 0.30f, 0.08f, 0.8f, 1.6f,
+                        new SimVec3(0.20f, 1.30f, 0.30f), NoOffset, NoOffset,
+                        0f, 0.45f, 30f, 0.25f, 0.15f, 0.25f, 0f, false);
+                case AnimActionKind.GkDiveHigh:
+                    return new ActionClipProfile(kind, 1.40f, 0.42f, 0.12f, 0.8f, 1.6f,
+                        new SimVec3(1.80f, 1.45f, 0.10f), NoOffset, NoOffset,
+                        0f, 0.85f, 25f, 0.35f, 0.20f, 0.30f, 0f, false);
+                case AnimActionKind.GkDiveLow:
+                    return new ActionClipProfile(kind, 1.35f, 0.38f, 0.12f, 0.8f, 1.6f,
+                        new SimVec3(1.75f, 0.35f, 0.15f), NoOffset, NoOffset,
+                        0f, 0.85f, 25f, 0.35f, 0.20f, 0.30f, 0f, false);
+                case AnimActionKind.Shield:
+                    return new ActionClipProfile(kind, 0.70f, 0f, 0f, 0.8f, 1.3f,
+                        NoOffset, NoOffset, NoOffset, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false);
+                case AnimActionKind.Volley:
+                    return new ActionClipProfile(kind, 1.05f, 0.44f, 0.12f, 0.75f, 1.6f,
+                        new SimVec3(0.12f, 0.95f, 0.38f), new SimVec3(-0.18f, 0f, 0.20f), NoOffset,
+                        0f, 0.55f, 55f, 0.32f, 0.15f, 0.28f, 0.18f, true);
+                case AnimActionKind.PowerShot:
+                    return new ActionClipProfile(kind, 1.25f, 0.58f, 0.18f, 0.75f, 1.45f,
+                        new SimVec3(0.08f, 0.11f, 0.42f), new SimVec3(-0.20f, 0f, 0.28f), NoOffset,
+                        0f, 0.50f, 45f, 0.38f, 0.18f, 0.32f, 0.22f, true);
+                case AnimActionKind.CelebrateSlide:
+                    return new ActionClipProfile(kind, 2.40f, 0f, 0f, 1f, 1f,
+                        NoOffset, NoOffset, NoOffset, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false);
+                case AnimActionKind.CelebrateJump:
+                    return new ActionClipProfile(kind, 2.00f, 0f, 0f, 1f, 1f,
+                        NoOffset, NoOffset, NoOffset, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false);
                 default:
                     return new ActionClipProfile(AnimActionKind.None, 0f, 0f, 0f, 1f, 1f,
                         NoOffset, NoOffset, NoOffset, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false);

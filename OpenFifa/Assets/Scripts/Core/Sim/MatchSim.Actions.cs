@@ -12,12 +12,15 @@ namespace OpenFifa.Core
                 ref SimPlayer p = ref _s.Players[i];
                 if (p.SentOff) continue;
                 PlayerIntent intent = intents != null && i < intents.Length ? intents[i] : PlayerIntent.Idle;
+                p.MoveIntent = intent.Move.Flat;
                 SimPlayerAttributes a = AttributesOf(i);
 
                 if ((p.ActionState == SimPlayerActionState.Recovery || p.ActionState == SimPlayerActionState.Grounded)
                     && _s.Tick >= p.StateEndTick)
                 {
                     p.ActionState = SimPlayerActionState.Free;
+                    p.TimedFinishGrade = TimedFinishGrade.None;
+                    p.TimedFinishProgress = 0f;
                 }
 
                 if (p.ActionState == SimPlayerActionState.Sliding)
@@ -39,8 +42,30 @@ namespace OpenFifa.Core
                     // Abandoned (ball lost): fall through to normal movement this tick.
                 }
 
-                p.Jockeying = intent.Action == IntentAction.Jockey && _s.Owner != i;
+                if (intent.SuperCancel && p.ActionState == SimPlayerActionState.WindUp)
+                {
+                    p.ActionState = SimPlayerActionState.Free;
+                    p.PendingAction = IntentAction.None;
+                    p.PendingStyle = KickStyle.Default;
+                    p.PendingPower = 0f;
+                    p.PendingTarget = -1;
+                    p.ContactTick = 0;
+                    p.TimedFinishGrade = TimedFinishGrade.None;
+                    p.TimedFinishProgress = 0f;
+                }
+
+                if (p.ActionState == SimPlayerActionState.WindUp && PlayerIntent.IsShotAction(p.PendingAction))
+                {
+                    p.TimedFinishProgress = TimedFinishing.WindupProgress(p.WindUpStartTick, _s.Tick, p.ContactTick);
+                    if (intent.TimedFinishPressed && p.TimedFinishGrade == TimedFinishGrade.None)
+                        p.TimedFinishGrade = TimedFinishing.EvaluateTicks(_s.Tick, p.ContactTick, dt);
+                }
+
+                p.Jockeying = (intent.Action == IntentAction.Jockey || intent.SprintJockey) && _s.Owner != i;
+                p.SprintJockeying = p.Jockeying && intent.SprintJockey;
                 p.Shielding = intent.Action == IntentAction.Shield && _s.Owner == i;
+                p.ControlledSprinting = intent.ControlledSprint && _s.Owner == i && !_s.KeeperHolding && !p.Shielding;
+                p.AgileStrafing = intent.AgileStrafe && _s.Owner == i && !_s.KeeperHolding && !p.Shielding && !p.ControlledSprinting;
 
                 bool isTaker = _s.Phase == SimMatchPhase.AwaitingRestart && i == _s.RestartTakerId;
                 if (isTaker)
@@ -55,29 +80,56 @@ namespace OpenFifa.Core
                     float cap = float.MaxValue;
                     SimVec3 face = SimVec3.Zero;
                     bool sprint = intent.Sprint;
+                    float resp = Responsiveness(p);
                     float sprintSpeed = PlayerKinematics.SprintSpeed(a, kc, p.Stamina);
                     if (_s.Owner == i)
                     {
-                        cap = sprintSpeed * (sprint ? kc.DribbleSprintFraction : kc.DribbleJogFraction);
+                        if (p.ControlledSprinting)
+                        {
+                            cap = sprintSpeed * kc.DribbleControlledSprintFraction;
+                            sprint = true;
+                        }
+                        else if (p.AgileStrafing)
+                        {
+                            cap = sprintSpeed * kc.AgileStrafeFraction;
+                            sprint = false;
+                            face = new SimVec3(0f, 0f, AttackSign(p.Team));
+                            if (resp >= 1f) resp = 1.35f;
+                        }
+                        else
+                        {
+                            cap = sprintSpeed * (sprint ? kc.DribbleSprintFraction : kc.DribbleJogFraction);
+                        }
                         if (_s.KeeperHolding) cap = SimMath.Min(cap, 3f);
                     }
 
                     if (p.Shielding) { cap = SimMath.Min(cap, kc.ShieldSpeed); sprint = false; }
                     if (p.Jockeying)
                     {
-                        cap = SimMath.Min(cap, kc.JockeySpeed);
-                        sprint = false;
+                        if (p.SprintJockeying)
+                        {
+                            float sjMax = sprintSpeed * kc.SprintJockeyFraction;
+                            float sjCap = SimMath.Max(kc.JockeySpeed,
+                                SimMath.Lerp(kc.JockeySpeed, sjMax, 0.5f + 0.5f * SimPlayerAttributes.N(a.Agility)));
+                            cap = SimMath.Min(cap, sjCap);
+                            sprint = true;
+                        }
+                        else
+                        {
+                            cap = SimMath.Min(cap, kc.JockeySpeed);
+                            sprint = false;
+                        }
                         face = (_s.Ball.Position - p.Position).Flat;
                     }
 
                     if (p.ActionState == SimPlayerActionState.WindUp || p.ActionState == SimPlayerActionState.Recovery)
                         cap = SimMath.Min(cap, SimMath.Max(1.5f, p.Speed * 0.97f));
 
-                    PlayerKinematics.Step(ref p, a, kc, intent.Move, sprint, cap, face, dt, Responsiveness(p));
+                    PlayerKinematics.Step(ref p, a, kc, intent.Move, sprint, cap, face, dt, resp);
                     ClampToArea(ref p);
                 }
 
-                if (p.IsFree && intent.Action != IntentAction.None) TryStartAction(ref p, intent);
+                if (p.IsFree && intent.Action != IntentAction.None && !intent.SuperCancel) TryStartAction(ref p, intent);
             }
         }
 
@@ -111,6 +163,10 @@ namespace OpenFifa.Core
                 {
                     case IntentAction.Lob: windup = ac.LobWindup; break;
                     case IntentAction.Cross: windup = ac.CrossWindup; break;
+                    case IntentAction.Shoot when intent.Style == KickStyle.PowerShot:
+                    case IntentAction.DrivenShot when intent.Style == KickStyle.PowerShot:
+                        windup = ac.PowerShotWindup + ac.PowerShotWindupPerPower * power;
+                        break;
                     case IntentAction.Shoot: windup = ac.ShotWindup + ac.ShotWindupPerPower * power; break;
                     case IntentAction.FinesseShot: windup = ac.FinesseWindup; break;
                     case IntentAction.DrivenShot: windup = ac.DrivenWindup + ac.ShotWindupPerPower * power * 0.5f; break;
@@ -157,6 +213,9 @@ namespace OpenFifa.Core
             p.PendingPower = power;
             p.PendingAim = aim.Flat;
             p.PendingTarget = target;
+            p.WindUpStartTick = _s.Tick;
+            p.TimedFinishGrade = TimedFinishGrade.None;
+            p.TimedFinishProgress = 0f;
             p.ContactTick = _s.Tick + SimMath.Clamp(_cfg.SecondsToTicks(windup), 1, 1000);
             if (aim.Flat.SqrMagnitude > 1e-4f) p.Facing = SimMath.Yaw(aim.Flat);
             Emit(MatchEventType.KickWindup, p.Id, target, p.Team, p.Position, detail: p.ContactTick, action: act,
@@ -244,9 +303,12 @@ namespace OpenFifa.Core
             float h = _s.Ball.Position.Y;
             bool holding = _s.Owner == id && _s.KeeperHolding;
             bool header = false;
+            bool volley = false;
             if (!taker && !holding)
             {
-                bool foot = flat <= ac.KickReach && h <= ac.KickMaxHeight;
+                // Bridge the 0.9..1.2 m dead zone with waist-high volleys up to VolleyMaxHeight (1.35 m).
+                bool foot = flat <= ac.KickReach && h <= ac.VolleyMaxHeight;
+                volley = foot && h > r + 0.05f;
                 header = !foot && flat <= ac.KickReach * 0.8f && h >= ac.HeaderMinHeight && h <= ac.HeaderMaxHeight;
                 if (!foot && !header)
                 {
@@ -300,13 +362,29 @@ namespace OpenFifa.Core
                 }
             }
 
-            SimKickResult k = KickSolver.Solve(req, AttributesOf(id), ac, _cfg.Ball, _s.Rng);
+            TimedFinishGrade grade = PlayerIntent.IsShotAction(act) && !throwIn ? p.TimedFinishGrade : TimedFinishGrade.None;
+            SimKickResult k = KickSolver.Solve(req, AttributesOf(id), ac, _cfg.Ball, _s.Rng, grade);
+
+            SimVec3 outVel = k.Velocity;
+            if (volley)
+            {
+                SimVec3 transferred = outVel + _s.Ball.Velocity.Flat * ac.VolleyBallVelocityTransfer;
+                if (SimVec3.Dot(transferred.Flat, outVel.Flat) > 0f) outVel = transferred;
+            }
+
+            if (grade != TimedFinishGrade.None)
+            {
+                outVel *= TimedFinishing.PaceScale(grade);
+                k.Spin *= TimedFinishing.SpinScale(grade);
+            }
+            outVel = SimVec3.ClampMagnitude(outVel, _cfg.Ball.MaxSpeed);
+            k.Spin = SimVec3.ClampMagnitude(k.Spin, _cfg.Ball.MaxSpin);
 
             SimVec3 bp = _s.Ball.Position;
             if (throwIn) bp = new SimVec3(bp.X, 1.9f, bp.Z);
             else if (holding) bp = new SimVec3(bp.X, 1.0f, bp.Z);
             _s.Ball.Position = bp;
-            _s.Ball.Velocity = k.Velocity;
+            _s.Ball.Velocity = outVel;
             _s.Ball.Spin = k.Spin;
             _s.Ball.InNet = 0;
             _s.Ball.ClearKnuckle();
@@ -316,7 +394,7 @@ namespace OpenFifa.Core
                 _s.Ball.KnuckleSeed = 0.05f + 0.95f * _s.Rng.NextFloat();
                 _s.Ball.KnuckleOrigin = bp;
             }
-            _s.Ball.Grounded = bp.Y <= r + 1e-3f && k.Velocity.Y <= 0.01f;
+            _s.Ball.Grounded = bp.Y <= r + 1e-3f && outVel.Y <= 0.01f;
 
             _s.Owner = -1;
             _s.KeeperHolding = false;
@@ -341,7 +419,7 @@ namespace OpenFifa.Core
             _s.PenaltyKickTick = _s.Tick;
             EvaluateOffside(id, restart);
 
-            float speed = k.Velocity.Magnitude;
+            float speed = outVel.Magnitude;
             if (PlayerIntent.IsShotAction(act) && !throwIn)
             {
                 float xg = ShotQuality.Estimate(bp, sign, _cfg.Pitch, req.Pressure, header);
@@ -349,7 +427,7 @@ namespace OpenFifa.Core
                 _s.Shooter = id;
                 _s.PassLive = false;
                 if (p.Team == SimTeam.Home) _s.HomeShots++; else _s.AwayShots++;
-                Emit(MatchEventType.Shot, id, -1, p.Team, bp, speed, xg, header ? 1 : 0, act, style);
+                Emit(MatchEventType.Shot, id, -1, p.Team, bp, speed, xg, (int)grade, act, style);
             }
             else
             {
