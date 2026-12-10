@@ -26,21 +26,45 @@
 
 ## Current Status & Next Steps
 
-**56 of 56 stories complete — ALL PHASES DONE ✅**
+**EA FC 27 Quality Upgrade Milestone Complete (`feat/eafc27-quality`) ✅**
 
-The game is feature-complete across all 7 phases. No remaining stories.
-
-Possible next steps:
-- Performance profiling + optimization pass
-- Playtesting and game balance tuning
-- macOS App Store certification
-- Additional team data / formations via ScriptableObjects
-
-**Note**: US-044 through US-050 have pure C# config stubs committed (2026-02-27) but `passes: false` in prd.json because actual asset integration hasn't been done yet. The EditMode tests pass for config logic, but the stories require real imported assets to be marked complete.
+- Upgraded OpenFifa across all 8 pillars on `feat/eafc27-quality`: **Quality of Play**, **Physics**, **Player Faces**, **Commentary**, **Sound Effects**, **VFX**, **Menus**, and **Screens / Broadcast HUD**.
+- Core simulation ticks at `mean_us=57.31` (`p50_us=28.90`, `p99_us=273.70`, `alloc_per_tick_B=1.4`, `gen0=2` across `129798` ticks / 3 matches); `compile_all.sh` passes 11/11 assemblies (0 errors); non-Slow pure test suite passes `2434/2434` across `164` fixtures (`6` `[Category("Slow")]` tests excluded and reported, plus `BeginnerHighPress_RanksBelow_UltimateParkTheBus` verified passing); Unity EditMode targeted run passes `39/41` (`0` failed, `2` `-nographics` skipped in `MannequinKitTests`).
+- Next optional follow-ups: run the full 6 `[Category("Slow")]` multi-seed marathon sweeps overnight if further AI/difficulty tuning is performed, generate platform player builds for distribution, and upload updated commentary `.ogg` release assets via `tools/commentary/clips.py`.
 
 ---
 
 ## Log
+
+## 2026-12-10 Session — EA FC 27 Quality Upgrade (All 8 Pillars)
+
+### Summary
+Brought 11v11 `SinglePlayerMatch` up to EA FC 27 quality across gameplay, physics, player appearance/animation, commentary, SFX/crowd/PA audio, VFX/stadium/replay, menus/squad tactics/settings, and broadcast HUD/overlays. Followed by full runtime hub wiring, Unity serialized asset/scene rebuild, and a dedicated visual + audio polish pass (`01-v1` → `02-v2`).
+
+### Changes by Pillar
+- **Quality of Play & Physics (`Assets/Scripts/Core/Sim/`, `Controls/`, `Integration/`, `AnimationSync/`)**:
+  - Calibrated ball integration (`BallIntegrator`, `BallSimConfig`) and kick solving (`KickSolver`, `KickStyle`), adding timed finishing (`TimedFinishing`, `ChargeMeter`), shot/pass variations (`TriggerRun`/`CallShort`/`PassAndGo`, `KeeperRush`), 5-star skill moves (`SkillMoveCatalog`, `SkillMoveKind`, `MatchSim.Skills`), 7-tier `AcceleRATE` kinematics (`SimAccelerationType`, `PlayerKinematics`), and tactical AI styles/substitutions (`MatchStatsTracker`, `SimTeamAIAdapter`, `RosterMatchBuilder`, 7-man bench & `HoldAtHalfTime` in `SinglePlayerMatchSession`).
+  - Added contact IK, foot-lock, and pose inertialization solvers (`ContactIkSolver`, `FootLockSolver`, `Inertializer`, `ActionClipProfile`, `PlayerAnimationDriver`, `SimAnimActionTracker`) plus 25 procedurally generated clips (`OpenFifa/Assets/Animations/Generated/Gen_*.anim`) rebuilt into `Footballer.controller`.
+- **Player Faces, Hair & Kit Shading (`tools/blender/`, `Assets/Shaders/`, `Assets/Resources/{Face,Hair}/`)**:
+  - Upgraded Blender character mesh (`tools/blender/athlete_body.py` → `Athlete.fbx`) with eyelids/cornea/eyeballs, teeth, morph targets, and 7 3D hair meshes (`tools/blender/hair_styles.py` → `Hair_*.fbx` loaded via `HairCapBuilder`, `HairStyle`, `FacialHair`).
+  - Baked high-detail face AO/lip/brow/normal maps and skin SSS LUT (`tools/blender/bake_face_maps.py` → `AthleteFace_AOData.png`, `AthleteFace_Normal.png`, `SkinSSS_LUT.png`, `HairStrand_*.png`), added `OpenFifaEye.shader` and `OpenFifaHair.shader`, removed derivative-based triangle facet artifacts (`fwidth(geomNormalWS)`) in `OpenFifaKitForwardPass.hlsl`, and drove targeted facial expressions in `SinglePlayerMatchController.UpdatePlayerDynamicAppearances`.
+- **Commentary, Crowd, PA & SFX Audio (`tools/audio/`, `tools/commentary/`, `Assets/Resources/Audio/`, `Assets/Scripts/Gameplay/SinglePlayer/`)**:
+  - Generated 54 broadcast WAV assets (`tools/audio/generate_sfx_bank.py`: 33 SFX, 11 crowd, 8 UI, 2 ambient) and expanded `lines.en.json` to 85 categories / 1,103 lines rendered via Kokoro TTS (`tools/commentary/build_tts_manifest.py`, `render_tts.py`) into 4,255 `.ogg` clips (`lead` 3,728, `analyst` 475, `pa` 52 in `index.json`).
+  - Implemented `MatchAudioPlanner`, `MatchAudioController`, `StadiumPAAudioPlayer`, and ducking/speaking state in `CommentaryAudioPlayer`; added `BeginCaptureWindow` / monotonic timestamps (`match_audio_cues.jsonl`) and offline muxing in `tools/commentary/mix_capture.py`.
+- **VFX, Stadium Atmosphere & Replay (`Assets/Scripts/Gameplay/{Pitch,Stadium}/`, `Assets/Shaders/OpenFifaSkyDome.shader`)**:
+  - Added procedural `OpenFifaSkyDome.shader`, day/dusk/night floodlighting & wet/rain weather polish (`StadiumAtmosphere`, `BroadcastLighting`, `WeatherSystem`, `-spTimeOfDay`), pure-sim driven pitch/ball/weather VFX (`MatchVfxController`), vertex-level goal net deformation (`GoalNetDeformer`), multi-angle instant replay buffer & director (`MatchReplayBuffer`, `ReplayCameraAngles`, `MatchReplayDirector`), and `ShaderKeep` materials (`KeepEye`, `KeepHair`, `KeepSkyDome`).
+- **Menus, Team Management, Flow Screens & Broadcast HUD (`Assets/Scripts/Gameplay/SinglePlayer/UI/`, `SinglePlayerHudCanvas.cs`)**:
+  - Built unified EA FC 27 uGUI+TMP screens (`EaFcTheme` chamfered SDF helper, `EaFcMainMenuScreen`, `EaFcSquadTacticsScreen`, `EaFcSettingsScreen`, `EaFcMatchFlowScreens`, `EaFcBroadcastOverlays`, `EaFcUiDirector`, `SinglePlayerSceneBootstrap.EnsureEventSystem`) plus showcase capture mode (`-spUiShowcase` in `SinglePlayerCapture`), radar hide-fade during overlays (`HidesRadar`), and contrasting radar dot fallback via `KitBroadcastContrast`.
+
+### Verification (`6535001`)
+- **Assembly compilation (`bash tools/csbuild/compile_all.sh`)**: `11/11` assemblies OK (`0` errors).
+- **Non-Slow pure tests (custom NUnit runner on `build/csbuild/pure/Tests.dll` from 166 compiled pure test files)**: `passed=2434`, `failed=0`, `ignored=0` across `164` fixtures (`skipped_slow=6`: 2 in `SinglePlayerSessionTests`, 4 in `TeamAITacticsBehaviourTests`).
+- **Difficulty & tactical style check (`BeginnerHighPress_RanksBelow_UltimateParkTheBus` via `Runner.dll`)**: `passed 1, failed 0` (`Beginner HighPress -8.4, Ultimate ParkTheBus 7.4`).
+- **Unity EditMode targeted tests (`build/editmode_results.xml`)**: `total=41`, `passed=39`, `failed=0`, `skipped=2` (the 2 skipped cases in `MannequinKitTests` require graphics under `-nographics`: `AttachPlayer_Athlete_PreservesEyeSlot_BindsFaceMaps_MorphsAndHeight`, `AttachPlayer_Mannequin_SkinnedBodyKitOnEverySlot`).
+- **Performance benchmark (`bash tools/perfbench/run.sh 3 1`)**: `ticks=129798`, `mean_us=57.31`, `p50_us=28.90`, `p99_us=273.70`, `p999_us=1105.50`, `alloc_per_tick_B=1.4`, `gen0=2`.
+- **Visual & Audio Captures (`review/eafc27-swarm/02-v2/{looks,ui-showcase,match-day,match-night-rain}`)**: `0` errors across all 4 `player.log` files; clean skin SSS, AO brows/lips, chamfer UI & broadcast overlays, contrasting radar dots, night rain floodlighting; `match-day` muxed `commentary_mix.wav` (`ch=2`, `sr=24000`, `25.0s`) and `gameplay_audio.mp4` (`181` monotonic audio cues from `t=0.033` to `24.833`: `bedmix=126, sfx=48, crowd=4, pa=2, stinger=1`).
+
+---
 
 ## 2026-11-24 Session — Commentary adapter: every event timed at its own tick
 
