@@ -73,6 +73,15 @@ namespace OpenFifa.Core
         public float CameraYaw;
         /// <summary>Longest frame time the accumulator accepts (s); longer hitches are dropped to avoid a spiral.</summary>
         public float MaxFrameTime = 0.25f;
+        /// <summary>Optional matchday plan from <see cref="RosterMatchBuilder.BuildMatchPlan"/> (populates setup, tactics, names, benches if unset).</summary>
+        public RosterMatchPlan MatchPlan;
+        /// <summary>Optional bench player names/ids for Home and Away (indexed 0..6).</summary>
+        public string[] HomeBenchNames;
+        public string[] HomeBenchIds;
+        public string[] AwayBenchNames;
+        public string[] AwayBenchIds;
+        /// <summary>Records frames into <see cref="SinglePlayerMatchSession.ReplayBuffer"/> every sim step.</summary>
+        public bool EnableReplayRecording = true;
     }
 
     /// <summary>Final (or current) result from the user's point of view.</summary>
@@ -87,6 +96,11 @@ namespace OpenFifa.Core
         /// <summary>Home share of possession 0..1.</summary>
         public float HomePossession;
         public bool Finished;
+        public MatchStatsTracker Stats;
+        public TeamMatchStats HomeStats;
+        public TeamMatchStats AwayStats;
+        public int ManOfTheMatchPlayerId;
+        public float ManOfTheMatchRating;
 
         public int HumanGoals => HumanTeam == SimTeam.Home ? HomeScore : AwayScore;
         public int AIGoals => HumanTeam == SimTeam.Home ? AwayScore : HomeScore;
@@ -111,28 +125,46 @@ namespace OpenFifa.Core
         public readonly List<HumanSlot> HumanSlots = new List<HumanSlot>(2);
         public readonly SimAnimActionTracker Animation;
         public readonly SimCommentaryAdapter Commentary;
+        public readonly MatchStatsTracker Stats;
+        public readonly MatchReplayBuffer ReplayBuffer;
+
+        public const float QuickTacticToastDuration = 3.0f;
 
         private readonly PlayerIntent[] _intents = new PlayerIntent[MatchSimState.PlayerCount];
         private readonly List<MatchEvent> _frameEvents = new List<MatchEvent>(64);
+        private readonly List<MatchEvent> _pendingExternalEvents = new List<MatchEvent>(8);
         private readonly List<CommentaryEvent> _frameCommentary = new List<CommentaryEvent>(8);
         private double _accumulator;
         private ICommentaryEventSink _commentarySink;
         private CommentaryEngine _commentaryEngine;
         private readonly List<CommentaryCue> _frameCues = new List<CommentaryCue>(4);
+        private string _quickTacticToast;
 
         public SinglePlayerMatchSession(SinglePlayerMatchOptions options)
         {
             Options = options ?? new SinglePlayerMatchOptions();
             if (Options.HumanTeam == SimTeam.None) throw new ArgumentException("HumanTeam must be Home or Away");
+            var plan = Options.MatchPlan;
+            var baseSetup = Options.Setup ?? plan?.Setup ?? MatchSetup.CreateDefault(Options.Seed);
+            var homeTactics = Options.HomeTactics ?? plan?.HomeSheet?.Tactics;
+            var awayTactics = Options.AwayTactics ?? plan?.AwaySheet?.Tactics;
+            var playerNames = Options.PlayerNames ?? plan?.PlayerNames;
+            var playerIds = Options.PlayerIds ?? plan?.PlayerIds;
+            var teamNames = Options.TeamNames ?? plan?.TeamNames;
+            if (Options.HomeBenchNames == null && plan != null) Options.HomeBenchNames = plan.HomeBenchNames;
+            if (Options.HomeBenchIds == null && plan != null) Options.HomeBenchIds = plan.HomeBenchIds;
+            if (Options.AwayBenchNames == null && plan != null) Options.AwayBenchNames = plan.AwayBenchNames;
+            if (Options.AwayBenchIds == null && plan != null) Options.AwayBenchIds = plan.AwayBenchIds;
+
             Profile = SinglePlayerDifficulty.For(Options.Level);
             // The pitch condition goes into the ball config before the sim AND the AI ball model are built from it,
             // so the AI's flight and roll predictions match the ball it plays. Options.Config itself is not changed.
             // The match's surface (Options.Surface, else from Options.Weather) wins over a surface already in Options.Config.
             var cfg = (Options.Config ?? new MatchSimConfig()).ForSurface(Options.EffectiveSurface);
-            var setup = PrepareSetup(Options.Setup ?? MatchSetup.CreateDefault(Options.Seed), Options.Seed, Options.HumanTeam, Profile);
+            var setup = PrepareSetup(baseSetup, Options.Seed, Options.HumanTeam, Profile);
 
             Sim = new MatchSim(cfg, setup);
-            AI = new SimTeamAIAdapter(Sim, Options.HomeTactics, Options.AwayTactics);
+            AI = new SimTeamAIAdapter(Sim, homeTactics, awayTactics);
             // The ladder profile (thetas + opponent reaction bonus) goes to the team AI as one unit.
             Director = TeamAIDirector.ForSinglePlayer(cfg.Pitch, AI.HomeTactics, AI.AwayTactics,
                 SimTeamAIAdapter.TeamIndex(Options.HumanTeam), Profile.Ladder, setup.Seed);
@@ -146,7 +178,9 @@ namespace OpenFifa.Core
             if (Options.AIManager)
                 Director.Brains[SimTeamAIAdapter.TeamIndex(AITeam)].Manager.ForDifficulty(Profile.Ladder.OpponentTheta);
             Animation = new SimAnimActionTracker();
-            Commentary = new SimCommentaryAdapter(Sim, Options.PlayerNames, Options.PlayerIds, Options.TeamNames);
+            Commentary = new SimCommentaryAdapter(Sim, playerNames, playerIds, teamNames);
+            Stats = new MatchStatsTracker(playerNames, playerIds);
+            ReplayBuffer = new MatchReplayBuffer();
             CameraYaw = Options.CameraYaw;
             SavePreviousSnapshot();
         }
@@ -162,6 +196,8 @@ namespace OpenFifa.Core
                 Seed = src.Seed != 0 ? src.Seed : seed,
                 HomeFormation = (SimVec3[])src.HomeFormation.Clone(),
                 AwayFormation = (SimVec3[])src.AwayFormation.Clone(),
+                HomeBench = CloneBench(src.HomeBench),
+                AwayBench = CloneBench(src.AwayBench),
                 FirstKickOff = src.FirstKickOff,
                 KickOffTakerSlot = src.KickOffTakerSlot,
             };
@@ -172,6 +208,8 @@ namespace OpenFifa.Core
             }
             var human = humanTeam == SimTeam.Home ? s.Home : s.Away;
             var ai = humanTeam == SimTeam.Home ? s.Away : s.Home;
+            var humanBench = humanTeam == SimTeam.Home ? s.HomeBench : s.AwayBench;
+            var aiBench = humanTeam == SimTeam.Home ? s.AwayBench : s.HomeBench;
             Keeper(ai[0], profile.OpponentKeeperReflexDelta);
             Keeper(human[0], profile.HumanKeeperReflexDelta);
             if (profile.OpponentOutfieldDelta != 0)
@@ -180,7 +218,37 @@ namespace OpenFifa.Core
             if (profile.OpponentFinishingDelta != 0)
                 for (int i = 0; i < MatchSetup.PlayersPerTeam; i++)
                     if (!ai[i].IsGoalkeeper) Finishing(ai[i], profile.OpponentFinishingDelta);
+
+            ApplyBenchDeltas(humanBench, 0, 0, profile.HumanKeeperReflexDelta);
+            ApplyBenchDeltas(aiBench, profile.OpponentOutfieldDelta, profile.OpponentFinishingDelta, profile.OpponentKeeperReflexDelta);
             return s;
+        }
+
+        private static SimPlayerAttributes[] CloneBench(SimPlayerAttributes[] src)
+        {
+            if (src == null) return null;
+            var dst = new SimPlayerAttributes[src.Length];
+            for (int i = 0; i < src.Length; i++) dst[i] = src[i]?.Clone();
+            return dst;
+        }
+
+        private static void ApplyBenchDeltas(SimPlayerAttributes[] bench, int outfieldDelta, int finishingDelta, int keeperDelta)
+        {
+            if (bench == null) return;
+            for (int i = 0; i < bench.Length; i++)
+            {
+                var b = bench[i];
+                if (b == null) continue;
+                if (b.IsGoalkeeper)
+                {
+                    if (keeperDelta != 0) Keeper(b, keeperDelta);
+                }
+                else
+                {
+                    if (outfieldDelta != 0) Outfield(b, outfieldDelta);
+                    if (finishingDelta != 0) Finishing(b, finishingDelta);
+                }
+            }
         }
 
         /// <summary>Shifts an outfield player's outfield ratings (not the keeper ones, height or foot) by delta.</summary>
@@ -278,9 +346,132 @@ namespace OpenFifa.Core
         /// <summary>Cues returned by an attached <see cref="CommentaryEngine"/> in the same window.</summary>
         public IReadOnlyList<CommentaryCue> FrameCues => _frameCues;
 
+        /// <summary>Active HUD toast label for the latest quick tactic, or null once expired.</summary>
+        public string QuickTacticToast => SimTime <= QuickTacticToastUntil ? _quickTacticToast : null;
+        /// <summary>Most recent quick tactic toast string regardless of expiry.</summary>
+        public string LastQuickTacticToast => _quickTacticToast;
+        /// <summary>SimTime timestamp when <see cref="QuickTacticToast"/> expires.</summary>
+        public float QuickTacticToastUntil { get; private set; } = -1f;
+        public TacticCommand LastQuickTactic { get; private set; }
+        public bool PendingQuickSubRequest { get; private set; }
+        public float OffsideTrapUntil { get; private set; } = -1f;
+        public bool OffsideTrapActive => SimTime <= OffsideTrapUntil;
+
+        public void ClearQuickSubRequest() => PendingQuickSubRequest = false;
+
         public void Pause() => Paused = true;
         public void Resume() => Paused = false;
         public void TogglePause() => Paused = !Paused;
+
+        /// <summary>Resumes play from <see cref="SimMatchPhase.HalfTime"/> when <see cref="MatchSimConfig.HoldAtHalfTime"/> is active.</summary>
+        public bool ResumeSecondHalf() => Sim.ResumeSecondHalf();
+
+        /// <summary>Updates the formation for team 0 (Home) or 1 (Away) mid-match without allocation.</summary>
+        public void SetUserFormation(int team, TeamAIFormation formation) => AI.SetFormation(team, formation);
+
+        /// <summary>Updates the formation for <paramref name="team"/> mid-match without allocation.</summary>
+        public void SetUserFormation(SimTeam team, TeamAIFormation formation) =>
+            SetUserFormation(SimTeamAIAdapter.TeamIndex(team), formation);
+
+        /// <summary>Applies custom <see cref="TeamAITactics"/> to team 0 (Home) or 1 (Away) mid-match.</summary>
+        public void SetUserTactics(int team, TeamAITactics tactics)
+        {
+            if (team != 0 && team != 1) throw new ArgumentOutOfRangeException(nameof(team));
+            if (tactics == null) throw new ArgumentNullException(nameof(tactics));
+            var target = Director.Brains[team].Tactics;
+            bool formationChanged = target.Formation != tactics.Formation;
+            target.CopyFrom(tactics);
+            if (formationChanged) AI.SetFormation(team, tactics.Formation);
+        }
+
+        /// <summary>Applies custom <see cref="TeamAITactics"/> to <paramref name="team"/> mid-match.</summary>
+        public void SetUserTactics(SimTeam team, TeamAITactics tactics) =>
+            SetUserTactics(SimTeamAIAdapter.TeamIndex(team), tactics);
+
+        /// <summary>
+        /// Substitutes on-pitch slot (0..10) with bench index (0..6) on team 0 (Home) or 1 (Away).
+        /// Updates sim attributes/stamina, refreshes AI ratings, and updates <see cref="Stats"/>.
+        /// </summary>
+        public bool SubstitutePlayer(int team, int slot, int benchIdx)
+        {
+            if (!Sim.TrySubstitute(team, slot, benchIdx)) return false;
+            AI.RefreshRatings();
+
+            int id = team * MatchSetup.PlayersPerTeam + slot;
+            _aiKickUntil[id] = -1;
+
+            var names = team == 0 ? Options.HomeBenchNames : Options.AwayBenchNames;
+            var ids = team == 0 ? Options.HomeBenchIds : Options.AwayBenchIds;
+            string inName = names != null && benchIdx >= 0 && benchIdx < names.Length ? names[benchIdx] : null;
+            string inId = ids != null && benchIdx >= 0 && benchIdx < ids.Length ? ids[benchIdx] : null;
+            Stats.NotifySubstitution(Sim, id, benchIdx, inName, inId);
+
+            var events = Sim.Events;
+            if (events.Count > 0)
+            {
+                var subEv = events[events.Count - 1];
+                if (subEv.Type == MatchEventType.Substitution) _pendingExternalEvents.Add(subEv);
+            }
+            return true;
+        }
+
+        /// <summary>Substitutes on-pitch slot (0..10) with bench index (0..6) on <paramref name="team"/>.</summary>
+        public bool SubstitutePlayer(SimTeam team, int slot, int benchIdx) =>
+            SubstitutePlayer(SimTeamAIAdapter.TeamIndex(team), slot, benchIdx);
+
+        /// <summary>Applies a D-pad quick tactic command to the human team's AI brain and updates the HUD toast.</summary>
+        public void ApplyQuickTactic(TacticCommand cmd) => ApplyQuickTactic(cmd, HumanTeam);
+
+        /// <summary>Applies a D-pad quick tactic command to <paramref name="team"/>'s AI brain and updates the HUD toast.</summary>
+        public void ApplyQuickTactic(TacticCommand cmd, SimTeam team)
+        {
+            if (cmd == TacticCommand.None) return;
+            int idx = SimTeamAIAdapter.TeamIndex(team);
+            if (idx < 0 || idx > 1) return;
+            var tactics = Director.Brains[idx].Tactics;
+            float now = SimTime;
+            LastQuickTactic = cmd;
+            QuickTacticToastUntil = now + QuickTacticToastDuration;
+
+            switch (cmd)
+            {
+                case TacticCommand.OffsideTrap:
+                    tactics.Depth = TeamAIMath.Clamp01(Math.Max(tactics.Depth + 0.25f, 0.85f));
+                    OffsideTrapUntil = now + 5.0f;
+                    _quickTacticToast = "Offside Trap";
+                    break;
+                case TacticCommand.TeamPress:
+                    tactics.PressingIntensity = TeamAIMath.Clamp01(Math.Max(tactics.PressingIntensity + 0.25f, 0.85f));
+                    _quickTacticToast = "Team Press";
+                    break;
+                case TacticCommand.ExtraStriker:
+                    tactics.ForwardRuns = TeamAIMath.Clamp01(Math.Max(tactics.ForwardRuns + 0.25f, 0.90f));
+                    tactics.CounterAttack = TeamAIMath.Clamp01(Math.Max(tactics.CounterAttack, 0.70f));
+                    _quickTacticToast = "Extra Striker";
+                    break;
+                case TacticCommand.GetInTheBox:
+                    tactics.ForwardRuns = TeamAIMath.Clamp01(Math.Max(tactics.ForwardRuns + 0.20f, 0.80f));
+                    tactics.Width = TeamAIMath.Clamp01(tactics.Width - 0.05f);
+                    _quickTacticToast = "Get In The Box";
+                    break;
+                case TacticCommand.MentalityBalanced:
+                    tactics.Mentality = TeamAIMentality.Balanced;
+                    _quickTacticToast = "Balanced";
+                    break;
+                case TacticCommand.MentalityDefensive:
+                    tactics.Mentality = TeamAIMentality.Defensive;
+                    _quickTacticToast = "Defensive";
+                    break;
+                case TacticCommand.MentalityAttacking:
+                    tactics.Mentality = TeamAIMentality.Attacking;
+                    _quickTacticToast = "Attacking";
+                    break;
+                case TacticCommand.Substitution:
+                    PendingQuickSubRequest = true;
+                    _quickTacticToast = "Quick Sub";
+                    break;
+            }
+        }
 
         /// <summary>Route converted commentary events to a sink (e.g. the coordinator's audio bridge).</summary>
         public void SetCommentarySink(ICommentaryEventSink sink) => _commentarySink = sink;
@@ -308,6 +499,11 @@ namespace OpenFifa.Core
                     AwayShots = s.AwayShots,
                     HomePossession = total > 0 ? s.HomePossessionTicks / (float)total : 0.5f,
                     Finished = IsFinished,
+                    Stats = Stats,
+                    HomeStats = Stats.Home,
+                    AwayStats = Stats.Away,
+                    ManOfTheMatchPlayerId = Stats.ManOfTheMatchPlayerId,
+                    ManOfTheMatchRating = Stats.ManOfTheMatchRating,
                 };
             }
         }
@@ -322,6 +518,7 @@ namespace OpenFifa.Core
             _frameEvents.Clear();
             _frameCommentary.Clear();
             _frameCues.Clear();
+            FlushExternalEvents(commentaryNow);
             if (input != null) HumanSlots[0].Input = input;
             if (Paused || IsFinished) return 0;
             if (frameSeconds > Options.MaxFrameTime) frameSeconds = Options.MaxFrameTime;
@@ -346,9 +543,18 @@ namespace OpenFifa.Core
             _frameEvents.Clear();
             _frameCommentary.Clear();
             _frameCues.Clear();
+            FlushExternalEvents(-1);
             if (input != null) HumanSlots[0].Input = input;
             if (!IsFinished) StepInternal(-1);
             return _frameEvents;
+        }
+
+        private void FlushExternalEvents(double commentaryNow)
+        {
+            if (_pendingExternalEvents.Count == 0) return;
+            for (int i = 0; i < _pendingExternalEvents.Count; i++) _frameEvents.Add(_pendingExternalEvents[i]);
+            PushCommentary(_pendingExternalEvents, commentaryNow);
+            _pendingExternalEvents.Clear();
         }
 
         /// <summary>
@@ -433,6 +639,23 @@ namespace OpenFifa.Core
                 // Play stopped: walk a seat player who wandered into the run-off back on (the team AI only repositions its own).
                 if (slot.Input != null) SeatRestartGuard.Apply(Sim, slot.ControlledId, CameraYaw, ref ci);
                 slot.LastControlIntent = ci;
+                if (ci.Tactic != TacticCommand.None) ApplyQuickTactic(ci.Tactic, slot.Team);
+                if (ci.TriggerRun)
+                    AI.World.Directives[(int)slot.Team].RequestRun(-1, SimVec3.Zero, false, AI.World.Time + TeammateCallResolver.RunSeconds);
+                if (ci.CallShort && slot.ControlledId >= 0)
+                {
+                    var cp = Sim.State.Players[slot.ControlledId].Position;
+                    float sign = Sim.AttackSign(slot.Team);
+                    float targetZ = SimMath.Clamp(cp.Z - sign * 6.5f, -Sim.Config.Pitch.HalfLength + 2f, Sim.Config.Pitch.HalfLength - 2f);
+                    AI.World.Directives[(int)slot.Team].RequestRun(-1, new SimVec3(cp.X * 0.8f, 0f, targetZ), true, AI.World.Time + 2.0f);
+                }
+                if (ci.PassAndGo && ci.Action == ControlAction.Pass && slot.ControlledId >= 0)
+                {
+                    var cp = Sim.State.Players[slot.ControlledId].Position;
+                    float sign = Sim.AttackSign(slot.Team);
+                    float targetZ = SimMath.Clamp(cp.Z + sign * 16f, -Sim.Config.Pitch.HalfLength + 2f, Sim.Config.Pitch.HalfLength - 2f);
+                    AI.World.Directives[(int)slot.Team].RequestRun(slot.ControlledId, new SimVec3(cp.X, 0f, targetZ), true, AI.World.Time + TeammateCallResolver.RunSeconds);
+                }
                 if (k < _slotIntents.Length) _slotIntents[k] = ci;
             }
 
@@ -512,6 +735,11 @@ namespace OpenFifa.Core
                 var slot = HumanSlots[k];
                 int controlled = slot.ControlledId;
                 if ((slot.LastControlIntent.Held & ControlHeld.TeammatePress) != 0) ApplyTeammatePress(slot.Team, humanMask);
+                if ((slot.LastControlIntent.KeeperRush || (slot.LastControlIntent.Held & ControlHeld.KeeperRush) != 0) &&
+                    Sim.State.Phase == SimMatchPhase.InPlay)
+                {
+                    ApplyKeeperRush(slot.Team, humanMask);
+                }
                 if (controlled >= 0 && slot.Input != null)
                 {
                     _intents[controlled] = HumanControlAdapter.ToIntent(slot.LastControlIntent, CameraYaw, Sim, controlled,
@@ -534,18 +762,23 @@ namespace OpenFifa.Core
                 slot.Selector.Update(Sim, events, ci, Profile.AutoSwitchOnReception, Profile.AutoSwitchDefenceDistance, others);
             }
             Animation.Update(Sim, events);
+            Stats.Observe(Sim, events);
+            if (Options.EnableReplayRecording) ReplayBuffer.Record(Sim, Animation, events);
 
             for (int i = 0; i < events.Count; i++) _frameEvents.Add(events[i]);
-            if (events.Count > 0)
+            PushCommentary(events, commentaryNow);
+        }
+
+        private void PushCommentary(IReadOnlyList<MatchEvent> events, double commentaryNow)
+        {
+            if (events == null || events.Count == 0) return;
+            double now = commentaryNow >= 0 ? commentaryNow : SimTime;
+            var ce = Commentary.Convert(events, now);
+            for (int i = 0; i < ce.Count; i++)
             {
-                double now = commentaryNow >= 0 ? commentaryNow : SimTime;
-                var ce = Commentary.Convert(events, now);
-                for (int i = 0; i < ce.Count; i++)
-                {
-                    _frameCommentary.Add(ce[i]);
-                    _commentarySink?.OnCommentaryEvent(ce[i]);
-                    if (_commentaryEngine != null) _frameCues.AddRange(_commentaryEngine.Push(ce[i]));
-                }
+                _frameCommentary.Add(ce[i]);
+                _commentarySink?.OnCommentaryEvent(ce[i]);
+                if (_commentaryEngine != null) _frameCues.AddRange(_commentaryEngine.Push(ce[i]));
             }
         }
 
@@ -592,6 +825,18 @@ namespace OpenFifa.Core
             if (to.SqrMagnitude < 1e-4f) return;
             _intents[best] = PlayerIntent.MoveOnly(to.Normalized, true);
             if (to.Magnitude < 1.6f) { _intents[best].Action = IntentAction.Jockey; }
+        }
+
+        /// <summary>Held GK rush: sends the user team's goalkeeper out toward the ball.</summary>
+        private void ApplyKeeperRush(SimTeam team, long humanMask)
+        {
+            var s = Sim.State;
+            int keeperId = MatchSim.KeeperId(team);
+            if ((humanMask & (1L << keeperId)) != 0 || s.Players[keeperId].SentOff) return;
+            if (s.Owner >= 0 && MatchSim.TeamOf(s.Owner) == team) return;
+            SimVec3 to = (s.Ball.Position - s.Players[keeperId].Position).Flat;
+            if (to.SqrMagnitude < 1e-4f) return;
+            _intents[keeperId] = PlayerIntent.MoveOnly(to.Normalized, true);
         }
     }
 }

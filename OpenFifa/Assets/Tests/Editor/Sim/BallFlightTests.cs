@@ -209,16 +209,29 @@ namespace OpenFifa.Tests.Editor.Sim
             Assert.GreaterOrEqual((at.Position - b.Position).Flat.Magnitude, 10f);
         }
 
-        // ---- Review item 13: grounded Magnus (documented as not applied). ----
+        // ---- Ground swerve: zero/low spin stays straight; high side spin gently bends curved ground passes. ----
 
         [Test]
-        public void Step_RollingBallWithSideSpin_NoMagnusCurlOnTheGround()
+        public void Step_RollingBallWithZeroOrLowSideSpin_StaysStraightOnTheGround()
+        {
+            var v = new SimVec3(0f, 0f, 12f);
+            foreach (float sideSpin in new[] { 0f, 2.5f })
+            {
+                SimVec3 spin = BallIntegrator.RollingSpin(v, Ball.Radius, sideSpin);
+                var b = new SimBall { Position = new SimVec3(0f, Ball.Radius, 0f), Velocity = v, Spin = spin, Grounded = true };
+                for (int i = 0; i < 240; i++) BallIntegrator.Step(ref b, Ball, SimTestHelpers.HugePitch, SimTestHelpers.BallDt);
+                Assert.AreEqual(0f, b.Position.X, 1e-4f, $"sideSpin {sideSpin}");
+            }
+        }
+
+        [Test]
+        public void Step_RollingBallWithHighSideSpin_GentlySwervesOnGround()
         {
             var v = new SimVec3(0f, 0f, 12f);
             SimVec3 spin = BallIntegrator.RollingSpin(v, Ball.Radius, 40f);
             var b = new SimBall { Position = new SimVec3(0f, Ball.Radius, 0f), Velocity = v, Spin = spin, Grounded = true };
             for (int i = 0; i < 240; i++) BallIntegrator.Step(ref b, Ball, SimTestHelpers.HugePitch, SimTestHelpers.BallDt);
-            Assert.AreEqual(0f, b.Position.X, 1e-3f);
+            Assert.That(b.Position.X, Is.InRange(0.05f, 1.0f), $"ground swerve {b.Position.X:F3} m");
         }
     }
 }

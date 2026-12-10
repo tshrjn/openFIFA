@@ -259,5 +259,120 @@ namespace OpenFifa.Tests.Editor.Sim
 
             Assert.Greater(reds, 0, "a DOGSO foul from behind should send the defender off");
         }
+
+        [Test]
+        public void TrySubstitute_EnforcesRulesLimitsResetsStateAndRestoresCleanly()
+        {
+            var setup = MatchSetup.CreateDefault(12);
+            setup.HomeBench = MatchSetup.CreateDefaultBench(7);
+            setup.HomeBench[1].Pace = 95;
+            setup.HomeBench[2].Pace = 88;
+            var sim = new MatchSim(new MatchSimConfig(), setup);
+            SimTestHelpers.ForceOpenPlay(sim);
+
+            Assert.IsTrue(sim.CanSubstitute(0));
+            Assert.AreEqual(0, sim.SubsUsed(0));
+            Assert.AreEqual(7, sim.GetBenchPlayers(0).Length);
+
+            // Exhausted player with windup & yellow card on slot 9
+            sim.State.Players[9].Stamina = 0.2f;
+            sim.State.Players[9].YellowCards = 1;
+            sim.State.Players[9].ActionState = SimPlayerActionState.WindUp;
+            sim.State.Players[9].PendingAction = IntentAction.Shoot;
+
+            var snapBefore = sim.CaptureSnapshot();
+            int origPace = sim.AttributesOf(9).Pace;
+
+            Assert.IsTrue(sim.TrySubstitute(0, 9, 1));
+            Assert.AreEqual(1, sim.SubsUsed(0));
+            Assert.IsTrue(sim.IsBenchUsed(0, 1));
+            Assert.AreEqual(95, sim.AttributesOf(9).Pace);
+            Assert.IsFalse(sim.AttributesOf(9).IsGoalkeeper);
+            Assert.AreEqual(1.0f, sim.State.Players[9].Stamina, 1e-5f);
+            Assert.AreEqual(0, sim.State.Players[9].YellowCards);
+            Assert.AreEqual(SimPlayerActionState.Free, sim.State.Players[9].ActionState);
+            Assert.AreEqual(IntentAction.None, sim.State.Players[9].PendingAction);
+            Assert.AreEqual(MatchEventType.Substitution, sim.Events[sim.Events.Count - 1].Type);
+            Assert.AreEqual(9, sim.Events[sim.Events.Count - 1].PlayerId);
+            Assert.AreEqual(1, sim.Events[sim.Events.Count - 1].OtherPlayerId);
+
+            // Same bench player cannot be used twice
+            Assert.IsFalse(sim.TrySubstitute(0, 8, 1));
+
+            // SentOff player cannot be substituted
+            sim.State.Players[4].SentOff = true;
+            Assert.IsFalse(sim.TrySubstitute(0, 4, 2));
+
+            // GK swap on slot 0 is allowed and keeps IsGoalkeeper = true
+            Assert.IsTrue(sim.TrySubstitute(0, 0, 0));
+            Assert.IsTrue(sim.AttributesOf(0).IsGoalkeeper);
+
+            // Max 5 subs per team
+            Assert.IsTrue(sim.TrySubstitute(0, 8, 2));
+            Assert.IsTrue(sim.TrySubstitute(0, 7, 3));
+            Assert.IsTrue(sim.TrySubstitute(0, 6, 4));
+            Assert.AreEqual(5, sim.SubsUsed(0));
+            Assert.IsFalse(sim.CanSubstitute(0));
+            Assert.IsFalse(sim.TrySubstitute(0, 5, 5));
+
+            // Restoring pre-sub snapshot reverts attributes & sub counters
+            sim.RestoreSnapshot(snapBefore);
+            Assert.AreEqual(0, sim.SubsUsed(0));
+            Assert.AreEqual(origPace, sim.AttributesOf(9).Pace);
+        }
+
+        [Test]
+        public void HoldAtHalfTime_HoldsUntilResumeSecondHalfIsCalled()
+        {
+            var cfg = new MatchSimConfig { HalfDurationSeconds = 2f, HalfTimeBreakSeconds = 0.2f, HoldAtHalfTime = true };
+            var sim = SimTestHelpers.NewSim(21, cfg);
+            var intents = SimTestHelpers.IdleIntents();
+
+            Assert.IsTrue(SimTestHelpers.StepUntil(sim, intents, MatchEventType.HalfTime, 300, out _));
+            Assert.AreEqual(SimMatchPhase.HalfTime, sim.Phase);
+
+            // Step way past HalfTimeBreakSeconds: must stay in HalfTime
+            for (int i = 0; i < 180; i++) sim.Step(intents);
+            Assert.AreEqual(SimMatchPhase.HalfTime, sim.Phase);
+            Assert.AreEqual(1, sim.State.Half);
+
+            Assert.IsTrue(sim.ResumeSecondHalf());
+            Assert.AreEqual(2, sim.State.Half);
+            Assert.AreEqual(SimMatchPhase.AwaitingRestart, sim.Phase);
+            // Calling again outside HalfTime is a safe no-op
+            Assert.IsFalse(sim.ResumeSecondHalf());
+        }
+
+        [Test]
+        public void AddedTime_TracksOneToFiveMinutesAndExtendsHalfOnlyWhenEnabled()
+        {
+            var cfgDefault = new MatchSimConfig { HalfDurationSeconds = 2f };
+            var simDefault = SimTestHelpers.NewSim(31, cfgDefault);
+            Assert.That(simDefault.AddedTimeMinutes, Is.InRange(1, 5));
+            Assert.AreEqual(0f, simDefault.AddedTimeSeconds, 1e-5f);
+
+            var cfgStoppage = new MatchSimConfig { HalfDurationSeconds = 9f, EnableStoppageTime = true };
+            var simStop = SimTestHelpers.NewSim(31, cfgStoppage);
+            SimTestHelpers.ForceOpenPlay(simStop);
+            // Inject several stoppages and goals via state/events: schedule restarts
+            for (int k = 0; k < 12; k++)
+            {
+                SimTestHelpers.ScheduleRestart(simStop, RestartType.ThrowIn, SimTeam.Home, SimVec3.Zero);
+                simStop.Step(SimTestHelpers.IdleIntents());
+            }
+            Assert.That(simStop.AddedTimeMinutes, Is.InRange(1, 5));
+            Assert.Greater(simStop.AddedTimeSeconds, 0f);
+
+            // Half cannot end at HalfDurationSeconds when EnableStoppageTime = true
+            simStop.State.Phase = SimMatchPhase.InPlay;
+            simStop.State.Clock = cfgStoppage.HalfDurationSeconds + 0.01f;
+            simStop.Step(SimTestHelpers.IdleIntents());
+            Assert.AreEqual(SimMatchPhase.InPlay, simStop.Phase);
+
+            // Ends once past HalfDurationSeconds + AddedTimeSeconds
+            simStop.State.Clock = cfgStoppage.HalfDurationSeconds + simStop.AddedTimeSeconds + 0.05f;
+            simStop.Step(SimTestHelpers.IdleIntents());
+            Assert.AreEqual(SimMatchPhase.HalfTime, simStop.Phase);
+        }
     }
 }

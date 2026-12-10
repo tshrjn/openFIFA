@@ -18,6 +18,12 @@ namespace OpenFifa.Core
         public float FoulDelay = 1.2f;
         public float HalfTimeBreakSeconds = 1.0f;
 
+        /// <summary>When true, half-time stays in <see cref="SimMatchPhase.HalfTime"/> until <see cref="MatchSim.ResumeSecondHalf"/> is called.</summary>
+        public bool HoldAtHalfTime = false;
+
+        /// <summary>When true, each half extends past <see cref="HalfDurationSeconds"/> by <see cref="MatchSimState.AddedTimeMinutes"/> scaled to half length.</summary>
+        public bool EnableStoppageTime = false;
+
         /// <summary>If the restart taker does nothing for this long, the sim plays a short pass for them.</summary>
         public float RestartAutoTakeSeconds = 8f;
 

@@ -8,16 +8,31 @@ namespace OpenFifa.Core
     public sealed class MatchSetup
     {
         public const int PlayersPerTeam = 11;
+        public const int MaxBenchPlayers = 7;
+        public const int MaxSubstitutions = 5;
 
         public ulong Seed = 1UL;
         public SimPlayerAttributes[] Home = new SimPlayerAttributes[PlayersPerTeam];
         public SimPlayerAttributes[] Away = new SimPlayerAttributes[PlayersPerTeam];
+        /// <summary>Optional substitute benches (up to <see cref="MaxBenchPlayers"/> each). Null when no bench is configured.</summary>
+        public SimPlayerAttributes[] HomeBench;
+        public SimPlayerAttributes[] AwayBench;
         public SimVec3[] HomeFormation = DefaultFormation();
         public SimVec3[] AwayFormation = DefaultFormation();
         public SimTeam FirstKickOff = SimTeam.Home;
 
         /// <summary>Slot of the kick-off taker in each squad (default: a striker).</summary>
         public int KickOffTakerSlot = 10;
+
+        /// <summary>Builds a default 7-player bench (1 GK + 6 outfielders) for tests and quick matches.</summary>
+        public static SimPlayerAttributes[] CreateDefaultBench(int count = MaxBenchPlayers)
+        {
+            int n = count < 0 ? 0 : (count > MaxBenchPlayers ? MaxBenchPlayers : count);
+            var bench = new SimPlayerAttributes[n];
+            for (int i = 0; i < n; i++)
+                bench[i] = i == 0 ? SimPlayerAttributes.DefaultGoalkeeper() : new SimPlayerAttributes();
+            return bench;
+        }
 
         public static MatchSetup CreateDefault(ulong seed)
         {

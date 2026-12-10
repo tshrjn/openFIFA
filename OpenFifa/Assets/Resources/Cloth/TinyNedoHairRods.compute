@@ -1,0 +1,235 @@
+// ============================================================================
+// Tiny-NeDO v3 — Cosserat / Discrete Elastic Rods for Real-Time Hair (HLSL)
+// ============================================================================
+// Direct Unity HLSL compute port of wrong-nebula/tinyNeDO shaders/rod_grad.wgsl
+// (Apache-2.0). Extends the exact same 26.8 KB Tiny-NeDO v3 neural optimizer
+// (tiny_nedo_v3_w32.f16.bytes) to 1D elastic hair strands (axial stretch +
+// discrete curvature bending + anisotropic cross-wind drag + cranial ellipsoid
+// collision + GPU tapered ribbon extrusion) with zero extra network weights.
+// ============================================================================
+
+#pragma kernel ClearRodGrad
+#pragma kernel RodStretchBendGrad
+#pragma kernel IntegrateRods
+#pragma kernel RodHeadCollide
+#pragma kernel BuildHairRibbons
+
+uint _NumNodes;
+uint _NumSegs;
+uint _NumBends;
+uint _NumStrands;
+uint _NodesPerStrand;
+float _RodDt;
+float _RodDamping;
+
+float4 _WindDrag;         // xyz = world wind vel (m/s), w = strand aerodynamic drag coeff
+float4 _HeadCenterRadius; // xyz = head ellipsoid center WS, w = cranial base radius (m)
+float4 _HeadAxesScale;    // xyz = ellipsoid axis scales (rx/r, ry/r, rz/r), w = friction
+float4 _CamPosWidth;      // xyz = camera world pos, w = strand base half-width (m)
+
+StructuredBuffer<uint2>  _RodSegs;      // [S] (v0, v1)
+StructuredBuffer<float4> _RodSegMeta;   // [S] (rest_len, k_stretch, 0, 0)
+StructuredBuffer<uint4>  _RodBends;     // [B] (v0, v1, v2, 0)
+StructuredBuffer<float4> _RodBendMeta;  // [B] (k_bend, l0, l1, 0)
+StructuredBuffer<float4> _RodPins;      // [N] xyz = world root/guide pin target, w = pin weight (0..1)
+
+RWStructuredBuffer<float4> _PosCurr;    // [N] xyz = current pos WS, w = invMass (0 if pinned)
+RWStructuredBuffer<float4> _VelCurr;    // [N] xyz = velocity WS
+RWStructuredBuffer<uint>   _GradU32;    // [N*4] bitcast f32 atomic gradient accumulator
+RWStructuredBuffer<float4> _RibbonPos;  // [N*2] extruded tapered ribbon vertex positions WS
+RWStructuredBuffer<float4> _RibbonNorm; // [N*2] extruded ribbon normals WS
+
+void AtomicAddFloat(uint idx, float delta)
+{
+    if (delta == 0.0) return;
+    uint oldBits = _GradU32[idx];
+    [allow_uav_condition]
+    for (int iter = 0; iter < 32; iter++)
+    {
+        uint newBits = asuint(asfloat(oldBits) + delta);
+        uint origBits;
+        InterlockedCompareExchange(_GradU32[idx], oldBits, newBits, origBits);
+        if (origBits == oldBits) break;
+        oldBits = origBits;
+    }
+}
+
+void AddGrad(uint vIdx, float3 g)
+{
+    uint baseIdx = vIdx * 4u;
+    AtomicAddFloat(baseIdx + 0u, g.x);
+    AtomicAddFloat(baseIdx + 1u, g.y);
+    AtomicAddFloat(baseIdx + 2u, g.z);
+}
+
+[numthreads(64, 1, 1)]
+void ClearRodGrad(uint3 id : SV_DispatchThreadID)
+{
+    uint idx = id.x;
+    if (idx >= _NumNodes * 4u) return;
+    _GradU32[idx] = 0u;
+}
+
+[numthreads(64, 1, 1)]
+void RodStretchBendGrad(uint3 id : SV_DispatchThreadID)
+{
+    uint idx = id.x;
+
+    // 1. Axial stretch + anisotropic cylindrical cross-wind drag (produces natural strand flutter)
+    if (idx < _NumSegs)
+    {
+        uint2 seg = _RodSegs[idx];
+        float4 smeta = _RodSegMeta[idx];
+        float3 x0 = _PosCurr[seg.x].xyz;
+        float3 x1 = _PosCurr[seg.y].xyz;
+        float3 e = x1 - x0;
+        float len = length(e);
+        if (len > 1.0e-7)
+        {
+            float3 dir = e / len;
+            float3 f_s = smeta.y * (len - smeta.x) * dir;
+            float3 g_aero = float3(0.0, 0.0, 0.0);
+            if (_WindDrag.w > 0.0)
+            {
+                float3 vm = 0.5 * (_VelCurr[seg.x].xyz + _VelCurr[seg.y].xyz);
+                float3 v_rel = _WindDrag.xyz - vm;
+                float vmLen = length(v_rel);
+                if (vmLen > 18.0) v_rel *= (18.0 / vmLen);
+                float3 v_perp = v_rel - dot(v_rel, dir) * dir;
+                float3 f_w = (_WindDrag.w * smeta.x) * (v_perp * length(v_perp) + 0.25 * v_rel);
+                g_aero = -0.5 * f_w;
+            }
+            AddGrad(seg.x, -f_s + g_aero);
+            AddGrad(seg.y,  f_s + g_aero);
+        }
+    }
+
+    // 2. Discrete curvature bending energy: E = 0.5 * kb * || (x2-x1)/l1 - (x1-x0)/l0 ||^2
+    if (idx < _NumBends)
+    {
+        uint4 b = _RodBends[idx];
+        float4 bm = _RodBendMeta[idx];
+        float3 x0 = _PosCurr[b.x].xyz;
+        float3 x1 = _PosCurr[b.y].xyz;
+        float3 x2 = _PosCurr[b.z].xyz;
+        float inv0 = 1.0 / max(bm.y, 1.0e-5);
+        float inv1 = 1.0 / max(bm.z, 1.0e-5);
+        float3 t0 = (x1 - x0) * inv0;
+        float3 t1 = (x2 - x1) * inv1;
+        float3 kappa = t1 - t0;
+        float kb = bm.x;
+        float3 g0 = (kb * inv0) * kappa;
+        float3 g2 = (kb * inv1) * kappa;
+        float3 g1 = -g0 - g2;
+        AddGrad(b.x, g0);
+        AddGrad(b.y, g1);
+        AddGrad(b.z, g2);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void IntegrateRods(uint3 id : SV_DispatchThreadID)
+{
+    uint idx = id.x;
+    if (idx >= _NumNodes) return;
+
+    float4 pos = _PosCurr[idx];
+    if (pos.w <= 0.0) return; // pinned root
+
+    uint baseIdx = idx * 4u;
+    float3 grad = float3(
+        asfloat(_GradU32[baseIdx + 0u]),
+        asfloat(_GradU32[baseIdx + 1u]),
+        asfloat(_GradU32[baseIdx + 2u])
+    );
+    float3 vel = _VelCurr[idx].xyz;
+    float dt = clamp(_RodDt, 1e-4, 0.02);
+    // Symplectic implicit-damped Cosserat rod step with gravity & gradient descent
+    float3 acc = float3(0.0, -9.81, 0.0) - grad * (pos.w * 0.0025);
+    vel = (vel + acc * dt) * exp(-_RodDamping * dt);
+    float speed = length(vel);
+    if (speed > 12.0) vel *= (12.0 / speed);
+    pos.xyz += vel * dt;
+
+    _PosCurr[idx] = pos;
+    _VelCurr[idx] = float4(vel, 0.0);
+}
+
+[numthreads(64, 1, 1)]
+void RodHeadCollide(uint3 id : SV_DispatchThreadID)
+{
+    uint idx = id.x;
+    if (idx >= _NumNodes) return;
+
+    float4 pin = _RodPins[idx];
+    float4 pos = _PosCurr[idx];
+    float4 vel = _VelCurr[idx];
+
+    // Hard/soft pin roots and scalp-guide anchors directly to animated head bone
+    if (pin.w >= 0.99)
+    {
+        _PosCurr[idx] = float4(pin.xyz, pos.w);
+        _VelCurr[idx] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    if (pin.w > 0.01)
+    {
+        pos.xyz = lerp(pos.xyz, pin.xyz, pin.w * 0.35);
+    }
+
+    // Ellipsoidal cranium collision (prevents hair strands from ever clipping inside the skull!)
+    float rBase = max(_HeadCenterRadius.w, 0.02);
+    float3 radii = max(_HeadAxesScale.xyz * rBase, 0.02);
+    float3 rel = pos.xyz - _HeadCenterRadius.xyz;
+    float3 normRel = rel / radii;
+    float d = length(normRel);
+    if (d < 1.0 && d > 1.0e-6)
+    {
+        float3 surfaceDir = normRel / d;
+        float3 surfacePos = _HeadCenterRadius.xyz + surfaceDir * radii;
+        float3 nrm = normalize(surfaceDir / radii);
+        pos.xyz = surfacePos + nrm * 0.002;
+        float vn = dot(vel.xyz, nrm);
+        if (vn < 0.0)
+        {
+            vel.xyz -= vn * nrm;
+            vel.xyz *= (1.0 - saturate(_HeadAxesScale.w));
+        }
+    }
+
+    _PosCurr[idx] = pos;
+    _VelCurr[idx] = vel;
+}
+
+[numthreads(64, 1, 1)]
+void BuildHairRibbons(uint3 id : SV_DispatchThreadID)
+{
+    uint idx = id.x;
+    uint total = _NumStrands * _NodesPerStrand;
+    if (idx >= total) return;
+
+    uint s = idx / _NodesPerStrand;
+    uint k = idx % _NodesPerStrand;
+    uint baseIdx = s * _NodesPerStrand;
+
+    float3 p = _PosCurr[idx].xyz;
+    float3 pPrev = _PosCurr[baseIdx + (k > 0u ? k - 1u : 0u)].xyz;
+    float3 pNext = _PosCurr[baseIdx + min(k + 1u, _NodesPerStrand - 1u)].xyz;
+    float3 tang = pNext - pPrev;
+    float tl = length(tang);
+    tang = (tl > 1.0e-6) ? (tang / tl) : float3(0.0, -1.0, 0.0);
+
+    float3 toCam = normalize(_CamPosWidth.xyz - p);
+    float3 side = cross(tang, toCam);
+    float sl = length(side);
+    side = (sl > 1.0e-5) ? (side / sl) : float3(1.0, 0.0, 0.0);
+    float3 nrm = normalize(cross(side, tang));
+
+    float u = (float)k / (float)max(_NodesPerStrand - 1u, 1u);
+    float hw = _CamPosWidth.w * (1.0 - 0.82 * u * u);
+    _RibbonPos[idx * 2u + 0u] = float4(p - side * hw, 1.0);
+    _RibbonPos[idx * 2u + 1u] = float4(p + side * hw, 1.0);
+    _RibbonNorm[idx * 2u + 0u] = float4(normalize(nrm - side * 0.28), 0.0);
+    _RibbonNorm[idx * 2u + 1u] = float4(normalize(nrm + side * 0.28), 0.0);
+}

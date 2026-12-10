@@ -1,0 +1,273 @@
+// ============================================================================
+// Tiny-NeDO v2 — Unity HLSL Physics ComputeShader
+// Anisotropic Stable Neo-Hookean Cloth + Hinges + Wind/Aero + 32 Dynamic Capsules + Bone Pins
+// ============================================================================
+#pragma kernel PrepareStep
+#pragma kernel VertexGradSDF
+#pragma kernel ClothElasticGrad
+#pragma kernel DatApplyPred
+#pragma kernel DatApplyAndAccept
+#pragma kernel FinishStep
+#pragma kernel ClearFullMesh
+#pragma kernel AccumClothNormals
+#pragma kernel ScatterClothToMesh
+
+uint _NumVerts, _NumFaces, _NumHinges, _NumCapsules, _UsePinTargets, _FullVertCount;
+float _Dt, _Gravity, _Damping, _Mu, _Bulk, _StretchSlope, _FloorY;
+float4 _WindVec;     // xyz = wind, w = drag
+float4 _AnisoParams; // x = warp, y = weft, z = lift, w = floorY
+
+RWStructuredBuffer<float4> _PosCurr, _VelCurr, _Inertial, _Candidate, _PredDisp;
+RWStructuredBuffer<uint> _GradU32;
+StructuredBuffer<float4> _RawGrad, _UpdateOut, _Capsules, _PinTargets;
+RWStructuredBuffer<float4> _LastGrad, _LastUpdate, _LogScale;
+
+StructuredBuffer<uint4> _Faces, _Hinges;
+StructuredBuffer<float4> _FaceDmInv;
+StructuredBuffer<float> _FaceArea, _HingeWeight;
+
+void AtomicAddF32(uint idx, float delta) {
+    if (delta == 0.0) return;
+    uint oldBits = _GradU32[idx], orig;
+    [allow_uav_condition]
+    while (true) {
+        uint newBits = asuint(asfloat(oldBits) + delta);
+        InterlockedCompareExchange(_GradU32[idx], oldBits, newBits, orig);
+        if (orig == oldBits) break;
+        oldBits = orig;
+    }
+}
+
+void AddGrad3(uint v, float3 g) {
+    uint b = v * 4u;
+    AtomicAddF32(b, g.x); AtomicAddF32(b+1u, g.y); AtomicAddF32(b+2u, g.z);
+}
+
+float4 CapsuleSDF(float3 p, float3 a, float3 b, float r) {
+    float3 ab = b - a;
+    float ab2 = dot(ab, ab);
+    float t = ab2 > 1e-10 ? saturate(dot(p - a, ab) / ab2) : 0.0;
+    float3 rel = p - (a + t * ab);
+    float d = max(length(rel), 1e-6);
+    return float4(rel / d, d - r);
+}
+
+float3 ContactFriction(float gap, float3 n, float3 relU, float r, float k, float muF, float eps) {
+    float pen = max(r - gap, 0.0);
+    if (pen <= 0.0) return 0.0;
+    float load = 3.0 * k * pen * pen;
+    float3 g = -load * n;
+    float3 ut = relU - dot(relU, n) * n;
+    float s = length(ut);
+    if (s > 1e-8 && muF > 0.0) {
+        float dpsi = s < eps ? ((2.0 * s) / eps - (s * s) / (eps * eps)) : 1.0;
+        g += (muF * load * dpsi / s) * ut;
+    }
+    return g;
+}
+
+float3 ProjectSDF(float3 p) {
+    p.y = max(p.y, _FloorY);
+    uint nc = min(_NumCapsules, 32u);
+    for (uint c = 0u; c < nc; ++c) {
+        float4 c0 = _Capsules[c * 3u], c1 = _Capsules[c * 3u + 1u];
+        if (c0.w > 0.0) {
+            float4 cs = CapsuleSDF(p, c0.xyz, c1.xyz, c0.w);
+            if (cs.w < 0.0) p -= cs.w * cs.xyz;
+        }
+    }
+    return p;
+}
+
+[numthreads(64, 1, 1)]
+void PrepareStep(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x; if (i >= _NumVerts) return;
+    float4 p = _PosCurr[i], v = _VelCurr[i];
+    bool pinned = v.w > 0.5;
+    float3 y = p.xyz + (_Dt * exp(-_Damping * _Dt)) * v.xyz;
+    if (pinned) {
+        float3 tgt = p.xyz;
+        if (_UsePinTargets > 0u) { float4 pt = _PinTargets[i]; if (pt.w > 0.5) tgt = pt.xyz; }
+        _Inertial[i] = float4(tgt, p.w);
+        _Candidate[i] = float4(p.xyz, v.w);
+        _PredDisp[i] = float4(tgt - p.xyz, 1.0);
+        return;
+    }
+    _Inertial[i] = float4(y, p.w);
+    float3 pred = y; pred.y -= _Gravity * _Dt * _Dt;
+    pred = ProjectSDF(pred);
+    _Candidate[i] = float4(p.xyz, v.w);
+    _PredDisp[i] = float4(pred - p.xyz, 0.0);
+}
+
+[numthreads(64, 1, 1)]
+void VertexGradSDF(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x; if (i >= _NumVerts) return;
+    float3 x = _Candidate[i].xyz, xp = _PosCurr[i].xyz, y = _Inertial[i].xyz;
+    float m = _PosCurr[i].w, pf = _VelCurr[i].w;
+    float3 g = (m / (_Dt * _Dt)) * (x - y);
+    g.y += _Gravity * m;
+    float eps = max(0.01 * _Dt, 1e-6);
+    g += ContactFriction(x.y - _FloorY, float3(0, 1, 0), x - xp, 0.012, 5e4, 0.35, eps);
+    uint nc = min(_NumCapsules, 32u);
+    for (uint c = 0u; c < nc; ++c) {
+        float4 c0 = _Capsules[c*3u], c1 = _Capsules[c*3u+1u], cv = _Capsules[c*3u+2u];
+        if (c0.w > 0.0) {
+            float4 cs = CapsuleSDF(x, c0.xyz, c1.xyz, c0.w);
+            if (cs.w < 0.012) g += ContactFriction(cs.w, cs.xyz, (x - xp) - _Dt * cv.xyz, 0.012, 5e4, 0.35, eps);
+        }
+    }
+    uint b = i * 4u;
+    _GradU32[b] = asuint(g.x); _GradU32[b+1u] = asuint(g.y);
+    _GradU32[b+2u] = asuint(g.z); _GradU32[b+3u] = asuint(pf);
+}
+
+float3 NormalDeriv(float3 n, float len, float3 g) { return (g - n * dot(n, g)) / len; }
+
+[numthreads(64, 1, 1)]
+void ClothElasticGrad(uint3 gid : SV_DispatchThreadID) {
+    uint idx = gid.x;
+    if (idx < _NumFaces) {
+        float area = _FaceArea[idx];
+        if (area > 0.0) {
+            uint4 f = _Faces[idx];
+            float3 x0 = _Candidate[f.x].xyz, a = _Candidate[f.y].xyz - x0, b = _Candidate[f.z].xyz - x0;
+            float4 dm = _FaceDmInv[idx];
+            float3 f0 = a * dm.x + b * dm.y, f1 = a * dm.z + b * dm.w;
+            float3 cr = cross(f0, f1);
+            float det = dot(cr, cr), ratio = sqrt(max(det, 1e-20));
+            float ws = max(_AnisoParams.x, 1e-3), wf = max(_AnisoParams.y, 1e-3), bs = min(ws, wf);
+            float muE = _Mu * bs, bulkE = _Bulk * bs;
+            float deriv = det < 1e-20 ? (_StretchSlope * bs) : ((bulkE * (ratio - 1.0) - muE) / (2.0 * ratio));
+            float3 p0 = area * (muE * f0 + (2.0 * deriv) * cross(f1, cr));
+            float3 p1 = area * (muE * f1 + (2.0 * deriv) * cross(cr, f0));
+            float ku = _Mu * max(ws - bs, 0.0), kv = _Mu * max(wf - bs, 0.0);
+            if (ku > 0.0) p0 += (area * ku * (1.0 - 1.0 / max(length(f0), 1e-6))) * f0;
+            if (kv > 0.0) p1 += (area * kv * (1.0 - 1.0 / max(length(f1), 1e-6))) * f1;
+            float3 g1 = p0 * dm.x + p1 * dm.z, g2 = p0 * dm.y + p1 * dm.w;
+
+            float3 gAero = 0.0;
+            if (_WindVec.w > 0.0) {
+                float3 nr = cross(a, b); float nl = length(nr);
+                if (nl > 1e-7) {
+                    float3 nh = nr / nl;
+                    float3 vf = (_VelCurr[f.x].xyz + _VelCurr[f.y].xyz + _VelCurr[f.z].xyz) / 3.0;
+                    float3 vr = _WindVec.xyz - vf;
+                    float vm = length(vr); if (vm > 25.0) vr *= (25.0 / vm);
+                    float vn = dot(vr, nh);
+                    gAero = -(1.0 / 3.0) * ((_WindVec.w * 0.5 * nl * abs(vn) * vn) * nh + (_AnisoParams.z * 0.5 * nl * min(vm, 25.0)) * (vr - vn * nh));
+                }
+            }
+            AddGrad3(f.x, -g1 - g2 + gAero); AddGrad3(f.y, g1 + gAero); AddGrad3(f.z, g2 + gAero);
+        }
+    }
+    if (idx < _NumHinges) {
+        float hw = _HingeWeight[idx];
+        if (hw > 0.0) {
+            uint4 h = _Hinges[idx];
+            float3 x0 = _Candidate[h.x].xyz, x1 = _Candidate[h.y].xyz, x2 = _Candidate[h.z].xyz, x3 = _Candidate[h.w].xyz;
+            float3 a = x2-x0, b = x3-x0, c = x3-x1, d = x2-x1;
+            float3 first = cross(a,b), second = cross(c,d), edge = x3-x2;
+            float al = length(first), bl = length(second), el = length(edge);
+            if (al >= 1e-6 && bl >= 1e-6 && el >= 1e-6) {
+                float3 n1 = first/al, n2 = second/bl, t = edge/el, cr = cross(n1,n2);
+                float ca = dot(n1,n2), sa = dot(t,cr), ang = atan2(sa, ca);
+                float sc = hw * ang / max(ca*ca + sa*sa, 1e-12);
+                float3 g1 = NormalDeriv(n1, al, (-sa*sc)*n2 + (ca*sc)*cross(n2, t));
+                float3 g2 = NormalDeriv(n2, bl, (-sa*sc)*n1 + (ca*sc)*cross(t, n1));
+                float3 ge = NormalDeriv(t, el, (ca*sc)*cr);
+                float3 ga = cross(b,g1), gb = cross(g1,a), gc = cross(d,g2), gd = cross(g2,c);
+                AddGrad3(h.x, -ga-gb); AddGrad3(h.y, -gc-gd); AddGrad3(h.z, ga+gd-ge); AddGrad3(h.w, gb+gc+ge);
+            }
+        }
+    }
+}
+
+[numthreads(64, 1, 1)]
+void DatApplyPred(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x; if (i >= _NumVerts) return;
+    float3 cur = _PosCurr[i].xyz;
+    float pf = _VelCurr[i].w;
+    float3 prop = pf > 0.5 ? (cur + _PredDisp[i].xyz) : ProjectSDF(cur + _PredDisp[i].xyz);
+    _Candidate[i] = float4(prop, pf);
+}
+
+[numthreads(64, 1, 1)]
+void DatApplyAndAccept(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x;
+    if (i == 0u) _LogScale[0] = _LogScale[1];
+    if (i >= _NumVerts) return;
+    float3 cur = _Candidate[i].xyz;
+    float pf = _VelCurr[i].w;
+    float3 prop = cur;
+    if (pf <= 0.5) {
+        float3 d = _UpdateOut[i].xyz;
+        float3 off = cur - _PosCurr[i].xyz, noff = off + d;
+        float nl = length(noff); if (nl > 0.02) d = noff * (0.02 / nl) - off;
+        prop = ProjectSDF(cur + d);
+    }
+    _Candidate[i] = float4(prop, pf);
+    _LastGrad[i] = _RawGrad[i];
+    _LastUpdate[i] = float4(prop - cur, 0.0);
+}
+
+StructuredBuffer<uint> _ClothToFullMap;
+RWStructuredBuffer<float4> _FullPositions;
+RWStructuredBuffer<float4> _FullNormals;
+RWStructuredBuffer<uint> _NormalAccU32;
+
+void AtomicAddNrm(uint idx, float delta) {
+    if (delta == 0.0) return;
+    uint oldBits = _NormalAccU32[idx], orig;
+    [allow_uav_condition]
+    while (true) {
+        uint newBits = asuint(asfloat(oldBits) + delta);
+        InterlockedCompareExchange(_NormalAccU32[idx], oldBits, newBits, orig);
+        if (orig == oldBits) break;
+        oldBits = orig;
+    }
+}
+
+[numthreads(64, 1, 1)]
+void FinishStep(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x; if (i >= _NumVerts) return;
+    float4 prev = _PosCurr[i], nxt = _Candidate[i];
+    _PosCurr[i] = float4(nxt.xyz, prev.w);
+    _VelCurr[i] = float4((nxt.xyz - prev.xyz) / _Dt, _VelCurr[i].w);
+    uint b = i * 4u;
+    _NormalAccU32[b] = 0u; _NormalAccU32[b+1u] = 0u; _NormalAccU32[b+2u] = 0u; _NormalAccU32[b+3u] = 0u;
+}
+
+[numthreads(64, 1, 1)]
+void ClearFullMesh(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x; if (i >= _FullVertCount) return;
+    _FullPositions[i] = float4(0.0, 0.0, 0.0, 0.0);
+    _FullNormals[i] = float4(0.0, 1.0, 0.0, 0.0);
+}
+
+[numthreads(64, 1, 1)]
+void AccumClothNormals(uint3 gid : SV_DispatchThreadID) {
+    uint fi = gid.x; if (fi >= _NumFaces) return;
+    uint4 f = _Faces[fi];
+    float3 x0 = _PosCurr[f.x].xyz, x1 = _PosCurr[f.y].xyz, x2 = _PosCurr[f.z].xyz;
+    float3 fn = cross(x1 - x0, x2 - x0);
+    uint b0 = f.x * 4u, b1 = f.y * 4u, b2 = f.z * 4u;
+    AtomicAddNrm(b0, fn.x); AtomicAddNrm(b0+1u, fn.y); AtomicAddNrm(b0+2u, fn.z);
+    AtomicAddNrm(b1, fn.x); AtomicAddNrm(b1+1u, fn.y); AtomicAddNrm(b1+2u, fn.z);
+    AtomicAddNrm(b2, fn.x); AtomicAddNrm(b2+1u, fn.y); AtomicAddNrm(b2+2u, fn.z);
+}
+
+[numthreads(64, 1, 1)]
+void ScatterClothToMesh(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x; if (i >= _NumVerts) return;
+    uint fullIdx = _ClothToFullMap[i];
+    if (fullIdx >= _FullVertCount) return;
+    float3 pos = _PosCurr[i].xyz;
+    uint b = i * 4u;
+    float3 nrm = float3(asfloat(_NormalAccU32[b]), asfloat(_NormalAccU32[b+1u]), asfloat(_NormalAccU32[b+2u]));
+    float nl = length(nrm);
+    nrm = nl > 1e-6 ? (nrm / nl) : float3(0.0, 1.0, 0.0);
+    // w = 1.0 signals OpenFifaKit.shader to read live Tiny-NeDO world position & normal.
+    _FullPositions[fullIdx] = float4(pos, 1.0);
+    _FullNormals[fullIdx] = float4(nrm, 1.0);
+}

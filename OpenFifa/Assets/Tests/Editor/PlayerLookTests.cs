@@ -18,6 +18,10 @@ namespace OpenFifa.Tests.Editor
             Assert.AreEqual(a.SkinIndex, b.SkinIndex);
             Assert.AreEqual(a.HairColour.R, b.HairColour.R);
             Assert.AreEqual(a.BootAccent.G, b.BootAccent.G);
+            Assert.AreEqual(a.EyeR, b.EyeR, 1e-6f);
+            Assert.AreEqual(a.EyeG, b.EyeG, 1e-6f);
+            Assert.AreEqual(a.EyeB, b.EyeB, 1e-6f);
+            CollectionAssert.AreEqual(a.FaceMorphWeights, b.FaceMorphWeights);
         }
 
         [Test]
@@ -35,7 +39,7 @@ namespace OpenFifa.Tests.Editor
                 Assert.Less(JerseyComparer.GetLuminance(look.BootBase), 0.95f);
             }
             Assert.GreaterOrEqual(skins.Count, 4, "skin tones vary across two squads");
-            Assert.GreaterOrEqual(hair.Count, 3, "hair styles vary");
+            Assert.GreaterOrEqual(hair.Count, 4, "hair styles vary");
             Assert.GreaterOrEqual(facial.Count, 2, "facial hair varies");
         }
 
@@ -57,18 +61,25 @@ namespace OpenFifa.Tests.Editor
         }
 
         [Test]
-        public void ForPlayer_RosterHairStyleTokens_MapToStyles()
+        public void ForPlayer_RosterHairStyleTokens_MapToDistinctStyles()
         {
-            var expected = new System.Collections.Generic.Dictionary<string, HairStyle>
+            var expected = new Dictionary<string, HairStyle>
             {
-                { "buzz", HairStyle.Buzz }, { "short", HairStyle.Short }, { "curly", HairStyle.Curly }, { "afro", HairStyle.Curly },
-                { "long_tied", HairStyle.Tied }, { "bald", HairStyle.Bald }, { "braids", HairStyle.Buzz },
+                { "buzz", HairStyle.Buzz },
+                { "short", HairStyle.Short },
+                { "curly", HairStyle.Curly },
+                { "afro", HairStyle.Afro },
+                { "long_tied", HairStyle.Tied },
+                { "bald", HairStyle.Bald },
+                { "braids", HairStyle.Braids },
             };
             foreach (var token in RosterAppearance.HairStyles)
             {
                 var look = PlayerLook.ForPlayer("x-2", RosterAppearance.FromFields(null, token, null, null, null, null, null));
                 Assert.AreEqual(expected[token], look.Hair, token);
             }
+            Assert.IsTrue(PlayerLook.TryHairStyle("parted", out var parted));
+            Assert.AreEqual(HairStyle.Parted, parted);
         }
 
         [Test]
@@ -76,11 +87,56 @@ namespace OpenFifa.Tests.Editor
         {
             var look = PlayerLook.ForPlayer("x-3", Full());
             Assert.AreEqual(KitColorUtility.ParseOrDefault("#C9A66B", SimpleColor.Black).R, look.HairColour.R, 1e-4f);
-            Assert.AreEqual(FacialHair.Goatee, look.Facial);
+            Assert.AreEqual(HairStyle.Afro, look.Hair);
+            Assert.AreEqual(FacialHair.Moustache, look.Facial);
             Assert.AreEqual(1f, look.BootBase.R, 1e-4f);
             Assert.Less(JerseyComparer.GetLuminance(look.BootAccent), 0.2f, "white boots get a dark accent");
             foreach (var token in RosterAppearance.FacialHairStyles)
                 Assert.IsTrue(PlayerLook.TryFacialHair(token, out _), token);
+            Assert.IsTrue(PlayerLook.TryFacialHair("goatee", out var goatee));
+            Assert.AreEqual(FacialHair.Goatee, goatee);
+        }
+
+        [Test]
+        public void ForPlayer_FaceMorphWeights_AreDeterministicAndBounded()
+        {
+            var a1 = PlayerLook.ForPlayer("striker-09");
+            var a2 = PlayerLook.ForPlayer("striker-09");
+            var b = PlayerLook.ForPlayer("defender-04");
+            Assert.AreEqual(10, a1.FaceMorphWeights.Length);
+            Assert.AreEqual(10, PlayerLook.FaceMorphNames.Length);
+            bool anyDifferent = false;
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.AreEqual(a1.FaceMorphWeights[i], a2.FaceMorphWeights[i], 1e-6f);
+                Assert.That(a1.FaceMorphWeights[i], Is.InRange(0f, 1f));
+                if (System.Math.Abs(a1.FaceMorphWeights[i] - b.FaceMorphWeights[i]) > 1e-3f) anyDifferent = true;
+            }
+            Assert.IsTrue(anyDifferent, "different player ids should produce distinct facial morph profiles");
+            Assert.IsFalse(a1.FaceMorphWeights[0] > 0.01f && a1.FaceMorphWeights[1] > 0.01f,
+                "JawWide and JawNarrow should remain mutually exclusive");
+        }
+
+        [Test]
+        public void ForPlayer_IrisColors_AreRealisticAndCalibrated()
+        {
+            var lightBlue = PlayerLook.ForPlayer("iris-0", RosterAppearance.FromFields(0f, null, null, null, null, null, null));
+            var darkBrown = PlayerLook.ForPlayer("iris-0", RosterAppearance.FromFields(1f, null, null, null, null, null, null));
+            Assert.That(lightBlue.EyeR, Is.InRange(0.04f, 0.55f));
+            Assert.That(lightBlue.EyeG, Is.InRange(0.04f, 0.55f));
+            Assert.That(lightBlue.EyeB, Is.InRange(0.04f, 0.65f));
+            Assert.That(darkBrown.EyeR, Is.GreaterThan(darkBrown.EyeB), "deep skin eye colors are warm brown");
+
+            // Across a large cohort, both warm brown and cool hazel/green/blue iris colors appear.
+            int coolCount = 0, brownCount = 0;
+            for (int i = 0; i < 60; i++)
+            {
+                var l = PlayerLook.ForPlayer("cohort-" + i, RosterAppearance.FromFields(0.0f, null, null, null, null, null, null));
+                if (l.EyeB > l.EyeR) coolCount++;
+                else brownCount++;
+            }
+            Assert.Greater(coolCount, 0);
+            Assert.Greater(brownCount, 0);
         }
 
         [Test]
@@ -96,6 +152,7 @@ namespace OpenFifa.Tests.Editor
                 Assert.AreEqual(seeded.Facial, look.Facial);
                 Assert.AreEqual(seeded.HairColour.G, look.HairColour.G, 1e-5f);
                 Assert.AreEqual(seeded.BootBase.B, look.BootBase.B, 1e-5f);
+                CollectionAssert.AreEqual(seeded.FaceMorphWeights, look.FaceMorphWeights);
             }
         }
 

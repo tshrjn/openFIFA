@@ -60,6 +60,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// </summary>
         public bool LooksShowcase;
 
+        /// <summary>-spUiShowcase: captures still screenshots of every EA FC 27 menu, HUD, overlay, replay, pause, half-time, full-time, and night/rain broadcast view.</summary>
+        public bool UiShowcase;
+
         /// <summary>Frames per sequence and their spacing (s): 11 frames at 10 fps, the moment at frame 6.</summary>
         public const int SequenceFrames = 11;
         public const float SequenceStep = 0.1f;
@@ -88,14 +91,16 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private void Awake()
         {
             var args = Environment.GetCommandLineArgs();
-            for (int i = 0; i < args.Length - 1; i++)
+            for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "-spCapture") OutputDir = args[i + 1];
-                else if (args[i] == "-spCaptureSeconds") float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out Seconds);
-                else if (args[i] == "-spCaptureFps") int.TryParse(args[i + 1], out Fps);
-                if (args[i] == "-spKitStills" || args[i + 1] == "-spKitStills") KitStills = true;
-                if (args[i] == "-spLooks" || args[i + 1] == "-spLooks") Looks = true;
-                if (args[i] == "-spLooksShowcase" || args[i + 1] == "-spLooksShowcase") LooksShowcase = true;
+                string next = i + 1 < args.Length ? args[i + 1] : null;
+                if (args[i] == "-spCapture" && next != null) OutputDir = next;
+                else if (args[i] == "-spCaptureSeconds" && next != null) float.TryParse(next, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out Seconds);
+                else if (args[i] == "-spCaptureFps" && next != null) int.TryParse(next, out Fps);
+                else if (args[i] == "-spKitStills") KitStills = true;
+                else if (args[i] == "-spLooks") Looks = true;
+                else if (args[i] == "-spLooksShowcase") LooksShowcase = true;
+                else if (args[i] == "-spUiShowcase") UiShowcase = true;
             }
             _c = GetComponent<SinglePlayerMatchController>();
             if (string.IsNullOrEmpty(OutputDir))
@@ -122,6 +127,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (Looks)
             {
                 yield return LooksRun();
+                yield break;
+            }
+            if (UiShowcase)
+            {
+                yield return UiShowcaseRun();
                 yield break;
             }
             yield return Still("still_picker.png");
@@ -209,8 +219,15 @@ namespace OpenFifa.Gameplay.SinglePlayer
             var pendingStills = new bool[stillAt.Length];
             bool closeDone = false;
 
+            _c.MatchAudio?.BeginCaptureWindow();
+            _c.CaptureVideoTime = 0.0;
+            _c.CaptureVideoActive = true;
+
             for (_frame = 1; _frame <= total; _frame++)
             {
+                double videoT = (_frame - 1) / (double)Mathf.Max(1, Fps);
+                _c.CaptureVideoTime = videoT;
+                _c.MatchAudio?.SetCaptureTime(videoT);
                 yield return new WaitForEndOfFrame();
                 string framePath = Path.Combine(OutputDir, "frames", $"frame_{_frame:00000}.png");
                 Save(framePath);
@@ -274,6 +291,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
             if (KitStills) yield return KitCloseUps();
             _c.OffsideSource.OnOffence -= LogOffside;
+            _c.CaptureVideoActive = false;
+            _c.MatchAudio?.FlushCaptureLog();
             var r = _c.Session.Result;
             File.WriteAllText(Path.Combine(OutputDir, "commentary.txt"), _commentary.ToString());
             File.WriteAllText(Path.Combine(OutputDir, "commentary_cues.jsonl"), _cueLog.ToString());
@@ -494,6 +513,103 @@ namespace OpenFifa.Gameplay.SinglePlayer
             cam.enabled = true;
             if (hud != null) hud.enabled = hudWas;
             _c.Frozen = false;
+        }
+
+        private IEnumerator UiShowcaseRun()
+        {
+            var ui = _c.UiDirector ?? GetComponent<OpenFifa.Gameplay.SinglePlayer.UI.EaFcUiDirector>();
+            yield return Still("still_picker.png");
+
+            if (ui != null)
+            {
+                ui.OpenSquadTactics();
+                yield return null;
+                yield return null;
+                yield return Still("still_squad_tactics.png");
+
+                ui.OpenSettings(0);
+                yield return null;
+                yield return null;
+                yield return Still("still_settings.png");
+
+                ui.SetScreen(OpenFifa.Gameplay.SinglePlayer.UI.EaFcScreenState.MainMenu);
+                yield return null;
+            }
+
+            if (ui != null)
+            {
+                ui.KickOffMatch();
+                ui.ShowUiShowcaseOverlay("intro");
+            }
+            else
+            {
+                _c.StartMatch(_c.Level);
+            }
+            if (_c.Session != null) _c.Session.Sim.Config.HoldAtHalfTime = true;
+            for (int i = 0; i < 15; i++) yield return null;
+            yield return Still("still_matchday_intro.png");
+
+            // Play ~4 seconds so replay buffer fills and matchday intro clears
+            int warmupFrames = Mathf.Max(90, Fps * 4);
+            for (int f = 0; f < warmupFrames; f++) yield return null;
+            yield return Still("still_broadcast.png");
+
+            if (ui != null)
+            {
+                ui.ShowUiShowcaseOverlay("goal");
+                for (int i = 0; i < 15; i++) yield return null;
+                yield return Still("still_goal_overlay.png");
+
+                ui.ShowUiShowcaseOverlay("card");
+                for (int i = 0; i < 15; i++) yield return null;
+                yield return Still("still_card_overlay.png");
+
+                ui.Overlays?.ClearShowcaseOverlays();
+                yield return null;
+            }
+
+            if (_c.ReplayDirector != null && _c.ReplayDirector.StartManualReplay())
+            {
+                for (int i = 0; i < 20; i++) yield return null;
+                yield return Still("still_replay.png");
+                _c.ReplayDirector.StopReplay();
+                yield return null;
+            }
+
+            if (_c.Session != null)
+            {
+                _c.Session.Pause();
+                yield return null;
+                yield return null;
+                yield return Still("still_pause.png");
+                _c.Session.Resume();
+                yield return null;
+            }
+
+            if (_c.Session != null)
+            {
+                _c.Session.Sim.Config.HoldAtHalfTime = true;
+                while (_c.Session.Sim.Phase != SimMatchPhase.HalfTime && !_c.Session.IsFinished)
+                    _c.Session.StepOnce(null);
+                for (int i = 0; i < 3; i++) yield return null;
+                yield return Still("still_halftime.png");
+
+                _c.Session.ResumeSecondHalf();
+                _c.Atmosphere?.SetTimeOfDay(StadiumTimeOfDay.Night, persist: false);
+                _c.Weather = WeatherType.HeavyRain;
+                _c.ReapplyWeatherVisuals();
+                if (ui != null) ui.SetScreen(OpenFifa.Gameplay.SinglePlayer.UI.EaFcScreenState.InMatch);
+                for (int i = 0; i < 18; i++) yield return null;
+                yield return Still("still_night_rain_broadcast.png");
+
+                while (!_c.Session.IsFinished)
+                    _c.Session.StepOnce(null);
+                for (int i = 0; i < 3; i++) yield return null;
+                yield return Still("still_fulltime.png");
+            }
+
+            Debug.Log("[capture] ui showcase done");
+            Application.Quit(0);
         }
 
         private IEnumerator LooksRun()

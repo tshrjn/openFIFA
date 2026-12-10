@@ -1,0 +1,346 @@
+// ============================================================================
+// Tiny-NeDO v2 — Unity HLSL ComputeShader (DX12 / Metal / Vulkan)
+// Reads 22.5 KB packed FP16 weights (`tiny_nedo_v2_w32.f16.bin`) as uint pairs
+// via `f16tof32()` and caches Stage-1 (3 KB) + Stage-3 (12.8 KB) in groupshared SRAM.
+// ============================================================================
+#pragma kernel NedoReduce
+#pragma kernel NedoEncode
+#pragma kernel NedoRestrict
+#pragma kernel NedoCoarse1
+#pragma kernel NedoCoarse2
+#pragma kernel NedoProlong
+#pragma kernel NedoUpdate
+#pragma kernel NedoFinish
+
+#define W 32u
+#define HIDDEN 64u
+#define WG_SIZE 64u
+#define NORM_EPS 1.0e-5
+#define TINY_F32 1.17549435e-38
+#define MIN_LOG_SCALE -11.5
+#define MAX_LOG_SCALE 0.5
+#define POOL_SCALE 4096.0
+
+#define OFF_W1 0u
+#define OFF_B1 384u
+#define OFF_W2 416u
+#define OFF_B2 1440u
+#define OFF_GAMMA1 1472u
+#define OFF_BETA1 1504u
+#define S3_BASE 1536u
+#define S3_COUNT 6436u
+#define OFF_PROJ_W 0u
+#define OFF_PROJ_B 1024u
+#define OFF_W3 1056u
+#define OFF_B3 3104u
+#define OFF_W4 3168u
+#define OFF_B4 5216u
+#define OFF_D1_W 5248u
+#define OFF_D1_B 6272u
+#define OFF_D2_W 6304u
+#define OFF_D2_B 6432u
+#define OFF_S1_W 7972u
+#define OFF_S1_B 8996u
+#define OFF_S2_W 9028u
+#define OFF_S2_B 9156u
+#define OFF_WC1_W 9160u
+#define OFF_WC2_W 10216u
+
+uint _NumVerts;
+uint _NumReduceParts;
+uint _NumClusters;
+
+StructuredBuffer<uint> _WeightsPacked;
+StructuredBuffer<uint> _GradIn;
+RWStructuredBuffer<float4> _RawGrad;
+StructuredBuffer<float4> _LastGrad;
+StructuredBuffer<float4> _LastUpdate;
+RWStructuredBuffer<float4> _LogScale;
+RWStructuredBuffer<float4> _UpdateOut;
+
+RWStructuredBuffer<float4> _ReduceStats;
+RWStructuredBuffer<float> _H0Buf;
+RWStructuredBuffer<float> _VBuf;
+RWStructuredBuffer<float4> _DirBuf;
+RWStructuredBuffer<int> _PoolAcc;
+RWStructuredBuffer<int> _CoarseAcc;
+RWStructuredBuffer<float> _CoarseH;
+RWStructuredBuffer<float> _CoarseOut;
+
+StructuredBuffer<uint> _CsrRowPtr;
+StructuredBuffer<uint> _CsrNeighbors;
+StructuredBuffer<uint> _ClusterId;
+StructuredBuffer<float> _ClusterInvSize;
+StructuredBuffer<uint> _CoarseRowPtr;
+StructuredBuffer<uint> _CoarseNeighbors;
+
+float LoadHalfW(uint idx) {
+    uint pair = _WeightsPacked[idx >> 1u];
+    uint bits = ((idx & 1u) == 0u) ? (pair & 0xffffu) : (pair >> 16u);
+    return f16tof32(bits);
+}
+
+float SafeTanh(float x) { return tanh(clamp(x, -15.0, 15.0)); }
+float SoftClip(float x) { return 10.0 * SafeTanh(x * 0.1); }
+float SiLU(float x) { return x / (1.0 + exp(-clamp(x, -20.0, 20.0))); }
+float ApproxErf(float x) {
+    float s = x >= 0.0 ? 1.0 : -1.0;
+    float ax = abs(x);
+    float t = 1.0 / (1.0 + 0.3275911 * ax);
+    float poly = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    return s * (1.0 - poly * exp(-ax * ax));
+}
+float GELU(float x) { return 0.5 * x * (1.0 + ApproxErf(x * 0.7071067811865476)); }
+
+groupshared float gs_peak[64], gs_sq[64], gs_free[64];
+
+[numthreads(64, 1, 1)]
+void NedoReduce(uint3 gid : SV_DispatchThreadID, uint3 lid : SV_GroupThreadID, uint3 wid : SV_GroupID) {
+    uint i = gid.x, tid = lid.x;
+    if (wid.x == 0u && tid < W) _PoolAcc[tid] = 0;
+    uint c_tot = _NumClusters * W;
+    uint stride = max(_NumReduceParts * WG_SIZE, WG_SIZE);
+    for (uint ci = i; ci < c_tot; ci += stride) _CoarseAcc[ci] = 0;
+
+    float3 g = 0.0;
+    float is_free = 0.0;
+    if (i < _NumVerts) {
+        uint b = i * 4u;
+        float4 g4 = float4(asfloat(_GradIn[b]), asfloat(_GradIn[b+1u]), asfloat(_GradIn[b+2u]), asfloat(_GradIn[b+3u]));
+        if (g4.w < 0.5) { g = g4.xyz; is_free = 1.0; }
+        _RawGrad[i] = float4(g, g4.w);
+    }
+    float3 ag = abs(g);
+    gs_peak[tid] = max(ag.x, max(ag.y, ag.z));
+    gs_free[tid] = is_free;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint s = 32u; s > 0u; s >>= 1u) {
+        if (tid < s) { gs_peak[tid] = max(gs_peak[tid], gs_peak[tid+s]); gs_free[tid] += gs_free[tid+s]; }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    float bp = gs_peak[0];
+    float inv_p = bp > 0.0 ? (1.0 / bp) : 1.0;
+    float3 gs = g * inv_p;
+    gs_sq[tid] = dot(gs, gs);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint s = 32u; s > 0u; s >>= 1u) {
+        if (tid < s) gs_sq[tid] += gs_sq[tid+s];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (tid == 0u) _ReduceStats[wid.x] = float4(bp, gs_sq[0], gs_free[0], 0.0);
+}
+
+groupshared uint gs_s1_packed[768];
+groupshared float gs_rms;
+float S1W(uint idx) { uint p = gs_s1_packed[idx >> 1u]; return f16tof32((idx & 1u) == 0u ? (p & 0xffffu) : (p >> 16u)); }
+
+[numthreads(64, 1, 1)]
+void NedoEncode(uint3 gid : SV_DispatchThreadID, uint3 lid : SV_GroupThreadID) {
+    uint tid = lid.x, i = gid.x;
+    for (uint idx = tid; idx < 768u; idx += WG_SIZE) gs_s1_packed[idx] = _WeightsPacked[idx];
+    if (tid == 0u) {
+        float gp = 0.0, tf = 0.0;
+        for (uint p = 0u; p < _NumReduceParts; ++p) { float4 st = _ReduceStats[p]; gp = max(gp, st.x); tf += st.z; }
+        float inv_gp = gp > 0.0 ? (1.0 / gp) : 1.0;
+        float sq = 0.0;
+        for (uint p = 0u; p < _NumReduceParts; ++p) { float4 st = _ReduceStats[p]; float r = st.x * inv_gp; sq += st.y * r * r; }
+        gs_rms = max(gp * sqrt(max(sq / max(3.0 * tf, 1.0), TINY_F32)), TINY_F32);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (i >= _NumVerts) return;
+
+    float inv_rms = 1.0 / gs_rms;
+    float4 rg = _RawGrad[i];
+    bool is_free = rg.w < 0.5;
+    float3 lg = is_free ? _LastGrad[i].xyz : 0.0;
+    float3 lu = is_free ? _LastUpdate[i].xyz : 0.0;
+    float3 inv_s = 1.0 / max(exp(_LogScale[0].xyz), TINY_F32);
+    float f[9] = {
+        SoftClip(rg.x*inv_rms), SoftClip(rg.y*inv_rms), SoftClip(rg.z*inv_rms),
+        SoftClip(lg.x*inv_rms), SoftClip(lg.y*inv_rms), SoftClip(lg.z*inv_rms),
+        SoftClip(lu.x*inv_s.x), SoftClip(lu.y*inv_s.y), SoftClip(lu.z*inv_s.z)
+    };
+    float h1[32], h0[32], mean = 0.0;
+    for (uint o = 0u; o < W; ++o) {
+        float a = S1W(OFF_B1 + o);
+        for (uint k = 0u; k < 9u; ++k) a += f[k] * S1W(OFF_W1 + k * W + o);
+        h1[o] = SiLU(a);
+    }
+    for (uint o = 0u; o < W; ++o) {
+        float a = S1W(OFF_B2 + o);
+        for (uint k = 0u; k < W; ++k) a += h1[k] * S1W(OFF_W2 + k * W + o);
+        h0[o] = a; mean += a;
+    }
+    mean *= (1.0 / 32.0);
+    float vs = 0.0;
+    for (uint o = 0u; o < W; ++o) { float d = h0[o] - mean; vs += d * d; }
+    float istd = rsqrt(vs * (1.0 / 32.0) + NORM_EPS);
+    uint base = i * W;
+    for (uint o = 0u; o < W; ++o) {
+        _H0Buf[base + o] = h0[o];
+        _VBuf[base + o] = (h0[o] - mean) * istd * S1W(OFF_GAMMA1 + o) + S1W(OFF_BETA1 + o);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void NedoRestrict(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x;
+    if (i >= _NumVerts) return;
+    uint vb = i * W, cb = _ClusterId[i] * W;
+    for (uint o = 0u; o < W; ++o) InterlockedAdd(_CoarseAcc[cb + o], (int)round(_VBuf[vb + o] * POOL_SCALE));
+}
+
+[numthreads(64, 1, 1)]
+void NedoCoarse1(uint3 gid : SV_DispatchThreadID) {
+    uint c = gid.x;
+    if (c >= _NumClusters) return;
+    uint st = _CoarseRowPtr[c], en = _CoarseRowPtr[c+1u];
+    float inv_d = 1.0 / float(max(en - st, 1u));
+    float cm[32]; for (uint o = 0u; o < W; ++o) cm[o] = 0.0;
+    for (uint e = st; e < en; ++e) {
+        uint nb = _CoarseNeighbors[e];
+        float sc = _ClusterInvSize[nb] / POOL_SCALE;
+        for (uint o = 0u; o < W; ++o) cm[o] += float(_CoarseAcc[nb * W + o]) * sc;
+    }
+    for (uint o = 0u; o < W; ++o) cm[o] *= inv_d;
+    for (uint o = 0u; o < W; ++o) {
+        float a = LoadHalfW(OFF_WC1_W + 1024u + o);
+        for (uint k = 0u; k < W; ++k) a += cm[k] * LoadHalfW(OFF_WC1_W + k * W + o);
+        _CoarseH[c * W + o] = SiLU(a);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void NedoCoarse2(uint3 gid : SV_DispatchThreadID) {
+    uint c = gid.x;
+    if (c >= _NumClusters) return;
+    uint st = _CoarseRowPtr[c], en = _CoarseRowPtr[c+1u];
+    float inv_d = 1.0 / float(max(en - st, 1u));
+    float cm[32]; for (uint o = 0u; o < W; ++o) cm[o] = 0.0;
+    for (uint e = st; e < en; ++e) {
+        uint nbb = _CoarseNeighbors[e] * W;
+        for (uint o = 0u; o < W; ++o) cm[o] += _CoarseH[nbb + o];
+    }
+    for (uint o = 0u; o < W; ++o) cm[o] *= inv_d;
+    for (uint o = 0u; o < W; ++o) {
+        float a = LoadHalfW(OFF_WC2_W + 1024u + o);
+        for (uint k = 0u; k < W; ++k) a += cm[k] * LoadHalfW(OFF_WC2_W + k * W + o);
+        _CoarseOut[c * W + o] = a;
+    }
+}
+
+[numthreads(64, 1, 1)]
+void NedoProlong(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x;
+    if (i >= _NumVerts) return;
+    uint vb = i * W, cb = _ClusterId[i] * W;
+    for (uint o = 0u; o < W; ++o) _H0Buf[vb + o] += _CoarseOut[cb + o];
+}
+
+groupshared uint gs_s3_packed[3218]; // 12,872 B: ALL Stage-3 FP16 weights in SRAM!
+groupshared float gs_pool[512];
+float S3W(uint idx) { uint p = gs_s3_packed[idx >> 1u]; return f16tof32((idx & 1u) == 0u ? (p & 0xffffu) : (p >> 16u)); }
+
+[numthreads(64, 1, 1)]
+void NedoUpdate(uint3 gid : SV_DispatchThreadID, uint3 lid : SV_GroupThreadID) {
+    uint i = gid.x, tid = lid.x;
+    for (uint idx = tid; idx < 3218u; idx += WG_SIZE) gs_s3_packed[idx] = _WeightsPacked[(S3_BASE >> 1u) + idx];
+    GroupMemoryBarrierWithGroupSync();
+
+    float h_ln[32]; for (uint c = 0u; c < W; ++c) h_ln[c] = 0.0;
+    if (i < _NumVerts) {
+        uint st = _CsrRowPtr[i], en = _CsrRowPtr[i+1u];
+        float inv_d = 1.0 / float(max(en - st, 1u));
+        float m[32]; for (uint c = 0u; c < W; ++c) m[c] = 0.0;
+        for (uint e = st; e < en; ++e) {
+            uint nbb = _CsrNeighbors[e] * W;
+            for (uint c = 0u; c < W; ++c) m[c] += _VBuf[nbb + c];
+        }
+        for (uint c = 0u; c < W; ++c) m[c] *= inv_d;
+
+        uint base = i * W;
+        float r[32], rm = 0.0;
+        for (uint o = 0u; o < W; ++o) {
+            float a = _H0Buf[base + o] + S3W(OFF_PROJ_B + o);
+            for (uint k = 0u; k < W; ++k) a += m[k] * S3W(OFF_PROJ_W + k * W + o);
+            r[o] = a; rm += a;
+        }
+        rm *= (1.0 / 32.0);
+        float rv = 0.0; for (uint o = 0u; o < W; ++o) { float d = r[o] - rm; rv += d * d; }
+        float ris = rsqrt(rv * (1.0 / 32.0) + NORM_EPS);
+        float r_ln[32]; for (uint o = 0u; o < W; ++o) r_ln[o] = (r[o] - rm) * ris;
+
+        float mid[64];
+        for (uint o = 0u; o < HIDDEN; ++o) {
+            float a = S3W(OFF_B3 + o);
+            for (uint k = 0u; k < W; ++k) a += r_ln[k] * S3W(OFF_W3 + k * HIDDEN + o);
+            mid[o] = GELU(a);
+        }
+        float ho[32], hm = 0.0;
+        for (uint o = 0u; o < W; ++o) {
+            float a = r[o] + S3W(OFF_B4 + o);
+            for (uint k = 0u; k < HIDDEN; ++k) a += mid[k] * S3W(OFF_W4 + k * W + o);
+            ho[o] = a; hm += a;
+        }
+        hm *= (1.0 / 32.0);
+        float hv = 0.0; for (uint o2 = 0u; o2 < W; ++o2) { float d = ho[o2] - hm; hv += d * d; }
+        float his = rsqrt(hv * (1.0 / 32.0) + NORM_EPS);
+        for (uint o3 = 0u; o3 < W; ++o3) h_ln[o3] = (ho[o3] - hm) * his;
+
+        float dh[32];
+        for (uint o = 0u; o < W; ++o) {
+            float a = S3W(OFF_D1_B + o);
+            for (uint k = 0u; k < W; ++k) a += h_ln[k] * S3W(OFF_D1_W + k * W + o);
+            dh[o] = SiLU(a);
+        }
+        float3 d3 = float3(S3W(OFF_D2_B), S3W(OFF_D2_B+1u), S3W(OFF_D2_B+2u));
+        for (uint k = 0u; k < W; ++k) {
+            uint row = OFF_D2_W + k * 4u;
+            d3 += dh[k] * float3(S3W(row), S3W(row+1u), S3W(row+2u));
+        }
+        _DirBuf[i] = float4(SafeTanh(d3.x), SafeTanh(d3.y), SafeTanh(d3.z), 1.0);
+    }
+
+    for (uint wave = 0u; wave < 4u; ++wave) {
+        uint c0 = wave * 8u, pb = tid * 8u;
+        for (uint j = 0u; j < 8u; ++j) gs_pool[pb + j] = h_ln[c0 + j];
+        GroupMemoryBarrierWithGroupSync();
+        if (tid < 8u) {
+            float sum = 0.0;
+            for (uint t = 0u; t < WG_SIZE; ++t) sum += gs_pool[t * 8u + tid];
+            InterlockedAdd(_PoolAcc[c0 + tid], (int)round(sum * POOL_SCALE));
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+
+groupshared float3 gs_next_scale;
+
+[numthreads(64, 1, 1)]
+void NedoFinish(uint3 gid : SV_DispatchThreadID, uint3 lid : SV_GroupThreadID, uint3 wid : SV_GroupID) {
+    uint tid = lid.x, i = gid.x;
+    if (tid == 0u) {
+        float inv_n = 1.0 / (POOL_SCALE * float(max(_NumVerts, 1u)));
+        float pooled[32], sh[32];
+        for (uint c = 0u; c < W; ++c) pooled[c] = float(_PoolAcc[c]) * inv_n;
+        for (uint o = 0u; o < W; ++o) {
+            float a = LoadHalfW(OFF_S1_B + o);
+            for (uint k = 0u; k < W; ++k) a += pooled[k] * LoadHalfW(OFF_S1_W + k * W + o);
+            sh[o] = SiLU(a);
+        }
+        float3 z = float3(LoadHalfW(OFF_S2_B), LoadHalfW(OFF_S2_B+1u), LoadHalfW(OFF_S2_B+2u));
+        for (uint k = 0u; k < W; ++k) {
+            uint row = OFF_S2_W + k * 4u;
+            z += sh[k] * float3(LoadHalfW(row), LoadHalfW(row+1u), LoadHalfW(row+2u));
+        }
+        float3 ctrl = float3(2.0*SafeTanh(z.x*0.5)-1.0, 2.0*SafeTanh(z.y*0.5)-1.0, 2.0*SafeTanh(z.z*0.5)-1.0);
+        float3 nls = clamp(_LogScale[0].xyz + ctrl, MIN_LOG_SCALE, MAX_LOG_SCALE);
+        if (wid.x == 0u) _LogScale[1] = float4(nls, 0.0);
+        gs_next_scale = exp(nls);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (i < _NumVerts) {
+        float fm = _RawGrad[i].w < 0.5 ? 1.0 : 0.0;
+        _UpdateOut[i] = float4(gs_next_scale * _DirBuf[i].xyz * fm, fm);
+    }
+}

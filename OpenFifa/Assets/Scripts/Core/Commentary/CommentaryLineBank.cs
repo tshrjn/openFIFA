@@ -37,17 +37,20 @@ namespace OpenFifa.Core
 
         private List<CommentaryCategory>[] _forCache;
 
+        private static int VoiceSlot(CommentaryVoice voice) =>
+            voice == CommentaryVoice.Analyst ? 1 : (voice == CommentaryVoice.StadiumPA ? 2 : 0);
+
         /// <summary>
         /// <see cref="For"/> without the allocation: a cached list per (event, voice), built on first use. The engine
         /// calls this on every event. Do not modify the returned list.
         /// </summary>
         internal List<CommentaryCategory> ForCached(CommentaryEventType evt, CommentaryVoice voice)
         {
-            int key = (int)evt * 2 + (voice == CommentaryVoice.Analyst ? 1 : 0);
+            int key = (int)evt * 3 + VoiceSlot(voice);
             if (key < 0) return For(evt, voice);
             if (_forCache == null || key >= _forCache.Length)
             {
-                var grown = new List<CommentaryCategory>[System.Math.Max(key + 1, 64)];
+                var grown = new List<CommentaryCategory>[System.Math.Max(key + 1, 96)];
                 if (_forCache != null) Array.Copy(_forCache, grown, _forCache.Length);
                 _forCache = grown;
             }
@@ -150,7 +153,8 @@ namespace OpenFifa.Core
             string voiceS = n.GetString("voice", "pbp");
             var voice = CommentaryVoice.PlayByPlay;
             if (voiceS == "analyst") voice = CommentaryVoice.Analyst;
-            else if (voiceS != "pbp") errors.Add(path + ": voice must be \"pbp\" or \"analyst\"");
+            else if (voiceS == "pa") voice = CommentaryVoice.StadiumPA;
+            else if (voiceS != "pbp") errors.Add(path + ": voice must be \"pbp\", \"analyst\" or \"pa\"");
 
             string situation = n.GetString("situation");
             if (situation != null)
@@ -215,6 +219,11 @@ namespace OpenFifa.Core
             if (placement != CommentaryNamePlacement.None && kind == CommentaryNameKind.Player && voice == CommentaryVoice.Analyst)
             {
                 errors.Add(path + ": analyst lines cannot use {name} (names are rendered for the lead voice only)");
+                return null;
+            }
+            if (placement != CommentaryNamePlacement.None && voice == CommentaryVoice.StadiumPA)
+            {
+                errors.Add(path + ": stadium PA lines cannot use {name} or {team}");
                 return null;
             }
 

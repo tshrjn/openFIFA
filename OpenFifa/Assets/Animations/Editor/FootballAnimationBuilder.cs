@@ -217,6 +217,35 @@ namespace OpenFifa.Editor
             Exit(celebrate, loco, 2.5f, 0.3f); // Dance_Loop is 1 s: play it 2.5 times
             AddAction(sm, AnimStateNames.GoalkeeperThrow, LibraryClip(Ual2Path, "OverhandThrow"), loco, 0.9f, true);
 
+            // EA FC 27 match actions, keeper dives/catch, and celebrations
+            AddAction(sm, AnimStateNames.Stumble, Gen(generated, AnimStateNames.Stumble), loco, 0.85f, true);
+            AddAction(sm, AnimStateNames.Shield, Gen(generated, AnimStateNames.Shield), loco, 0.95f, true);
+            AddAction(sm, AnimStateNames.ThrowIn, Gen(generated, AnimStateNames.ThrowIn), loco, 0.88f, true);
+            AddAction(sm, AnimStateNames.GkCatch, Gen(generated, AnimStateNames.GkCatch), loco, 0.88f, true);
+            AnimatorState diveHigh = AddAction(sm, AnimStateNames.GkDiveHigh, Gen(generated, AnimStateNames.GkDiveHigh), null, 0f, true);
+            Exit(diveHigh, getUp, 0.98f, 0.2f);
+            AnimatorState diveLow = AddAction(sm, AnimStateNames.GkDiveLow, Gen(generated, AnimStateNames.GkDiveLow), null, 0f, true);
+            Exit(diveLow, getUp, 0.98f, 0.2f);
+            AddAction(sm, AnimStateNames.Volley, Gen(generated, AnimStateNames.Volley), loco, 0.85f, true);
+            AddAction(sm, AnimStateNames.PowerShot, Gen(generated, AnimStateNames.PowerShot), loco, 0.88f, true);
+            AddAction(sm, AnimStateNames.CelebrateSlide, Gen(generated, AnimStateNames.CelebrateSlide), loco, 0.92f, true);
+            AddAction(sm, AnimStateNames.CelebrateJump, Gen(generated, AnimStateNames.CelebrateJump), loco, 0.92f, true);
+
+            // Skills: generic SkillMove fallback + one dedicated state per skill move
+            AddAction(sm, AnimStateNames.SkillMove, Gen(generated, SimAnimActionTracker.SkillStateFor(SkillMoveKind.BodyFeint)), loco, 0.85f, true);
+            foreach (SkillMoveKind sk in new[]
+            {
+                SkillMoveKind.BodyFeint, SkillMoveKind.Stepover, SkillMoveKind.BallRoll, SkillMoveKind.DragBack,
+                SkillMoveKind.HeelChop, SkillMoveKind.Roulette, SkillMoveKind.LaCroqueta, SkillMoveKind.Elastico,
+                SkillMoveKind.BerbaSpin, SkillMoveKind.HeelToHeel, SkillMoveKind.RainbowFlick,
+            })
+            {
+                string st = SimAnimActionTracker.SkillStateFor(sk);
+                AddAction(sm, st, Gen(generated, st), loco, 0.85f, true);
+            }
+            AddAction(sm, SimAnimActionTracker.SkillStateFor(SkillMoveKind.FakeShot),
+                Gen(generated, SimAnimActionTracker.SkillStateFor(SkillMoveKind.BodyFeint)), loco, 0.85f, true);
+
             EditorUtility.SetDirty(ctrl);
         }
 
@@ -431,7 +460,7 @@ namespace OpenFifa.Editor
         {
             private const string RULfb = "Right Upper Leg Front-Back", RULio = "Right Upper Leg In-Out", RULtw = "Right Upper Leg Twist In-Out";
             private const string RLL = "Right Lower Leg Stretch", RFoot = "Right Foot Up-Down";
-            private const string LULfb = "Left Upper Leg Front-Back", LULio = "Left Upper Leg In-Out", LLL = "Left Lower Leg Stretch";
+            private const string LULfb = "Left Upper Leg Front-Back", LULio = "Left Upper Leg In-Out", LULtw = "Left Upper Leg Twist In-Out", LLL = "Left Lower Leg Stretch", LFoot = "Left Foot Up-Down";
             private const string SpFB = "Spine Front-Back", SpLR = "Spine Left-Right", SpTw = "Spine Twist Left-Right";
             private const string ChFB = "Chest Front-Back", Nod = "Head Nod Down-Up";
             private const string LArmDU = "Left Arm Down-Up", LArmFB = "Left Arm Front-Back", RArmDU = "Right Arm Down-Up", RArmFB = "Right Arm Front-Back";
@@ -571,6 +600,209 @@ namespace OpenFifa.Editor
                 rd.Keys.Add(new PoseKey(0.9f, R(1f)));
                 rd.Keys.Add(new PoseKey(1.2f, R(0f)));
                 yield return rd;
+
+                // ---- Skill moves (11 distinct clips matching SkillMoveKind) ----
+
+                // Body Feint: drop left shoulder and step laterally, then burst out to the right.
+                ClipSpec skFeint = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.BodyFeint), "Gen_Skill_BodyFeint", AnimActionKind.SkillMove);
+                skFeint.Keys.Add(new PoseKey(0f, P("RootT.x", 0f, "RootT.y", 0f, SpLR, 0f, LLL, 0f, RLL, 0f)));
+                skFeint.Keys.Add(new PoseKey(0.14f, P("RootT.x", -0.14f, "RootT.y", -0.09f, SpLR, -0.35f, SpTw, -0.25f, LLL, -0.45f, LULio, 0.25f, RLL, -0.2f, LArmDU, 0.35f, RArmDU, 0.2f)));
+                skFeint.Keys.Add(new PoseKey(0.25f, P("RootT.x", 0.06f, "RootT.y", -0.05f, SpLR, 0.2f, SpTw, 0.2f, RULfb, 0.25f, RULio, 0.25f, RLL, -0.25f, LLL, -0.2f)));
+                skFeint.Keys.Add(new PoseKey(0.40f, P("RootT.x", 0.16f, "RootT.y", -0.03f, SpFB, 0.15f, SpLR, 0.12f, RULfb, 0.35f, LULfb, -0.25f)));
+                skFeint.Keys.Add(new PoseKey(skFeint.Length, P("RootT.x", 0f, "RootT.y", 0f, SpLR, 0f, LLL, 0f, RLL, 0f)));
+                yield return skFeint;
+
+                // Stepover: right foot sweeps forward and around over the ball, then push out.
+                ClipSpec skStepover = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.Stepover), "Gen_Skill_Stepover", AnimActionKind.SkillMove);
+                skStepover.Keys.Add(new PoseKey(0f, P(RULfb, 0f, RULio, 0f, RLL, 0f, "RootT.y", 0f)));
+                skStepover.Keys.Add(new PoseKey(0.14f, P(RULfb, 0.40f, RULio, -0.20f, RULtw, -0.35f, RLL, -0.55f, LLL, -0.25f, SpFB, 0.18f, "RootT.y", -0.05f, LArmDU, 0.3f, RArmDU, 0.3f)));
+                skStepover.Keys.Add(new PoseKey(0.25f, P(RULfb, 0.35f, RULio, 0.32f, RULtw, 0.25f, RLL, -0.30f, LLL, -0.35f, SpLR, 0.22f, "RootT.y", -0.07f)));
+                skStepover.Keys.Add(new PoseKey(0.40f, P(RULfb, -0.15f, RULio, 0.25f, LULfb, 0.35f, LLL, -0.2f, SpFB, 0.2f, SpLR, -0.18f, "RootT.x", -0.10f)));
+                skStepover.Keys.Add(new PoseKey(skStepover.Length, P(RULfb, 0f, RULio, 0f, RLL, 0f, "RootT.y", 0f)));
+                yield return skStepover;
+
+                // Ball Roll: sole roll laterally across the body with a smooth side-step.
+                ClipSpec skRoll = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.BallRoll), "Gen_Skill_BallRoll", AnimActionKind.SkillMove);
+                skRoll.Keys.Add(new PoseKey(0f, P(RULfb, 0f, RULio, 0f, RFoot, 0f, "RootT.x", 0f)));
+                skRoll.Keys.Add(new PoseKey(0.14f, P(RULfb, 0.28f, RULio, 0.22f, RLL, -0.35f, RFoot, 0.30f, LLL, -0.25f, SpFB, 0.10f, "RootT.y", -0.04f)));
+                skRoll.Keys.Add(new PoseKey(0.25f, P(RULfb, 0.22f, RULio, -0.24f, RLL, -0.30f, RFoot, 0.25f, LULio, 0.18f, SpLR, -0.14f, "RootT.x", -0.14f, "RootT.y", -0.05f)));
+                skRoll.Keys.Add(new PoseKey(0.40f, P(RULfb, 0.05f, RULio, -0.10f, RFoot, 0f, "RootT.x", -0.20f, SpLR, -0.08f)));
+                skRoll.Keys.Add(new PoseKey(skRoll.Length, P(RULfb, 0f, RULio, 0f, RFoot, 0f, "RootT.x", 0f)));
+                yield return skRoll;
+
+                // Drag Back: reach forward with the sole, pull the ball backward, pivot torso.
+                ClipSpec skDrag = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.DragBack), "Gen_Skill_DragBack", AnimActionKind.SkillMove);
+                skDrag.Keys.Add(new PoseKey(0f, P(RULfb, 0f, RLL, 0f, SpTw, 0f, "RootT.z", 0f)));
+                skDrag.Keys.Add(new PoseKey(0.15f, P(RULfb, 0.45f, RLL, -0.15f, RFoot, 0.35f, LLL, -0.30f, SpFB, 0.15f, "RootT.y", -0.05f)));
+                skDrag.Keys.Add(new PoseKey(0.25f, P(RULfb, -0.10f, RLL, -0.45f, RFoot, 0.20f, SpTw, 0.45f, LLL, -0.35f, "RootT.z", -0.10f, "RootT.y", -0.07f)));
+                skDrag.Keys.Add(new PoseKey(0.42f, P(RULfb, -0.40f, RLL, -0.35f, SpTw, 0.80f, SpFB, 0.18f, LArmDU, 0.35f, RArmDU, 0.35f, "RootT.z", -0.14f)));
+                skDrag.Keys.Add(new PoseKey(skDrag.Length, P(RULfb, 0f, RLL, 0f, SpTw, 0f, "RootT.z", 0f)));
+                yield return skDrag;
+
+                // Heel Chop: plant left leg deep, swing right heel behind the standing leg to cut inside.
+                ClipSpec skChop = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.HeelChop), "Gen_Skill_HeelChop", AnimActionKind.SkillMove);
+                skChop.Keys.Add(new PoseKey(0f, P(RULfb, 0f, RULio, 0f, RLL, 0f, LLL, 0f)));
+                skChop.Keys.Add(new PoseKey(0.13f, P(LULfb, 0.25f, LLL, -0.45f, RULfb, -0.25f, RLL, -0.35f, SpFB, 0.20f, "RootT.y", -0.09f)));
+                skChop.Keys.Add(new PoseKey(0.25f, P(LULfb, 0.20f, LLL, -0.55f, RULfb, -0.18f, RULio, -0.38f, RULtw, 0.45f, RLL, -0.70f, SpTw, -0.40f, SpLR, -0.25f, "RootT.y", -0.11f, LArmDU, 0.45f, RArmDU, 0.35f)));
+                skChop.Keys.Add(new PoseKey(0.42f, P(LULfb, 0.15f, LLL, -0.20f, RULio, -0.20f, SpTw, -0.55f, SpFB, 0.15f)));
+                skChop.Keys.Add(new PoseKey(skChop.Length, P(RULfb, 0f, RULio, 0f, RLL, 0f, LLL, 0f)));
+                yield return skChop;
+
+                // Roulette: alternating sole drags while pivoting 360 around the ball.
+                ClipSpec skRoulette = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.Roulette), "Gen_Skill_Roulette", AnimActionKind.SkillMove);
+                skRoulette.Keys.Add(new PoseKey(0f, P(RULfb, 0f, LULfb, 0f, SpTw, 0f, "RootT.y", 0f)));
+                skRoulette.Keys.Add(new PoseKey(0.14f, P(RULfb, 0.42f, RLL, -0.35f, RFoot, 0.30f, LLL, -0.30f, SpTw, 0.45f, "RootT.y", -0.06f, LArmDU, 0.35f, RArmDU, 0.35f)));
+                skRoulette.Keys.Add(new PoseKey(0.25f, P(RULfb, -0.15f, LULfb, 0.45f, LLL, -0.45f, LFoot, 0.30f, SpTw, 0.85f, "RootT.y", -0.07f, LArmDU, 0.40f, RArmDU, 0.40f)));
+                skRoulette.Keys.Add(new PoseKey(0.40f, P(LULfb, -0.25f, LLL, -0.25f, RULfb, 0.25f, SpTw, 0.35f, SpFB, 0.18f, "RootT.y", -0.04f)));
+                skRoulette.Keys.Add(new PoseKey(skRoulette.Length, P(RULfb, 0f, LULfb, 0f, SpTw, 0f, "RootT.y", 0f)));
+                yield return skRoulette;
+
+                // La Croqueta: crisp inside-right lateral touch straight into inside-left glide.
+                ClipSpec skCroqueta = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.LaCroqueta), "Gen_Skill_LaCroqueta", AnimActionKind.SkillMove);
+                skCroqueta.Keys.Add(new PoseKey(0f, P(RULio, 0f, LULio, 0f, "RootT.x", 0f)));
+                skCroqueta.Keys.Add(new PoseKey(0.12f, P(RULfb, 0.25f, RULtw, 0.45f, RULio, -0.18f, RLL, -0.35f, LLL, -0.25f, "RootT.x", -0.06f, "RootT.y", -0.05f)));
+                skCroqueta.Keys.Add(new PoseKey(0.25f, P(LULfb, 0.28f, LULtw, 0.45f, LULio, 0.22f, LLL, -0.35f, RLL, -0.25f, "RootT.x", -0.18f, "RootT.y", -0.05f, SpLR, -0.15f)));
+                skCroqueta.Keys.Add(new PoseKey(0.40f, P(LULfb, 0.10f, LULio, 0.10f, RULfb, 0.30f, "RootT.x", -0.24f, SpFB, 0.15f)));
+                skCroqueta.Keys.Add(new PoseKey(skCroqueta.Length, P(RULio, 0f, LULio, 0f, "RootT.x", 0f)));
+                yield return skCroqueta;
+
+                // Elastico: outside-foot whip right followed immediately by inside-foot snap left.
+                ClipSpec skElastico = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.Elastico), "Gen_Skill_Elastico", AnimActionKind.SkillMove);
+                skElastico.Keys.Add(new PoseKey(0f, P(RULtw, 0f, RULio, 0f, SpLR, 0f)));
+                skElastico.Keys.Add(new PoseKey(0.14f, P(RULfb, 0.32f, RULtw, -0.55f, RULio, 0.32f, RLL, -0.35f, RFoot, -0.25f, SpLR, 0.25f, LLL, -0.30f, "RootT.y", -0.06f)));
+                skElastico.Keys.Add(new PoseKey(0.25f, P(RULfb, 0.38f, RULtw, 0.65f, RULio, -0.28f, RLL, -0.20f, RFoot, 0.15f, SpLR, -0.30f, SpTw, -0.35f, "RootT.y", -0.07f, LArmDU, 0.45f, RArmDU, 0.40f)));
+                skElastico.Keys.Add(new PoseKey(0.40f, P(RULfb, 0.15f, RULtw, 0.20f, RULio, -0.15f, SpFB, 0.20f, "RootT.x", -0.14f)));
+                skElastico.Keys.Add(new PoseKey(skElastico.Length, P(RULtw, 0f, RULio, 0f, SpLR, 0f)));
+                yield return skElastico;
+
+                // Berba Spin: check stride, pivot spin 90 degrees, flick ball sideways with inside/heel.
+                ClipSpec skBerba = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.BerbaSpin), "Gen_Skill_BerbaSpin", AnimActionKind.SkillMove);
+                skBerba.Keys.Add(new PoseKey(0f, P(RULfb, 0f, SpTw, 0f, LLL, 0f)));
+                skBerba.Keys.Add(new PoseKey(0.14f, P(RULfb, 0.45f, RLL, -0.35f, LLL, -0.35f, SpFB, 0.15f, SpTw, 0.35f, "RootT.y", -0.06f)));
+                skBerba.Keys.Add(new PoseKey(0.25f, P(RULfb, 0.10f, RULio, 0.28f, RLL, -0.50f, LULfb, 0.25f, LLL, -0.45f, SpTw, 0.85f, "RootT.y", -0.08f, LArmDU, 0.45f, RArmDU, 0.45f)));
+                skBerba.Keys.Add(new PoseKey(0.42f, P(LULfb, 0.30f, SpTw, 0.45f, SpFB, 0.20f, "RootT.x", 0.12f)));
+                skBerba.Keys.Add(new PoseKey(skBerba.Length, P(RULfb, 0f, SpTw, 0f, LLL, 0f)));
+                yield return skBerba;
+
+                // Heel To Heel: right heel taps backward, left leg bursts forward cleanly.
+                ClipSpec skH2H = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.HeelToHeel), "Gen_Skill_HeelToHeel", AnimActionKind.SkillMove);
+                skH2H.Keys.Add(new PoseKey(0f, P(RULfb, 0f, LULfb, 0f, RLL, 0f)));
+                skH2H.Keys.Add(new PoseKey(0.13f, P(RULfb, 0.38f, RLL, -0.35f, LULfb, -0.25f, LLL, -0.25f, SpFB, 0.15f, "RootT.y", -0.04f)));
+                skH2H.Keys.Add(new PoseKey(0.25f, P(RULfb, -0.30f, RLL, -0.55f, LULfb, 0.45f, LLL, -0.20f, RFoot, 0.25f, SpFB, 0.24f, "RootT.y", -0.03f, LArmFB, 0.35f, RArmFB, -0.25f)));
+                skH2H.Keys.Add(new PoseKey(0.40f, P(LULfb, 0.55f, RULfb, -0.20f, SpFB, 0.28f, "RootT.z", 0.12f)));
+                skH2H.Keys.Add(new PoseKey(skH2H.Length, P(RULfb, 0f, LULfb, 0f, RLL, 0f)));
+                yield return skH2H;
+
+                // Rainbow Flick: clamp ball between ankles, small hop, rear heel flicks upward over shoulder.
+                ClipSpec skRainbow = Spec(SimAnimActionTracker.SkillStateFor(SkillMoveKind.RainbowFlick), "Gen_Skill_RainbowFlick", AnimActionKind.SkillMove);
+                skRainbow.Keys.Add(new PoseKey(0f, P("RootT.y", 0f, RULfb, 0f, RLL, 0f, LLL, 0f)));
+                skRainbow.Keys.Add(new PoseKey(0.13f, P("RootT.y", -0.08f, LULfb, 0.22f, LLL, -0.50f, RULfb, -0.15f, RLL, -0.55f, SpFB, 0.25f)));
+                skRainbow.Keys.Add(new PoseKey(0.25f, P("RootT.y", 0.12f, LULfb, 0.35f, LLL, -0.35f, RULfb, -0.45f, RLL, -0.95f, RFoot, -0.30f, SpFB, 0.32f, LArmDU, 0.50f, RArmDU, 0.50f)));
+                skRainbow.Keys.Add(new PoseKey(0.42f, P("RootT.y", 0.02f, LULfb, 0.25f, RULfb, -0.20f, RLL, -0.40f, SpFB, 0.18f, Nod, 0.25f)));
+                skRainbow.Keys.Add(new PoseKey(skRainbow.Length, P("RootT.y", 0f, RULfb, 0f, RLL, 0f, LLL, 0f)));
+                yield return skRainbow;
+
+                // ---- Match Actions, Keepers & Celebrations ----
+
+                // Stumble: off-balance forward/sideways lurch and arm windmill recovery.
+                ClipSpec stum = Spec(AnimStateNames.Stumble, "Gen_Stumble", AnimActionKind.Stumble);
+                stum.Keys.Add(new PoseKey(0f, P("RootT.y", 0f, SpFB, 0f, SpLR, 0f, RULfb, 0f, LULfb, 0f)));
+                stum.Keys.Add(new PoseKey(0.14f, P("RootT.y", -0.12f, SpFB, 0.42f, ChFB, 0.25f, SpLR, 0.28f, RULfb, -0.25f, LULfb, 0.45f, LLL, -0.55f, LArmDU, 0.70f, RArmDU, 0.55f, LArmFB, 0.40f, RArmFB, -0.30f)));
+                stum.Keys.Add(new PoseKey(0.28f, P("RootT.y", -0.08f, SpFB, 0.28f, SpLR, -0.15f, RULfb, 0.50f, RLL, -0.45f, LULfb, -0.15f, LArmDU, 0.45f, RArmDU, 0.65f)));
+                stum.Keys.Add(new PoseKey(stum.Length, P("RootT.y", 0f, SpFB, 0f, SpLR, 0f, RULfb, 0f, LULfb, 0f)));
+                yield return stum;
+
+                // Shield loop: wide low stance holding off challenger with torso and arms.
+                ClipSpec shd = Spec(AnimStateNames.Shield, "Gen_Shield_Loop", AnimActionKind.Shield, loop: true);
+                Dictionary<string, float> SH(float sway) => P(
+                    "RootT.y", -0.11f, RLL, -0.50f, LLL, -0.50f,
+                    RULfb, 0.28f, LULfb, 0.28f, RULio, 0.28f, LULio, 0.28f,
+                    SpFB, 0.24f, SpTw, -0.35f + 0.08f * sway, SpLR, 0.06f * sway,
+                    LArmDU, 0.48f, RArmDU, 0.48f, LArmFB, -0.20f, RArmFB, 0.25f, Nod, -0.15f);
+                shd.Keys.Add(new PoseKey(0f, SH(-1f)));
+                shd.Keys.Add(new PoseKey(0.35f, SH(1f)));
+                shd.Keys.Add(new PoseKey(shd.Length, SH(-1f)));
+                yield return shd;
+
+                // ThrowIn: two-handed overhead throw with front leg step.
+                ClipSpec thr = Spec(AnimStateNames.ThrowIn, "Gen_ThrowIn", AnimActionKind.ThrowIn);
+                float thc = thr.ContactTime;
+                thr.Keys.Add(new PoseKey(0f, P(LArmDU, 0f, RArmDU, 0f, LArmFB, 0f, RArmFB, 0f, SpFB, 0f)));
+                thr.Keys.Add(new PoseKey(thc * 0.45f, P(LArmDU, 0.85f, RArmDU, 0.85f, LArmFB, -0.35f, RArmFB, -0.35f, SpFB, -0.32f, ChFB, -0.25f, LULfb, 0.25f, RULfb, -0.25f, LLL, -0.25f, RLL, -0.30f, "RootT.y", -0.05f)));
+                thr.Keys.Add(new PoseKey(thc, P(LArmDU, 0.72f, RArmDU, 0.72f, LArmFB, 0.78f, RArmFB, 0.78f, SpFB, 0.30f, ChFB, 0.20f, LULfb, 0.42f, RULfb, -0.28f, LLL, -0.35f, "RootT.y", -0.06f, Nod, 0.15f)));
+                thr.Keys.Add(new PoseKey(thc + 0.25f, P(LArmDU, 0.35f, RArmDU, 0.35f, LArmFB, 0.45f, RArmFB, 0.45f, SpFB, 0.15f, LULfb, 0.20f)));
+                thr.Keys.Add(new PoseKey(thr.Length, P(LArmDU, 0f, RArmDU, 0f, LArmFB, 0f, RArmFB, 0f, SpFB, 0f)));
+                yield return thr;
+
+                // GkCatch: clean two-handed catch at chest height, then tuck ball securely into torso.
+                ClipSpec gkc = Spec(AnimStateNames.GkCatch, "Gen_GkCatch", AnimActionKind.GkCatch);
+                float gkcc = gkc.ContactTime;
+                gkc.Keys.Add(new PoseKey(0f, P("RootT.y", 0f, LArmDU, 0f, RArmDU, 0f, LArmFB, 0f, RArmFB, 0f)));
+                gkc.Keys.Add(new PoseKey(gkcc * 0.5f, P("RootT.y", -0.10f, LLL, -0.45f, RLL, -0.45f, LULfb, 0.25f, RULfb, 0.25f, LArmDU, 0.55f, RArmDU, 0.55f, LArmFB, 0.50f, RArmFB, 0.50f)));
+                gkc.Keys.Add(new PoseKey(gkcc, P("RootT.y", -0.06f, LLL, -0.35f, RLL, -0.35f, LArmDU, 0.65f, RArmDU, 0.65f, LArmFB, 0.80f, RArmFB, 0.80f, SpFB, 0.22f, Nod, -0.15f)));
+                gkc.Keys.Add(new PoseKey(gkcc + 0.28f, P("RootT.y", -0.08f, LLL, -0.38f, RLL, -0.38f, LArmDU, 0.25f, RArmDU, 0.25f, LArmFB, 0.45f, RArmFB, 0.45f, SpFB, 0.28f)));
+                gkc.Keys.Add(new PoseKey(gkc.Length, P("RootT.y", 0f, LArmDU, 0f, RArmDU, 0f, LArmFB, 0f, RArmFB, 0f)));
+                yield return gkc;
+
+                // GkDiveHigh_R: explosive airborne leap toward top corner, full reach at contact, land on side.
+                ClipSpec gkh = Spec(AnimStateNames.GkDiveHigh, "Gen_GkDiveHigh_R", AnimActionKind.GkDiveHigh);
+                float gkhc = gkh.ContactTime;
+                gkh.Keys.Add(new PoseKey(0f, P("RootT.x", 0f, "RootT.y", 0f, SpLR, 0f, LArmDU, 0f, RArmDU, 0f, LLL, 0f, RLL, 0f)));
+                gkh.Keys.Add(new PoseKey(gkhc * 0.35f, P("RootT.x", 0.08f, "RootT.y", -0.18f, LLL, -0.65f, RLL, -0.55f, LULfb, 0.35f, RULfb, 0.35f, SpFB, 0.22f, LArmDU, 0.30f, RArmDU, 0.30f)));
+                gkh.Keys.Add(new PoseKey(gkhc, P("RootT.x", 0.85f, "RootT.y", 0.28f, SpLR, 0.72f, LArmDU, 1f, RArmDU, 1f, LArmFB, 0.35f, RArmFB, 0.35f, LLL, 0f, RLL, -0.15f, LULio, 0.35f, Nod, 0.25f)));
+                gkh.Keys.Add(new PoseKey(gkhc + 0.45f, P("RootT.x", 1.15f, "RootT.y", -0.70f, SpLR, 0.55f, LArmDU, 0.8f, RArmDU, 0.8f, LLL, -0.25f, RLL, -0.40f)));
+                gkh.Keys.Add(new PoseKey(gkh.Length, P("RootT.x", 1.15f, "RootT.y", -0.82f, SpLR, 0.30f, LArmDU, 0.40f, RArmDU, 0.50f, LLL, -0.45f, RLL, -0.50f)));
+                yield return gkh;
+
+                // GkDiveLow_R: low collapsing side dive along turf for bottom-corner saves.
+                ClipSpec gkl = Spec(AnimStateNames.GkDiveLow, "Gen_GkDiveLow_R", AnimActionKind.GkDiveLow);
+                float gklc = gkl.ContactTime;
+                gkl.Keys.Add(new PoseKey(0f, P("RootT.x", 0f, "RootT.y", 0f, SpLR, 0f, LArmDU, 0f, RArmDU, 0f, LLL, 0f, RLL, 0f)));
+                gkl.Keys.Add(new PoseKey(gklc * 0.35f, P("RootT.x", 0.12f, "RootT.y", -0.24f, LLL, -0.70f, RLL, -0.60f, LULfb, 0.35f, RULfb, 0.35f, SpFB, 0.25f, LArmDU, 0.25f, RArmDU, 0.25f)));
+                gkl.Keys.Add(new PoseKey(gklc, P("RootT.x", 0.85f, "RootT.y", -0.48f, SpLR, 0.78f, LArmDU, 0.90f, RArmDU, 0.95f, LArmFB, 0.40f, RArmFB, 0.40f, LLL, -0.20f, RLL, -0.25f, LULio, 0.30f)));
+                gkl.Keys.Add(new PoseKey(gklc + 0.40f, P("RootT.x", 1.05f, "RootT.y", -0.78f, SpLR, 0.50f, LArmDU, 0.65f, RArmDU, 0.75f, LLL, -0.35f, RLL, -0.45f)));
+                gkl.Keys.Add(new PoseKey(gkl.Length, P("RootT.x", 1.05f, "RootT.y", -0.82f, SpLR, 0.30f, LArmDU, 0.40f, RArmDU, 0.45f, LLL, -0.45f, RLL, -0.50f)));
+                yield return gkl;
+
+                // Volley_R: torso leans away from ball while right leg whips across at waist height.
+                ClipSpec vol = Spec(AnimStateNames.Volley, "Gen_Volley_R", AnimActionKind.Volley);
+                float vc = vol.ContactTime;
+                vol.Keys.Add(new PoseKey(0f, P(RULfb, 0f, RULio, 0f, RLL, 0f, SpLR, 0f)));
+                vol.Keys.Add(new PoseKey(vc * 0.50f, P(RULfb, -0.35f, RULio, 0.45f, RLL, -0.75f, LLL, -0.30f, SpLR, -0.30f, SpTw, -0.35f, LArmDU, 0.55f, RArmDU, 0.40f, "RootT.y", -0.05f)));
+                vol.Keys.Add(new PoseKey(vc, P(RULfb, 0.78f, RULio, 0.52f, RULtw, 0.25f, RLL, -0.10f, RFoot, -0.35f, LLL, -0.35f, SpLR, -0.45f, SpFB, 0.12f, SpTw, 0.25f, LArmDU, 0.65f, RArmDU, 0.45f, "RootT.y", -0.04f, Nod, -0.25f)));
+                vol.Keys.Add(new PoseKey(vc + 0.25f, P(RULfb, 0.60f, RULio, 0.20f, RLL, -0.20f, SpLR, -0.22f, SpTw, 0.35f, "RootT.y", -0.02f)));
+                vol.Keys.Add(new PoseKey(vol.Length, P(RULfb, 0f, RULio, 0f, RLL, 0f, SpLR, 0f)));
+                yield return vol;
+
+                // PowerShot_R: deep back-swing, explosive torso snap through the ball, follow-through hop.
+                ClipSpec pwr = Spec(AnimStateNames.PowerShot, "Gen_PowerShot_R", AnimActionKind.PowerShot);
+                float pc = pwr.ContactTime;
+                pwr.Keys.Add(new PoseKey(0f, P(RULfb, 0f, RLL, 0f, SpFB, 0f, "RootT.y", 0f)));
+                pwr.Keys.Add(new PoseKey(pc * 0.55f, P(RULfb, -0.75f, RLL, -0.98f, LLL, -0.22f, SpFB, -0.10f, SpTw, -0.30f, LArmDU, 0.60f, LArmFB, 0.45f, RArmDU, 0.30f, RArmFB, -0.35f, "RootT.y", -0.04f)));
+                pwr.Keys.Add(new PoseKey(pc, P(RULfb, 0.52f, RLL, -0.05f, RFoot, -0.42f, LLL, -0.32f, SpFB, 0.28f, ChFB, 0.20f, SpTw, 0.20f, Nod, -0.38f, LArmDU, 0.55f, LArmFB, 0.20f, RArmDU, 0.35f, "RootT.y", -0.06f)));
+                pwr.Keys.Add(new PoseKey(pc + (pwr.Length - pc) * 0.45f, P(RULfb, 0.85f, RLL, -0.15f, LLL, -0.18f, SpFB, 0.15f, SpTw, 0.35f, LArmDU, 0.40f, RArmDU, 0.25f, "RootT.y", 0.04f)));
+                pwr.Keys.Add(new PoseKey(pwr.Length, P(RULfb, 0f, RLL, 0f, SpFB, 0f, "RootT.y", 0f)));
+                yield return pwr;
+
+                // Celebrate_KneeSlide: drop onto both knees gliding forward with chest proud and arms wide, then rise.
+                ClipSpec cs = Spec(AnimStateNames.CelebrateSlide, "Gen_Celebrate_KneeSlide", AnimActionKind.CelebrateSlide);
+                cs.Keys.Add(new PoseKey(0f, P("RootT.y", 0f, RLL, 0f, LLL, 0f, LArmDU, 0f, RArmDU, 0f)));
+                cs.Keys.Add(new PoseKey(0.30f, P("RootT.y", -0.35f, RLL, -0.80f, LLL, -0.80f, RULfb, 0.42f, LULfb, 0.42f, SpFB, -0.15f, LArmDU, 0.55f, RArmDU, 0.55f)));
+                cs.Keys.Add(new PoseKey(0.65f, P("RootT.y", -0.48f, RLL, -0.95f, LLL, -0.95f, RULfb, 0.48f, LULfb, 0.48f, SpFB, -0.25f, ChFB, -0.20f, Nod, 0.25f, LArmDU, 0.82f, RArmDU, 0.82f, LArmFB, -0.20f, RArmFB, -0.20f)));
+                cs.Keys.Add(new PoseKey(1.55f, P("RootT.y", -0.46f, RLL, -0.92f, LLL, -0.92f, RULfb, 0.45f, LULfb, 0.45f, SpFB, -0.20f, LArmDU, 0.75f, RArmDU, 0.75f)));
+                cs.Keys.Add(new PoseKey(2.05f, P("RootT.y", -0.15f, RLL, -0.35f, LLL, -0.35f, RULfb, 0.15f, LULfb, 0.15f, LArmDU, 0.25f, RArmDU, 0.25f)));
+                cs.Keys.Add(new PoseKey(cs.Length, P("RootT.y", 0f, RLL, 0f, LLL, 0f, LArmDU, 0f, RArmDU, 0f)));
+                yield return cs;
+
+                // Celebrate_JumpFist: crouch load, vertical leap with fist pump, energetic landing.
+                ClipSpec cj = Spec(AnimStateNames.CelebrateJump, "Gen_Celebrate_JumpFist", AnimActionKind.CelebrateJump);
+                cj.Keys.Add(new PoseKey(0f, P("RootT.y", 0f, RLL, 0f, LLL, 0f, RArmDU, 0f, LArmDU, 0f)));
+                cj.Keys.Add(new PoseKey(0.25f, P("RootT.y", -0.14f, RLL, -0.55f, LLL, -0.55f, RULfb, 0.32f, LULfb, 0.32f, SpFB, 0.20f, RArmDU, 0.15f, LArmDU, 0.15f)));
+                cj.Keys.Add(new PoseKey(0.65f, P("RootT.y", 0.35f, RLL, -0.25f, LLL, -0.10f, RULfb, 0.20f, SpFB, -0.18f, ChFB, -0.15f, Nod, 0.22f, RArmDU, 1.0f, RArmFB, 0.45f, LArmDU, 0.55f, LArmFB, -0.20f)));
+                cj.Keys.Add(new PoseKey(1.15f, P("RootT.y", -0.10f, RLL, -0.45f, LLL, -0.45f, RULfb, 0.25f, LULfb, 0.25f, RArmDU, 0.70f, LArmDU, 0.35f)));
+                cj.Keys.Add(new PoseKey(1.55f, P("RootT.y", 0.08f, RLL, -0.15f, LLL, -0.15f, RArmDU, 0.45f, LArmDU, 0.25f)));
+                cj.Keys.Add(new PoseKey(cj.Length, P("RootT.y", 0f, RLL, 0f, LLL, 0f, RArmDU, 0f, LArmDU, 0f)));
+                yield return cj;
             }
         }
     }

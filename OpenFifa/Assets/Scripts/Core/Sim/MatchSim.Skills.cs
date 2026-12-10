@@ -165,12 +165,23 @@ namespace OpenFifa.Core
             SimVec3 dir = SimMath.FromYaw(exitYaw + err);
             float botch = miss * miss * ac.SkillBotchLead;
             float speed = SimMath.Min(p.Speed + prof.ReleasePush + 2f * botch, p.Speed + ac.MaxTouchSpeedOverPlayer + 2f * botch);
-            float r = _cfg.Ball.Radius;
             SimVec3 v = dir * speed;
-            _s.Ball.Position = new SimVec3(_s.Ball.Position.X, r, _s.Ball.Position.Z);
-            _s.Ball.Velocity = v;
-            _s.Ball.Spin = BallIntegrator.RollingSpin(v, r, 0f);
-            _s.Ball.Grounded = true;
+            float r = _cfg.Ball.Radius;
+            if (prof.ReleaseLift > 0f)
+            {
+                _s.Ball.Position = new SimVec3(_s.Ball.Position.X, r + 0.05f, _s.Ball.Position.Z);
+                _s.Ball.Velocity = new SimVec3(v.X, prof.ReleaseLift, v.Z);
+                SimVec3 rightAxis = SimVec3.Cross(SimVec3.Up, dir);
+                _s.Ball.Spin = rightAxis * -8f;
+                _s.Ball.Grounded = false;
+            }
+            else
+            {
+                _s.Ball.Position = new SimVec3(_s.Ball.Position.X, r, _s.Ball.Position.Z);
+                _s.Ball.Velocity = v;
+                _s.Ball.Spin = BallIntegrator.RollingSpin(v, r, 0f);
+                _s.Ball.Grounded = true;
+            }
             _s.Ball.ClearKnuckle();
             _s.LastTouchPlayer = id;
             _s.LastTouchTeam = p.Team;

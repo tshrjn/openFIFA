@@ -51,12 +51,15 @@ namespace OpenFifa.Editor
             importer.importAnimation = assetPath.StartsWith(AnimationsRoot, StringComparison.Ordinal);
             importer.animationCompression = ModelImporterAnimationCompression.Optimal;
             importer.resampleCurves = true;
-            importer.importBlendShapes = false;
+            importer.importBlendShapes = assetPath.StartsWith(AthleteRoot, StringComparison.Ordinal);
             importer.importCameras = false;
             importer.importLights = false;
             // Quaternius exports in metres; keep 1:1 so the 1.8 m mannequin matches the sim capsule.
             importer.globalScale = 1f;
             importer.useFileScale = true;
+            // Athlete garment meshes stay CPU-readable so TinyNedoJerseyCloth can build its cloth graph at startup.
+            if (assetPath.StartsWith(AthleteRoot, StringComparison.Ordinal))
+                importer.isReadable = true;
         }
 
         /// <summary>

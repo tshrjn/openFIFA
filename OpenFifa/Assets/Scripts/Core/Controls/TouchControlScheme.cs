@@ -59,6 +59,7 @@ namespace OpenFifa.Core
         private int _stickFinger = -1;
         private ControlVec2 _stickOrigin;
         private ControlVec2 _stickCurrent;
+        private bool _timedFinishPending;
 
         public TouchLayout Layout { get; set; }
         public ControlSettings Settings { get; }
@@ -191,6 +192,11 @@ namespace OpenFifa.Core
 
             if (attack)
             {
+                if (_timedFinishPending)
+                {
+                    intent.TimedFinishPressed = true;
+                    _timedFinishPending = false;
+                }
                 if (_meter.IsCharging) intent.Charge = _meter.Current(ctx.Time);
                 if (oneShot == ControlAction.None
                     && _buffer.TryConsume(ctx, s.BufferWindowSeconds, out var kick, out var power, out var aim))
@@ -203,6 +209,7 @@ namespace OpenFifa.Core
             }
             else
             {
+                _timedFinishPending = false;
                 for (int i = 0; i < _fingers.Count; i++)
                 {
                     var f = _fingers[i];
@@ -211,6 +218,11 @@ namespace OpenFifa.Core
                     if (g == TouchGesture.SwipeUp) intent.Held |= ControlHeld.TeammatePress;
                     else if (g == TouchGesture.SwipeDown) intent.Held |= ControlHeld.Jockey;
                     else intent.Held |= ControlHeld.Contain;
+                }
+                if ((intent.Held & ControlHeld.Jockey) != 0 && sprint)
+                {
+                    intent.Held |= ControlHeld.SprintJockey;
+                    intent.SprintJockey = true;
                 }
             }
 
@@ -224,6 +236,11 @@ namespace OpenFifa.Core
             TouchSlot slot = Layout.HitTest(t.Position);
             if (slot != TouchSlot.None)
             {
+                if (ctx.InPossession && ctx.InShotWindup && slot == TouchSlot.Strike)
+                {
+                    _timedFinishPending = true;
+                    return;
+                }
                 if (slot == TouchSlot.Sprint && ctx.InPossession) MarkDriven(ctx.Time);
                 _fingers.Add(new Finger
                 {

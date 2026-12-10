@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using OpenFifa.Core;
 
@@ -66,8 +67,23 @@ namespace OpenFifa.Gameplay
         [SerializeField, Range(0f, 1f)] private float dirt;
 
         private static bool _loggedMissingShader;
+        private static bool _faceResourcesLoaded;
+        private static Texture2D _faceAOData;
+        private static Texture2D _faceNormalMap;
+        private static Texture2D _skinSSSLut;
+        private static Material _eyeMaterialTemplate;
+
+        private struct ExprTarget
+        {
+            public SkinnedMeshRenderer Renderer;
+            public int BlinkIndex;
+            public int EffortIndex;
+            public int ShoutIndex;
+            public int SmileIndex;
+        }
 
         private Material _material;
+        private Material _eyeMaterial;
         private Texture2D _printTexture;
         private string _printKey;
         private FullJerseyConfig _currentConfig;
@@ -76,11 +92,16 @@ namespace OpenFifa.Gameplay
         private float _facingDegrees;
         private bool _isApplied;
         private Renderer[] _bodyRenderers;
+        private List<ExprTarget> _exprTargets;
         private Color? _skinTone;
         private Color? _bootBase;
         private Color? _bootAccent;
         private Color? _hairColour;
         private Vector4? _headStyle;
+        private FacialHair? _facialHair;
+        private Color? _irisColor;
+        private float _skinSweat;
+        private Vector4? _faceMorph;
 
         /// <summary>Mesh UV channel holding the baked body-space position (w = 1 when baked).</summary>
         public const int BodyMapChannel = 3;
@@ -99,6 +120,9 @@ namespace OpenFifa.Gameplay
 
         /// <summary>Per-player kit material instance (null until a jersey is applied).</summary>
         public Material KitMaterial => _material;
+
+        /// <summary>Per-player athlete eye material instance on slot 1 (null on non-athlete mannequins).</summary>
+        public Material EyeMaterial => _eyeMaterial;
 
         /// <summary>Mapping mode in use (resolved on the first apply when auto-detected).</summary>
         public KitMappingMode MappingMode => mappingMode;
@@ -138,10 +162,74 @@ namespace OpenFifa.Gameplay
             // Volume styles paint a short base under their cap.
             float painted = hair == HairStyle.Curly || hair == HairStyle.Tied ? (float)HairStyle.Short : (float)hair;
             _headStyle = new Vector4(painted, (float)facial, 0f, Mathf.Clamp01(eyeTone));
+            _facialHair = facial;
             _hairColour = hairColour;
             if (_material == null) return;
             _material.SetVector(KitShaderIds.HeadStyle, _headStyle.Value);
             _material.SetColor(KitShaderIds.HairColor, hairColour);
+            if (_material.HasProperty(KitShaderIds.FacialHairStyle))
+                _material.SetFloat(KitShaderIds.FacialHairStyle, (float)facial);
+        }
+
+        /// <summary>
+        /// Sets per-player 3D craniofacial bone-structure morphs (jaw width, cheekbones, brow/chin, nose/lips in [-1..+1]).
+        /// </summary>
+        public void SetFaceMorph(Vector4 morph)
+        {
+            _faceMorph = morph;
+            if (_material != null && _material.HasProperty(KitShaderIds.FaceMorph))
+                _material.SetVector(KitShaderIds.FaceMorph, morph);
+        }
+
+        /// <summary>Deterministic subtle masculine bone-structure morph vector derived from a player identifier.</summary>
+        public static Vector4 ComputeFaceMorph(string seedKey)
+        {
+            uint h = 2166136261u;
+            if (!string.IsNullOrEmpty(seedKey))
+            {
+                for (int i = 0; i < seedKey.Length; i++)
+                    h = (h ^ seedKey[i]) * 16777619u;
+            }
+            float Next(ref uint s)
+            {
+                s = s * 1664525u + 1013904223u;
+                return ((s >> 8) & 0xFFFFu) / 32767.5f - 1.0f;
+            }
+            return new Vector4(Next(ref h), Next(ref h), Next(ref h), Next(ref h));
+        }
+
+        /// <summary>Sets the per-player iris colour on the athlete eye material (slot 1) and kit material.</summary>
+        public void SetIrisColor(Color iris)
+        {
+            _irisColor = iris;
+            ApplyIrisColorToMaterials();
+        }
+
+        /// <summary>
+        /// Lightweight runtime update driving skin sweat gloss (_SkinSweat) and facial expression blendshapes
+        /// (Expr_Blink, Expr_Effort, Expr_Shout, Expr_Smile) across Athlete LODs.
+        /// </summary>
+        public void UpdateDynamicAppearance(float sweat01, bool blink, float effort, float shout, float smile)
+        {
+            _skinSweat = Mathf.Clamp01(sweat01);
+            if (_material != null && _material.HasProperty(KitShaderIds.SkinSweat))
+                _material.SetFloat(KitShaderIds.SkinSweat, _skinSweat);
+
+            EnsureExprTargets();
+            if (_exprTargets == null || _exprTargets.Count == 0) return;
+            float wBlink = blink ? 100f : 0f;
+            float wEffort = Mathf.Clamp01(effort) * 100f;
+            float wShout = Mathf.Clamp01(shout) * 100f;
+            float wSmile = Mathf.Clamp01(smile) * 100f;
+            for (int i = 0; i < _exprTargets.Count; i++)
+            {
+                var t = _exprTargets[i];
+                if (t.Renderer == null) continue;
+                if (t.BlinkIndex >= 0) t.Renderer.SetBlendShapeWeight(t.BlinkIndex, wBlink);
+                if (t.EffortIndex >= 0) t.Renderer.SetBlendShapeWeight(t.EffortIndex, wEffort);
+                if (t.ShoutIndex >= 0) t.Renderer.SetBlendShapeWeight(t.ShoutIndex, wShout);
+                if (t.SmileIndex >= 0) t.Renderer.SetBlendShapeWeight(t.SmileIndex, wSmile);
+            }
         }
 
         /// <summary>
@@ -382,16 +470,42 @@ namespace OpenFifa.Gameplay
             if (_headStyle.HasValue) _material.SetVector(KitShaderIds.HeadStyle, _headStyle.Value);
             if (_hairColour.HasValue) _material.SetColor(KitShaderIds.HairColor, _hairColour.Value);
             if (_bootAccent.HasValue) _material.SetColor(KitShaderIds.BootAccentColor, _bootAccent.Value);
+            if (_material.HasProperty(KitShaderIds.FaceMorph))
+                _material.SetVector(KitShaderIds.FaceMorph, _faceMorph ?? ComputeFaceMorph(gameObject.name));
 
             if (mappingMode == KitMappingMode.SkinnedBody)
             {
-                // Every skinned part and sub-mesh (body + joints) shares this player's one kit material.
-                // Mannequin prints are seen at broadcast distance: half-size atlas saves ~1.5 MB per player.
-                nameNumberTextureWidth = Mathf.Min(nameNumberTextureWidth, 512);
-                nameNumberTextureHeight = Mathf.Min(nameNumberTextureHeight, 256);
+                // Keep 1024x512 (512x512 per panel) so back player names and numbers stay broadcast-crisp at closeups.
+                nameNumberTextureWidth = Mathf.Min(nameNumberTextureWidth, 1024);
+                nameNumberTextureHeight = Mathf.Min(nameNumberTextureHeight, 512);
+                bool isAthlete = AthleteBody.IsAthlete(gameObject);
+                if (isAthlete)
+                {
+                    EnsureAthleteResources();
+                    AthleteBody.ApplyHeadParams(_material);
+                    AthleteBody.ApplyGarmentMaps(_material, AthleteBody.HasGarmentMesh(gameObject));
+                    if (_material.HasProperty(KitShaderIds.UseFaceMaps))
+                        _material.SetFloat(KitShaderIds.UseFaceMaps, 1f);
+                    if (_faceAOData != null && _material.HasProperty(KitShaderIds.FaceAOData))
+                        _material.SetTexture(KitShaderIds.FaceAOData, _faceAOData);
+                    if (_faceNormalMap != null && _material.HasProperty(KitShaderIds.FaceNormalMap))
+                        _material.SetTexture(KitShaderIds.FaceNormalMap, _faceNormalMap);
+                    if (_skinSSSLut != null && _material.HasProperty(KitShaderIds.SkinSSSLut))
+                        _material.SetTexture(KitShaderIds.SkinSSSLut, _skinSSSLut);
+                    if (_material.HasProperty(KitShaderIds.FacialHairStyle))
+                        _material.SetFloat(KitShaderIds.FacialHairStyle, (float)(_facialHair ?? FacialHair.None));
+                    if (_material.HasProperty(KitShaderIds.SkinSweat))
+                        _material.SetFloat(KitShaderIds.SkinSweat, _skinSweat);
+                    EnsureEyeMaterial();
+                    ApplyIrisColorToMaterials();
+                }
                 _bodyRenderers = GetComponentsInChildren<SkinnedMeshRenderer>(true);
-                foreach (var r in _bodyRenderers) AssignToAllSlots(r);
-                if (AthleteBody.IsAthlete(gameObject)) AthleteBody.ApplyHeadParams(_material);
+                _exprTargets = null;
+                foreach (var r in _bodyRenderers)
+                {
+                    if (isAthlete) AssignAthleteSlots(r);
+                    else AssignToAllSlots(r);
+                }
                 return true;
             }
 
@@ -426,6 +540,92 @@ namespace OpenFifa.Gameplay
             var mats = new Material[slots];
             for (int i = 0; i < slots; i++) mats[i] = _material;
             r.sharedMaterials = mats;
+        }
+
+        private void AssignAthleteSlots(Renderer r)
+        {
+            if (r == null) return;
+            int slots = Mathf.Max(1, r.sharedMaterials.Length);
+            var mats = new Material[slots];
+            for (int i = 0; i < slots; i++)
+                mats[i] = (i == 1 && _eyeMaterial != null) ? _eyeMaterial : _material;
+            r.sharedMaterials = mats;
+        }
+
+        private static void EnsureAthleteResources()
+        {
+            if (_faceResourcesLoaded) return;
+            _faceResourcesLoaded = true;
+            _faceAOData = Resources.Load<Texture2D>(KitShaderIds.FaceAODataResourcePath);
+            _faceNormalMap = Resources.Load<Texture2D>(KitShaderIds.FaceNormalResourcePath);
+            _skinSSSLut = Resources.Load<Texture2D>(KitShaderIds.SkinSSSLutResourcePath);
+            _eyeMaterialTemplate = Resources.Load<Material>(KitShaderIds.EyeMaterialResourcePath);
+        }
+
+        private void EnsureEyeMaterial()
+        {
+            if (_eyeMaterial != null) return;
+            if (_eyeMaterialTemplate != null && IsUsable(_eyeMaterialTemplate.shader))
+            {
+                _eyeMaterial = new Material(_eyeMaterialTemplate);
+            }
+            else
+            {
+                var shader = Shader.Find("OpenFifa/Eye");
+                if (IsUsable(shader)) _eyeMaterial = new Material(shader);
+            }
+            if (_eyeMaterial != null)
+            {
+                _eyeMaterial.name = $"Eye_{gameObject.name}";
+                _eyeMaterial.hideFlags = HideFlags.DontSave;
+            }
+        }
+
+        private void ApplyIrisColorToMaterials()
+        {
+            if (!_irisColor.HasValue) return;
+            Color iris = _irisColor.Value;
+            if (_material != null && _material.HasProperty(KitShaderIds.IrisColor))
+                _material.SetColor(KitShaderIds.IrisColor, iris);
+            if (_eyeMaterial != null && _eyeMaterial.HasProperty(KitShaderIds.IrisColor))
+            {
+                _eyeMaterial.SetColor(KitShaderIds.IrisColor, iris);
+                if (_eyeMaterial.HasProperty(KitShaderIds.IrisRingColor))
+                {
+                    var ring = new Color(
+                        Mathf.Clamp01(iris.r * 1.4f + 0.05f),
+                        Mathf.Clamp01(iris.g * 1.4f + 0.05f),
+                        Mathf.Clamp01(iris.b * 1.4f + 0.05f),
+                        1f);
+                    _eyeMaterial.SetColor(KitShaderIds.IrisRingColor, ring);
+                }
+            }
+        }
+
+        private void EnsureExprTargets()
+        {
+            if (_exprTargets != null) return;
+            _exprTargets = new List<ExprTarget>(2);
+            var renderers = _bodyRenderers ?? GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                var smr = renderers[i] as SkinnedMeshRenderer;
+                if (smr == null || smr.sharedMesh == null || smr.sharedMesh.blendShapeCount == 0) continue;
+                var m = smr.sharedMesh;
+                int blink = m.GetBlendShapeIndex("Expr_Blink");
+                int effort = m.GetBlendShapeIndex("Expr_Effort");
+                int shout = m.GetBlendShapeIndex("Expr_Shout");
+                int smile = m.GetBlendShapeIndex("Expr_Smile");
+                if (blink < 0 && effort < 0 && shout < 0 && smile < 0) continue;
+                _exprTargets.Add(new ExprTarget
+                {
+                    Renderer = smr,
+                    BlinkIndex = blink,
+                    EffortIndex = effort,
+                    ShoutIndex = shout,
+                    SmileIndex = smile,
+                });
+            }
         }
 
         private void ApplyDesignProperties(JerseyDesign design)
@@ -512,6 +712,12 @@ namespace OpenFifa.Gameplay
         {
             DestroyTexture(ref _printTexture);
             _printKey = null;
+            _exprTargets = null;
+            if (_eyeMaterial != null)
+            {
+                DestroySafely(_eyeMaterial);
+                _eyeMaterial = null;
+            }
             if (_material != null)
             {
                 DestroySafely(_material);

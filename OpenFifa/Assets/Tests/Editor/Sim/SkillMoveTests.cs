@@ -176,14 +176,89 @@ namespace OpenFifa.Tests.Editor.Sim
         }
 
         [Test]
-        public void SkillMoves_OffByDefault_UntilClipsExist()
+        public void SkillMoves_EnabledByDefault_AllStarTiersWork()
         {
-            Assert.IsFalse(new SimActionConfig().SkillMovesEnabled);
-            var sim = Setup(8);
-            sim.Config.Actions.SkillMovesEnabled = false;
+            Assert.IsTrue(new SimActionConfig().SkillMovesEnabled);
+            foreach (var pair in new[]
+            {
+                (1, SkillMoveKind.BodyFeint),
+                (2, SkillMoveKind.Stepover),
+                (3, SkillMoveKind.HeelToHeel),
+                (4, SkillMoveKind.LaCroqueta),
+                (5, SkillMoveKind.Elastico),
+            })
+            {
+                var sim = Setup(8, stars: pair.Item1);
+                var intents = SimTestHelpers.IdleIntents();
+                intents[Carrier] = PlayerIntent.SkillMove(pair.Item2, new SimVec3(1f, 0f, 0f));
+                Assert.IsTrue(SimTestHelpers.StepUntil(sim, intents, MatchEventType.SkillMove, 5, out var ev), pair.Item2.ToString());
+                Assert.AreEqual((int)pair.Item2, ev.Detail);
+            }
+
+            var disabled = Setup(8);
+            disabled.Config.Actions.SkillMovesEnabled = false;
+            var offIntents = SimTestHelpers.IdleIntents();
+            offIntents[Carrier] = PlayerIntent.SkillMove(SkillMoveKind.Stepover, new SimVec3(1f, 0f, 0f));
+            Assert.IsFalse(SimTestHelpers.StepUntil(disabled, offIntents, MatchEventType.SkillMove, 5, out _));
+        }
+
+        [Test]
+        public void NewSkillMoves_AllFiveCatalogMovesExecuteAndGateProperly()
+        {
+            // Gate checks for all 5 new moves
+            Assert.AreEqual(SkillMoveKind.BallRoll, SkillMoveCatalog.Gate(SkillMoveKind.LaCroqueta, 3));
+            Assert.AreEqual(SkillMoveKind.LaCroqueta, SkillMoveCatalog.Gate(SkillMoveKind.Elastico, 4));
+            Assert.AreEqual(SkillMoveKind.HeelChop, SkillMoveCatalog.Gate(SkillMoveKind.BerbaSpin, 3));
+            Assert.AreEqual(SkillMoveKind.Stepover, SkillMoveCatalog.Gate(SkillMoveKind.HeelToHeel, 2));
+            Assert.AreEqual(SkillMoveKind.HeelChop, SkillMoveCatalog.Gate(SkillMoveKind.RainbowFlick, 3));
+
+            foreach (var kind in new[]
+            {
+                SkillMoveKind.LaCroqueta, SkillMoveKind.Elastico, SkillMoveKind.BerbaSpin, SkillMoveKind.HeelToHeel
+            })
+            {
+                var sim = Setup(20 + (ulong)kind, speed: 3.5f, stars: 5);
+                var intents = SimTestHelpers.IdleIntents();
+                intents[Carrier] = PlayerIntent.SkillMove(kind, new SimVec3(1f, 0f, 1f));
+                bool started = false, finished = false;
+                for (int t = 0; t < 60; t++)
+                {
+                    foreach (var e in sim.Step(intents))
+                    {
+                        if (e.Type == MatchEventType.SkillMove && e.Detail == (int)kind) started = true;
+                        if (started && e.Type == MatchEventType.DribbleTouch && e.PlayerId == Carrier) finished = true;
+                    }
+                    intents[Carrier] = PlayerIntent.Idle;
+                }
+                Assert.IsTrue(started, kind + " started");
+                Assert.IsTrue(finished, kind + " released cleanly");
+            }
+        }
+
+        [Test]
+        public void RainbowFlick_LiftsBallOverDefenderWith4Point2VerticalVelocity()
+        {
+            var sim = Setup(33, speed: 3.5f, stars: 5);
             var intents = SimTestHelpers.IdleIntents();
-            intents[Carrier] = PlayerIntent.SkillMove(SkillMoveKind.Stepover, new SimVec3(1f, 0f, 0f));
-            Assert.IsFalse(SimTestHelpers.StepUntil(sim, intents, MatchEventType.SkillMove, 5, out _));
+            intents[Carrier] = PlayerIntent.SkillMove(SkillMoveKind.RainbowFlick, new SimVec3(1f, 0f, 1f));
+            bool lifted = false;
+            float peakVy = 0f;
+            float peakY = 0f;
+            for (int t = 0; t < 70; t++)
+            {
+                sim.Step(intents);
+                intents[Carrier] = PlayerIntent.Idle;
+                if (!sim.State.Ball.Grounded && sim.State.Ball.Velocity.Y > 3.5f)
+                {
+                    lifted = true;
+                    if (sim.State.Ball.Velocity.Y > peakVy) peakVy = sim.State.Ball.Velocity.Y;
+                }
+                if (sim.State.Ball.Position.Y > peakY) peakY = sim.State.Ball.Position.Y;
+            }
+
+            Assert.IsTrue(lifted, "rainbow flick pops ball into the air");
+            Assert.AreEqual(4.2f, peakVy, 0.25f, "release lift near 4.2 m/s");
+            Assert.Greater(peakY, 0.8f, "ball clears standing tackle height");
         }
 
         [Test]

@@ -52,9 +52,13 @@ namespace OpenFifa.Gameplay
         private PrecipitationBox _box;
         private Color _pitchBaseColor = Color.white;
         private float _pitchSmoothness = 1f;
+        private ParticleSystem _rainGroundSplashPS;
+        private Material _splashRingMat;
+        private Texture2D _splashRingTex;
 
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+        private static readonly int WetnessId = Shader.PropertyToID("_Wetness");
         private const float MaxRainLifetime = 3f, MaxSnowLifetime = 12f, RainGravityModifier = 1.5f, SnowGravityModifier = 0.1f;
 
         /// <summary>
@@ -86,6 +90,27 @@ namespace OpenFifa.Gameplay
 
         /// <summary>Whether a weather transition is in progress.</summary>
         public bool IsTransitioning => _logic != null && _logic.IsTransitioning;
+
+        /// <summary>True when rain is active or the turf has accumulated significant wetness.</summary>
+        public bool IsWetOrRainy =>
+            CurrentWeather == WeatherType.LightRain
+            || CurrentWeather == WeatherType.HeavyRain
+            || (_logic != null && _logic.PitchCondition.Wetness > 0.25f);
+
+        /// <summary>Current wind speed (m/s) from the active weather preset/blend.</summary>
+        public float WindStrength => _logic != null ? _logic.GetCurrentParticleParams().WindStrength : 0f;
+
+        /// <summary>Normalized wind vector in world space.</summary>
+        public Vector3 WindDirection
+        {
+            get
+            {
+                if (_logic == null) return Vector3.right;
+                var p = _logic.GetCurrentParticleParams();
+                var d = new Vector3(p.WindDirectionX, p.WindDirectionY, p.WindDirectionZ);
+                return d.sqrMagnitude > 1e-4f ? d.normalized : Vector3.right;
+            }
+        }
 
         private void Awake()
         {
@@ -121,10 +146,11 @@ namespace OpenFifa.Gameplay
                 var rr = _rainParticleSystem.GetComponent<ParticleSystemRenderer>();
                 if (particleMaterial != null) rr.sharedMaterial = particleMaterial;
                 rr.renderMode = ParticleSystemRenderMode.Stretch;
-                rr.velocityScale = 0.04f;
-                rr.lengthScale = 1f;
+                rr.velocityScale = 0.025f;
+                rr.lengthScale = 0.7f;
                 var main = _rainParticleSystem.main;
-                main.startSize = 0.05f;
+                main.startSize = 0.018f;
+                main.startColor = new Color(0.84f, 0.90f, 0.98f, 0.28f);
                 main.maxParticles = _maxRainParticles;
                 var collision = _rainParticleSystem.collision;
                 collision.enabled = false; // no colliders on the procedural pitch; saves the per-particle raycasts
@@ -139,8 +165,85 @@ namespace OpenFifa.Gameplay
                 main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.16f);
                 main.maxParticles = _maxSnowParticles;
             }
+            EnsureBroadcastSplashRings(particleMaterial);
             FollowBroadcastCamera();
             ApplyInitialState();
+        }
+
+        private void EnsureBroadcastSplashRings(Material templateMat)
+        {
+            if (_rainGroundSplashPS != null) return;
+            var go = new GameObject("RainGroundSplashRings");
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(0f, 0.08f, 0f);
+            _rainGroundSplashPS = go.AddComponent<ParticleSystem>();
+
+            var main = _rainGroundSplashPS.main;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.18f, 0.30f);
+            main.startSpeed = 0f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.18f, 0.36f);
+            main.startColor = new Color(0.86f, 0.92f, 0.98f, 0.48f);
+            main.maxParticles = Mathf.Min(90, Mathf.Max(24, _maxRainParticles / 40));
+
+            var emission = _rainGroundSplashPS.emission;
+            emission.enabled = false;
+
+            var shape = _rainGroundSplashPS.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(80f, 1f, 55f);
+
+            var sizeOverLife = _rainGroundSplashPS.sizeOverLifetime;
+            sizeOverLife.enabled = true;
+            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                new Keyframe(0f, 0.25f),
+                new Keyframe(1f, 1.35f)
+            ));
+
+            var colOverLife = _rainGroundSplashPS.colorOverLifetime;
+            colOverLife.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0.65f, 0f), new GradientAlphaKey(0f, 1f) }
+            );
+            colOverLife.color = grad;
+
+            _splashRingTex = BuildRingTexture(32);
+            var baseMat = templateMat != null ? new Material(templateMat) : new Material(Shader.Find("Sprites/Default"));
+            baseMat.name = "RainGroundRingMat";
+            if (baseMat.HasProperty("_BaseMap")) baseMat.SetTexture("_BaseMap", _splashRingTex);
+            if (baseMat.HasProperty("_MainTex")) baseMat.SetTexture("_MainTex", _splashRingTex);
+            _splashRingMat = baseMat;
+
+            var psr = _rainGroundSplashPS.GetComponent<ParticleSystemRenderer>();
+            psr.sharedMaterial = _splashRingMat;
+            psr.renderMode = ParticleSystemRenderMode.HorizontalBillboard;
+            psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            psr.receiveShadows = false;
+        }
+
+        private static Texture2D BuildRingTexture(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            {
+                name = "RainSplashRing",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+            };
+            var px = new Color[size * size];
+            float c = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float r = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c)) / c;
+                float ring = Mathf.Exp(-Mathf.Pow((r - 0.70f) / 0.14f, 2f)) * Mathf.Clamp01(1f - r);
+                px[y * size + x] = new Color(1f, 1f, 1f, ring);
+            }
+            tex.SetPixels(px);
+            tex.Apply(true, true);
+            return tex;
         }
 
         private void LateUpdate()
@@ -434,6 +537,24 @@ namespace OpenFifa.Gameplay
                 if (_rainParticleSystem.isPlaying)
                     _rainParticleSystem.Stop(true, ParticleSystemStopBehavior.StopEmitting);
             }
+
+            if (_rainGroundSplashPS != null)
+            {
+                var splashEm = _rainGroundSplashPS.emission;
+                splashEm.enabled = shouldRain;
+                if (shouldRain)
+                {
+                    splashEm.rateOverTime = Mathf.Clamp(particleParams.RainDropletCount * 0.12f, 12f, 120f);
+                    var shape = _rainGroundSplashPS.shape;
+                    shape.scale = new Vector3(Mathf.Clamp(_box.Width * 0.7f, 20f, 80f), 1f, Mathf.Clamp(_box.Depth * 0.75f, 20f, 65f));
+                    _rainGroundSplashPS.transform.localPosition = new Vector3(0f, 0.08f, 0f);
+                    if (!_rainGroundSplashPS.isPlaying) _rainGroundSplashPS.Play();
+                }
+                else if (_rainGroundSplashPS.isPlaying)
+                {
+                    _rainGroundSplashPS.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+                }
+            }
         }
 
         private void UpdateSnowSystem(WeatherParticleParams particleParams)
@@ -515,8 +636,10 @@ namespace OpenFifa.Gameplay
 
             _pitchRenderer.GetPropertyBlock(_pitchPropertyBlock);
             var c = _pitchBaseColor;
+            float wet = Mathf.Clamp01(_logic.PitchCondition.Wetness);
             _pitchPropertyBlock.SetColor(BaseColorId, new Color(c.r * look.AlbedoScale, c.g * look.AlbedoScale, c.b * look.AlbedoScale, c.a));
             _pitchPropertyBlock.SetFloat(SmoothnessId, _pitchSmoothness * look.SmoothnessMultiplier);
+            _pitchPropertyBlock.SetFloat(WetnessId, wet);
             _pitchRenderer.SetPropertyBlock(_pitchPropertyBlock);
         }
 
@@ -540,6 +663,12 @@ namespace OpenFifa.Gameplay
         private void OnEnable()
         {
             if (_logic != null) ApplyInitialState();
+        }
+
+        private void OnDestroy()
+        {
+            if (_splashRingMat != null) Destroy(_splashRingMat);
+            if (_splashRingTex != null) Destroy(_splashRingTex);
         }
     }
 }

@@ -17,9 +17,35 @@ namespace OpenFifa.Gameplay
         private static KitLibrary _library;
         private static string _homeTeamId;
         private static string _awayTeamId;
+        private static string _homeKitSlotOverride;
+        private static string _awayKitSlotOverride;
         private static MatchKitSelection _selection;
         private static readonly Dictionary<string, KitDefinition> RuntimeKits =
             new Dictionary<string, KitDefinition>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Current resolved selection without triggering lazy initialization (null if unresolved).</summary>
+        public static MatchKitSelection CurrentSelection => _selection;
+
+        /// <summary>Active kit slot overrides set on the binder.</summary>
+        public static string HomeKitSlotOverride => _homeKitSlotOverride;
+        public static string AwayKitSlotOverride => _awayKitSlotOverride;
+
+        /// <summary>Sets manual kit slot overrides ("home", "away", "third", or null for auto-contrast).</summary>
+        public static void SetKitSlotOverrides(string homeSlotOverride, string awaySlotOverride)
+        {
+            _homeKitSlotOverride = MatchKitSelection.NormalizeSlotOverride(homeSlotOverride);
+            _awayKitSlotOverride = MatchKitSelection.NormalizeSlotOverride(awaySlotOverride);
+            _selection = null;
+        }
+
+        /// <summary>
+        /// Uses two roster clubs for the next match with optional manual kit slot overrides.
+        /// </summary>
+        public static bool SetMatchClubs(RosterClub home, RosterClub away, string homeSlotOverride, string awaySlotOverride)
+        {
+            SetKitSlotOverrides(homeSlotOverride, awaySlotOverride);
+            return SetMatchClubs(home, away);
+        }
 
         /// <summary>
         /// Uses two roster clubs for the next match. Clubs without authored kits in the library (no Home kit for
@@ -48,7 +74,7 @@ namespace OpenFifa.Gameplay
         /// player id. Returns null when kits are unavailable.
         /// </summary>
         public static JerseyRenderer AttachPlayer(GameObject model, bool isHome, bool isKeeper,
-            string surname, int number, string playerId, RosterAppearance appearance = null)
+            string surname, int number, string playerId, RosterAppearance appearance = null, int fallbackHeightCm = 0)
         {
             if (model == null || !EnsureSelection()) return null;
             var kitData = isKeeper
@@ -63,12 +89,27 @@ namespace OpenFifa.Gameplay
             jersey.SetSkinTone(ToColor(look.Skin));
             jersey.SetBootColours(ToColor(look.BootBase), ToColor(look.BootAccent));
             jersey.SetHead(look.Hair, look.Facial, ToColor(look.HairColour), look.EyeTone);
+            jersey.SetIrisColor(new Color(look.EyeR, look.EyeG, look.EyeB, 1f));
+            jersey.SetFaceMorph(JerseyRenderer.ComputeFaceMorph(!string.IsNullOrEmpty(playerId) ? playerId : surname));
             jersey.ApplyKit(DefinitionFor(kitData), surname, number, team != null ? team.Initials : "");
             if (!jersey.IsApplied) return null;
             if (jersey.MappingMode == KitMappingMode.SkinnedBody)
             {
                 HairCapBuilder.Attach(model, look.Hair, ToColor(look.HairColour));
                 EarBuilder.Attach(model, ToColor(look.Skin));
+                if (AthleteBody.HasGarmentMesh(model))
+                {
+                    var cloth = model.GetComponent<TinyNedoJerseyCloth>();
+                    if (cloth == null) cloth = model.AddComponent<TinyNedoJerseyCloth>();
+                    cloth.Initialize(jersey.KitMaterial);
+                }
+                if (AthleteBody.IsAthlete(model))
+                {
+                    int heightCm = appearance != null && appearance.HasHeight ? appearance.HeightCm : fallbackHeightCm;
+                    AthleteBody.ApplyHeightScale(model, heightCm);
+                    AthleteBody.ApplyBuild(model, appearance != null ? appearance.Build : null);
+                    AthleteBody.ApplyFaceMorphs(model, look);
+                }
             }
             return jersey;
         }
@@ -134,6 +175,8 @@ namespace OpenFifa.Gameplay
         {
             _library = null;
             _selection = null;
+            _homeKitSlotOverride = null;
+            _awayKitSlotOverride = null;
             RuntimeKits.Clear();
         }
 
@@ -154,10 +197,10 @@ namespace OpenFifa.Gameplay
 
             if (_selection == null)
             {
-                _selection = _library.Logic.ResolveMatchKitsContrasting(HomeTeamId, AwayTeamId);
+                _selection = MatchKitSelection.ResolveWithOverrides(_library.Logic, HomeTeamId, AwayTeamId,
+                    _homeKitSlotOverride, _awayKitSlotOverride);
                 if (_selection.ClashUnresolved)
                     Debug.LogWarning($"[MatchKitBinder] Kits of '{HomeTeamId}' and '{AwayTeamId}' clash in every variant.");
-                _library.Logic.ResolveGoalkeeperKits(_selection, HomeTeamId, AwayTeamId);
             }
             return _selection.HomeKit != null || _selection.AwayKit != null;
         }

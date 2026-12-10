@@ -12,7 +12,11 @@ namespace OpenFifa.Core
     public static class KickSolver
     {
         public static SimKickResult Solve(SimKickRequest req, SimPlayerAttributes a, SimActionConfig cfg,
-            BallSimConfig ball, SimRng rng)
+            BallSimConfig ball, SimRng rng) =>
+            Solve(req, a, cfg, ball, rng, TimedFinishGrade.None);
+
+        public static SimKickResult Solve(SimKickRequest req, SimPlayerAttributes a, SimActionConfig cfg,
+            BallSimConfig ball, SimRng rng, TimedFinishGrade timedFinish)
         {
             var result = new SimKickResult();
             SimVec3 aim = req.Aim.Flat.Normalized;
@@ -53,10 +57,13 @@ namespace OpenFifa.Core
                     float d = req.HasTarget ? distance : 15f + 35f * power;
                     elevation = cfg.CrossElevationDeg * SimMath.Deg2Rad;
                     speed = LoftedSpeed(d, elevation, -5f, ball);
-                    // Right foot whips the ball with the inside: curls to the kicker's left (negative side spin).
+                    // Right foot inside-whip curls left (-sideSpin); outside-of-foot Trivela reverses curl (+sideSpin).
                     float s = cfg.CrossSideSpin * (0.5f + 0.5f * SimPlayerAttributes.N(a.Crossing));
-                    spinLocal = new SimVec3(-5f, foot == SimFoot.Right ? -s : s, 0f);
-                    curlPreAim = CurlPreAim(spinLocal.Y, d, speed, ball) * 0.5f;
+                    float sideSpin = req.Style == KickStyle.Trivela
+                        ? (foot == SimFoot.Right ? s : -s)
+                        : (foot == SimFoot.Right ? -s : s);
+                    spinLocal = new SimVec3(-5f, sideSpin, 0f);
+                    curlPreAim = CurlPreAim(sideSpin, d, speed, ball) * 0.5f;
                     break;
                 }
                 case IntentAction.Shoot when req.Style == KickStyle.Chip:
@@ -67,6 +74,29 @@ namespace OpenFifa.Core
                     elevation = cfg.ChipElevationDeg * SimMath.Deg2Rad;
                     spinLocal = new SimVec3(-cfg.ChipBackSpin, 0f, 0f);
                     speed = SimMath.Min(LoftedSpeed(d, elevation, spinLocal.X, ball), cfg.ChipMaxSpeed);
+                    break;
+                }
+                case IntentAction.Shoot when req.Style == KickStyle.Trivela:
+                case IntentAction.FinesseShot when req.Style == KickStyle.Trivela:
+                {
+                    // Outside of the foot: reversed curl spin relative to inside-foot finesse + distinctive dipping topspin.
+                    speed = cfg.TrivelaSpeedMin + cfg.TrivelaSpeedRange * power * (0.6f + 0.4f * SimPlayerAttributes.N(a.ShotPower));
+                    elevation = cfg.TrivelaElevationDeg * SimMath.Deg2Rad;
+                    float s = cfg.TrivelaSideSpin * (0.6f + 0.4f * SimPlayerAttributes.N(a.Curve));
+                    float sideSpin = foot == SimFoot.Right ? s : -s;
+                    spinLocal = new SimVec3(cfg.TrivelaTopSpin, sideSpin, 0f);
+                    float d = req.HasTarget ? distance : 22f;
+                    curlPreAim = CurlPreAim(sideSpin, d, speed, ball, spinLocal.Magnitude);
+                    break;
+                }
+                case IntentAction.Shoot when req.Style == KickStyle.PowerShot:
+                case IntentAction.DrivenShot when req.Style == KickStyle.PowerShot:
+                {
+                    // PowerShot: +18% pace (clamped to 22..36 m/s) with a flatter high-speed dipping trajectory.
+                    float baseSpeed = cfg.ShotSpeedMin + cfg.ShotSpeedRange * power * (0.6f + 0.4f * SimPlayerAttributes.N(a.ShotPower));
+                    speed = SimMath.Clamp(baseSpeed * cfg.PowerShotSpeedFactor, cfg.PowerShotSpeedMin, cfg.PowerShotSpeedMax);
+                    elevation = (cfg.PowerShotElevationDeg + cfg.PowerShotElevationPowerDeg * power * power) * SimMath.Deg2Rad;
+                    spinLocal = new SimVec3(cfg.PowerShotTopSpin, 0f, 0f);
                     break;
                 }
                 case IntentAction.Shoot:
@@ -130,9 +160,16 @@ namespace OpenFifa.Core
                 }
             }
 
+            bool speedSolvedForTarget = req.HasTarget && (req.Action == IntentAction.Pass
+                || req.Action == IntentAction.ThroughPass || req.Action == IntentAction.Lob
+                || req.Action == IntentAction.Cross || (req.Action == IntentAction.Shoot && req.Style == KickStyle.Chip));
+            if (!req.IsThrowIn && !req.IsHeader && !speedSolvedForTarget)
+                speed += 0.12f * SimMath.Max(0f, SimVec3.Dot(req.KickerVelocity.Flat, aim));
+
             if (req.IsHeader)
             {
                 speed = speed * cfg.HeaderSpeedFactor + req.BallVelocity.Magnitude * 0.2f;
+                speed += 0.28f * SimMath.Max(0f, SimVec3.Dot(-req.BallVelocity.Flat, aim));
                 elevation = PlayerIntent.IsShotAction(req.Action) ? -4f * SimMath.Deg2Rad : elevation * 0.6f + 0.1f;
                 spinLocal = SimVec3.Zero;
                 curlPreAim = 0f;
@@ -140,7 +177,7 @@ namespace OpenFifa.Core
             }
 
             // Error cone.
-            float sigma = ErrorSigma(req, a, cfg, power, result.UsedWeakFoot, distance);
+            float sigma = ErrorSigma(req, a, cfg, power, result.UsedWeakFoot, distance) * TimedFinishing.ErrorScale(timedFinish);
             result.ErrorSigma = sigma;
             float hErr = rng.NextGaussian() * sigma;
             float vErr = rng.NextGaussian() * sigma * 0.5f;
@@ -161,7 +198,23 @@ namespace OpenFifa.Core
             SimVec3 rightAxis = SimVec3.Cross(SimVec3.Up, flatDir);
             SimVec3 spin = rightAxis * spinLocal.X + SimVec3.Up * spinLocal.Y;
             if (elevation == 0f && !req.IsHeader)
-                spin = BallIntegrator.RollingSpin(result.Velocity, ball.Radius, 0f);
+            {
+                bool isDriven = req.Style == KickStyle.Driven;
+                bool isTrivela = req.Style == KickStyle.Trivela;
+                bool isThrough = req.Action == IntentAction.ThroughPass && req.Style != KickStyle.Low;
+                float sideSpin = 0f;
+                if (isDriven || isTrivela || isThrough)
+                {
+                    float curveSpin = 8f + 10f * SimPlayerAttributes.N(a.Curve);
+                    sideSpin = foot == SimFoot.Right ? -curveSpin : curveSpin;
+                    if (isTrivela) sideSpin = -sideSpin;
+                }
+
+                SimVec3 rollSpin = BallIntegrator.RollingSpin(result.Velocity, ball.Radius, sideSpin);
+                if (isDriven)
+                    rollSpin = new SimVec3(rollSpin.X * 0.82f, rollSpin.Y, rollSpin.Z * 0.82f);
+                spin = rollSpin;
+            }
             result.Spin = spin;
             return result;
         }
@@ -215,7 +268,11 @@ namespace OpenFifa.Core
                 case IntentAction.Cross:
                     baseDeg = cfg.CrossErrorDeg; skill = a.Crossing; break;
                 case IntentAction.Shoot:
-                    baseDeg = cfg.ShotErrorDeg; skill = distance > 0f && distance < 18f ? a.Finishing : 0.5f * (a.Finishing + a.LongShots); break;
+                    baseDeg = cfg.ShotErrorDeg;
+                    skill = req.Style == KickStyle.Trivela
+                        ? 0.5f * (a.Finishing + a.Curve)
+                        : (distance > 0f && distance < 18f ? a.Finishing : 0.5f * (a.Finishing + a.LongShots));
+                    break;
                 case IntentAction.FinesseShot:
                     baseDeg = cfg.FinesseErrorDeg; skill = 0.5f * (a.Finishing + a.Curve); break;
                 case IntentAction.DrivenShot:
@@ -331,10 +388,16 @@ namespace OpenFifa.Core
         private static float Carry(float speed, float elevation, float topSpin, BallSimConfig ball, out float time)
         {
             CarrySimulations++;
+            BallSimConfig simCfg = ball;
+            if (ball.WindVelocity.SqrMagnitude > 0f)
+            {
+                simCfg = ball.Clone();
+                simCfg.WindVelocity = SimVec3.Zero;
+            }
             float cp = (float)Math.Cos(elevation);
             var b = new SimBall
             {
-                Position = new SimVec3(0f, ball.Radius, 0f),
+                Position = new SimVec3(0f, simCfg.Radius, 0f),
                 Velocity = new SimVec3(0f, speed * (float)Math.Sin(elevation), speed * cp),
                 Spin = new SimVec3(topSpin, 0f, 0f),
             };
@@ -342,7 +405,7 @@ namespace OpenFifa.Core
             for (int i = 0; i < 1200; i++)
             {
                 steps++;
-                BallStepFlags f = BallIntegrator.Step(ref b, ball, FreeFlight, 1f / 120f);
+                BallStepFlags f = BallIntegrator.Step(ref b, simCfg, FreeFlight, 1f / 120f);
                 if ((f & (BallStepFlags.Bounced | BallStepFlags.StartedRolling)) != 0) break;
             }
 
@@ -378,8 +441,9 @@ namespace OpenFifa.Core
             public const float SpeedStep = 0.125f;
 
             private float _elevation, _spin;
-            private float _mass, _radius, _gravity, _rho, _cdLow, _cdHigh, _crisisStart, _crisisEnd, _magnus, _spinDecay,
-                _restV, _max, _maxSpin, _liftSat, _liftLin, _liftScale, _dragSpin, _knuckle, _knMin, _knFull, _knSp, _knWave;
+            private float _mass, _radius, _gravity, _rho, _cdLow, _cdHigh, _crisisStart, _crisisEnd, _spinDragShift,
+                _magnus, _spinDecay, _restV, _max, _maxSpin, _liftSat, _liftLin, _liftScale, _dragSpin, _knuckle,
+                _knMin, _knFull, _knSp, _knWave;
             private bool _liftModel;
             private float[] _carry;
             private float[] _time;
@@ -424,6 +488,7 @@ namespace OpenFifa.Core
                 _mass == c.Mass && _radius == c.Radius && _gravity == c.Gravity && _rho == c.AirDensity
                 && _cdLow == c.DragCoefficientLowSpeed && _cdHigh == c.DragCoefficientHighSpeed
                 && _crisisStart == c.DragCrisisStartSpeed && _crisisEnd == c.DragCrisisEndSpeed
+                && _spinDragShift == c.SpinDragCrisisShift
                 && _magnus == c.MagnusCoefficient && _spinDecay == c.AirSpinDecayTime
                 && _restV == c.RestVerticalSpeed && _max == c.MaxSpeed && _maxSpin == c.MaxSpin
                 && _liftModel == c.UseSpinParameterLift && _liftSat == c.LiftSaturation && _liftLin == c.LiftLinear
@@ -439,6 +504,7 @@ namespace OpenFifa.Core
                     _mass = c.Mass, _radius = c.Radius, _gravity = c.Gravity, _rho = c.AirDensity,
                     _cdLow = c.DragCoefficientLowSpeed, _cdHigh = c.DragCoefficientHighSpeed,
                     _crisisStart = c.DragCrisisStartSpeed, _crisisEnd = c.DragCrisisEndSpeed,
+                    _spinDragShift = c.SpinDragCrisisShift,
                     _magnus = c.MagnusCoefficient, _spinDecay = c.AirSpinDecayTime,
                     _restV = c.RestVerticalSpeed, _max = c.MaxSpeed, _maxSpin = c.MaxSpin,
                     _liftModel = c.UseSpinParameterLift, _liftSat = c.LiftSaturation, _liftLin = c.LiftLinear,
@@ -446,6 +512,12 @@ namespace OpenFifa.Core
                     _knMin = c.KnuckleMinSpeed, _knFull = c.KnuckleFullSpeed, _knSp = c.KnuckleMaxSpinParameter,
                     _knWave = c.KnuckleWavelength,
                 };
+                BallSimConfig buildCfg = c;
+                if (c.WindVelocity.SqrMagnitude > 0f)
+                {
+                    buildCfg = c.Clone();
+                    buildCfg.WindVelocity = SimVec3.Zero;
+                }
                 int n = (int)((c.MaxSpeed - MinSpeed) / SpeedStep) + 2;
                 if (n < 2) n = 2;
                 t._n = n;
@@ -454,7 +526,7 @@ namespace OpenFifa.Core
                 for (int i = 0; i < n; i++)
                 {
                     float v = SpeedAt(i, c.MaxSpeed);
-                    t._carry[i] = Carry(v, elevation, topSpin, c, out float time);
+                    t._carry[i] = Carry(v, elevation, topSpin, buildCfg, out float time);
                     t._time[i] = time;
                 }
 

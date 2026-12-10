@@ -59,5 +59,10 @@ namespace OpenFifa.Core
         /// <summary>Two bodies collided hard. Player = the one knocked (larger speed change), Other = the other player,
         /// Speed = closing speed (m/s), Value = Player's speed change (m/s), Detail = 0 held up, 1 stumbled, 2 went down.</summary>
         BodyContact,
+        /// <summary>A player substitution occurred. Player = sim player id (0-21) replaced, Other = bench index (0-6),
+        /// Team = substituting team, Detail = on-pitch slot (0-10).</summary>
+        Substitution,
+        /// <summary>Timed finishing trigger on a shot. Player = shooter, Value = timing quality (0..1), Detail = tier.</summary>
+        TimedFinish,
     }
 }
