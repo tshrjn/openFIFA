@@ -15,6 +15,8 @@ struct KitDepthAttributes
 {
     float4 positionOS : POSITION;
     float3 normalOS   : NORMAL;
+    float4 bodyMap1   : TEXCOORD3;
+    half4  color      : COLOR;
     uint   vertexID   : SV_VertexID;
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
@@ -37,7 +39,8 @@ KitDepthVaryings KitShadowPassVertex(KitDepthAttributes input)
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_TRANSFER_INSTANCE_ID(input, output);
 
-    float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+    float3 morphedOS = ApplyFaceMorphOS(input.positionOS.xyz, input.normalOS, input.bodyMap1, input.color);
+    float3 positionWS = TransformObjectToWorld(morphedOS);
     float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
 #if defined(_TINY_NEDO_CLOTH)
     float4 nedoPos = _TinyNedoPositions[input.vertexID];
@@ -78,7 +81,8 @@ KitDepthVaryings KitDepthVertex(KitDepthAttributes input)
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
-    float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+    float3 morphedOS = ApplyFaceMorphOS(input.positionOS.xyz, input.normalOS, input.bodyMap1, input.color);
+    float3 positionWS = TransformObjectToWorld(morphedOS);
     float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
 #if defined(_TINY_NEDO_CLOTH)
     float4 nedoPos = _TinyNedoPositions[input.vertexID];
@@ -132,6 +136,53 @@ void KitDepthNormalsFragment(
 #ifdef _WRITE_RENDERING_LAYERS
     outRenderingLayers = EncodeMeshRenderingLayer();
 #endif
+}
+
+// ---------------------------------------------------------------- MotionVectors (tracks ApplyFaceMorphOS + _TINY_NEDO_CLOTH)
+struct KitMVVaryings
+{
+    float4 positionCS : SV_POSITION;
+    float4 curPosCS   : TEXCOORD0;
+    float4 prevPosCS  : TEXCOORD1;
+    UNITY_VERTEX_INPUT_INSTANCE_ID
+    UNITY_VERTEX_OUTPUT_STEREO
+};
+
+KitMVVaryings KitMotionVectorVert(KitDepthAttributes input)
+{
+    KitMVVaryings o = (KitMVVaryings)0;
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, o);
+    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+
+    float3 morphedOS = ApplyFaceMorphOS(input.positionOS.xyz, input.normalOS, input.bodyMap1, input.color);
+    float3 posWS = TransformObjectToWorld(morphedOS);
+#if defined(_TINY_NEDO_CLOTH)
+    float4 nedoPos = _TinyNedoPositions[input.vertexID];
+    if (nedoPos.w > 0.5) posWS = nedoPos.xyz;
+#endif
+    float4 curCS = mul(_NonJitteredViewProjMatrix, float4(posWS, 1.0));
+    float3 prevWS = mul(UNITY_PREV_MATRIX_M, float4(morphedOS, 1.0)).xyz;
+#if defined(_TINY_NEDO_CLOTH)
+    if (nedoPos.w > 0.5) prevWS = posWS;
+#endif
+    float4 prevCS = mul(_PrevViewProjMatrix, float4(prevWS, 1.0));
+    o.positionCS = TransformWorldToHClip(posWS);
+    o.curPosCS = curCS;
+    o.prevPosCS = prevCS;
+    return o;
+}
+
+half4 KitMotionVectorFrag(KitMVVaryings input) : SV_Target
+{
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+#if defined(LOD_FADE_CROSSFADE)
+    LODFadeCrossFade(input.positionCS);
+#endif
+    float2 curNdc = (input.curPosCS.xy / max(abs(input.curPosCS.w), 1e-5)) * 0.5 + 0.5;
+    float2 prevNdc = (input.prevPosCS.xy / max(abs(input.prevPosCS.w), 1e-5)) * 0.5 + 0.5;
+    return half4(curNdc - prevNdc, 0.0, 0.0);
 }
 
 #endif // OPENFIFA_KIT_DEPTH_PASSES_INCLUDED

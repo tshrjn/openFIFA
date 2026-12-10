@@ -29,8 +29,7 @@ StructuredBuffer<float> _FaceArea, _HingeWeight;
 void AtomicAddF32(uint idx, float delta) {
     if (delta == 0.0) return;
     uint oldBits = _GradU32[idx], orig;
-    [allow_uav_condition]
-    while (true) {
+    for (int iter = 0; iter < 32; ++iter) {
         uint newBits = asuint(asfloat(oldBits) + delta);
         InterlockedCompareExchange(_GradU32[idx], oldBits, newBits, orig);
         if (orig == oldBits) break;
@@ -219,8 +218,7 @@ RWStructuredBuffer<uint> _NormalAccU32;
 void AtomicAddNrm(uint idx, float delta) {
     if (delta == 0.0) return;
     uint oldBits = _NormalAccU32[idx], orig;
-    [allow_uav_condition]
-    while (true) {
+    for (int iter = 0; iter < 32; ++iter) {
         uint newBits = asuint(asfloat(oldBits) + delta);
         InterlockedCompareExchange(_NormalAccU32[idx], oldBits, newBits, orig);
         if (orig == oldBits) break;

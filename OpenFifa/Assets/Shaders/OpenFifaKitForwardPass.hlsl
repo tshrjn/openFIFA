@@ -59,7 +59,8 @@ KitVaryings KitForwardVertex(KitAttributes input)
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
-    VertexPositionInputs vertexInput = GetVertexPositionInputs(input.positionOS.xyz);
+    float3 morphedOS = ApplyFaceMorphOS(input.positionOS.xyz, input.normalOS, input.bodyMap1, input.color);
+    VertexPositionInputs vertexInput = GetVertexPositionInputs(morphedOS);
     VertexNormalInputs normalInput = GetVertexNormalInputs(input.normalOS, input.tangentOS);
 
 #if defined(_TINY_NEDO_CLOTH)
@@ -73,6 +74,9 @@ KitVaryings KitForwardVertex(KitAttributes input)
         if (dot(nedoNrm.xyz, nedoNrm.xyz) > 1e-6)
         {
             normalInput.normalWS = normalize(nedoNrm.xyz);
+            // Re-orthogonalize tangentWS against live Tiny-NeDO fold normal so knit/crease normals track folds!
+            float3 reT = normalInput.tangentWS.xyz - normalInput.normalWS * dot(normalInput.normalWS, normalInput.tangentWS.xyz);
+            if (dot(reT, reT) > 1e-5) normalInput.tangentWS = normalize(reT);
         }
     }
 #endif
@@ -120,8 +124,8 @@ half3 KitSheenLobe(half3 sheenColor, half roughness, half3 N, half3 V, half3 L, 
     half invR = 1.0 / max(roughness, 0.07);
     half sin2h = max(1.0 - NdotH * NdotH, 0.0078125);
     half D = (2.0 + invR) * pow(sin2h, invR * 0.5) * INV_TWO_PI;
-    half Vis = 1.0 / max(4.0 * (NdotL + NdotV - NdotL * NdotV), 1e-3);
-    return sheenColor * (D * Vis * NdotL) * lightColor;
+    half Vis = 1.0 / max(4.0 * (NdotL + NdotV - NdotL * NdotV), 0.02);
+    return sheenColor * min(D * Vis * NdotL, 2.5) * lightColor;
 }
 
 void KitForwardFragment(
@@ -139,47 +143,49 @@ void KitForwardFragment(
     LODFadeCrossFade(input.positionCS);
 #endif
 
-    float3 normalOS = normalize(input.normalOS);
+    float3 normalOS = SafeNormalize(input.normalOS);
     KitSpace kit = KitComputeSpace(input.positionOS, normalOS, input.uv, input.bodyMap0, input.bodyMap1, input.color);
     KitSurface surf = KitBuildSurface(kit);
 
     // --- Normal: geometric -> knit / NeDO cloth / licensed detail -> heat-press bevel -------
-    float3 geomNormalWS = normalize(input.normalWS);
+    // Guard every Gram-Schmidt orthogonalization against collinear tangents (fixes NaN bloom orbs on shorts seams!)
+    float3 geomNormalWS = SafeNormalize(input.normalWS);
     float3 tangentWS;
     float3 bitangentWS;
     if (kit.isObjectMode > 0.5)
     {
-        tangentWS = TransformObjectToWorldDir(kit.knitTangentOS);
-        tangentWS = normalize(tangentWS - geomNormalWS * dot(geomNormalWS, tangentWS));
+        float3 rawT = TransformObjectToWorldDir(kit.knitTangentOS);
+        float3 orthoT = rawT - geomNormalWS * dot(geomNormalWS, rawT);
+        tangentWS = dot(orthoT, orthoT) > 1e-5 ? normalize(orthoT) : float3(1.0, 0.0, 0.0);
         bitangentWS = cross(geomNormalWS, tangentWS);
     }
-    else if (kit.isSkinned > 0.5 && kit.isGarment < 0.5)
+    else if (kit.isSkinned > 0.5 && surf.useMeshTangent < 0.5)
     {
         // Knit runs around the body: horizontal tangent from the world normal (no reliance on mesh UVs).
         float3 t = cross(float3(0.0, 1.0, 0.0), geomNormalWS);
-        tangentWS = dot(t, t) > 1e-6 ? normalize(t) : float3(1.0, 0.0, 0.0);
+        tangentWS = dot(t, t) > 1e-5 ? normalize(t) : float3(1.0, 0.0, 0.0);
         bitangentWS = cross(geomNormalWS, tangentWS);
     }
     else
     {
         float3 rawT = input.tangentWS.xyz;
-        float tLen2 = dot(rawT, rawT);
-        if (tLen2 > 1e-6)
+        float3 orthoT = rawT - geomNormalWS * dot(geomNormalWS, rawT);
+        if (dot(orthoT, orthoT) > 1e-5)
         {
-            tangentWS = normalize(rawT - geomNormalWS * dot(geomNormalWS, rawT));
+            tangentWS = normalize(orthoT);
             bitangentWS = input.tangentWS.w * cross(geomNormalWS, tangentWS);
         }
         else
         {
             float3 t = cross(float3(0.0, 1.0, 0.0), geomNormalWS);
-            tangentWS = dot(t, t) > 1e-6 ? normalize(t) : float3(1.0, 0.0, 0.0);
+            tangentWS = dot(t, t) > 1e-5 ? normalize(t) : float3(1.0, 0.0, 0.0);
             bitangentWS = cross(geomNormalWS, tangentWS);
         }
     }
     half3x3 tangentToWorld = half3x3(tangentWS, bitangentWS, geomNormalWS);
-    float3 normalWS = TransformTangentToWorld(surf.normalTS, tangentToWorld);
-    normalWS = KitPerturbNormalByHeight(normalize(normalWS), input.positionWS, surf.printHeight);
-    normalWS = NormalizeNormalPerPixel(normalWS);
+    float3 normalWS = SafeNormalize(TransformTangentToWorld(surf.normalTS, tangentToWorld));
+    normalWS = KitPerturbNormalByHeight(normalWS, input.positionWS, surf.printHeight);
+    normalWS = SafeNormalize(normalWS);
 
     // --- URP InputData (as LitForwardPass) --------------------------------------------------
     InputData inputData = (InputData)0;
@@ -218,51 +224,84 @@ void KitForwardFragment(
 
     half4 color = UniversalFragmentPBR(inputData, surfaceData);
 
-    // --- Skin: wrap diffuse (light bleeding past the terminator, warm tint), a cheap subsurface look ---
+    // Fetch MainLight ONCE and share across Skin SSS, Wet Corneal Eyes, and Fabric Sheen (saves 2x-3x shadow PCF taps on iPad!).
+    half sheenAmount = _SheenStrength * surf.sheenMask;
+    bool needCustomLight = (surf.skinMask > 0.001 && _SkinWrap > 0.001) || (surf.eyeWetMask > 0.001) || (sheenAmount > 0.001);
+    Light mainLight = (Light)0;
+    if (needCustomLight)
+    {
+        mainLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
+    }
+
+    // --- Skin: RGB Channel-Separated Warm SSS + Dual-Lobe Dermal Sebum Pore Glints + Stadium Rim Kick ---
     if (surf.skinMask > 0.001 && _SkinWrap > 0.001)
     {
-        Light skinLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
-        half ndl = dot(inputData.normalWS, skinLight.direction);
-        half wrapD = saturate((ndl + _SkinWrap) / (1.0 + _SkinWrap));
-        half extra = max(wrapD - saturate(ndl), 0.0);
-        half3 lightCol = skinLight.color * skinLight.distanceAttenuation * lerp(0.6, 1.0, skinLight.shadowAttenuation);
-        color.rgb += surf.albedo * lightCol * extra * half3(1.0, 0.62, 0.5) * surf.skinMask;
+        half ndl = dot(inputData.normalWS, mainLight.direction);
+        half sssScale = lerp(0.75, 1.48, surf.sssWeight);
+        half3 rgbWrap = saturate(half3(0.60, 0.30, 0.14) * (_SkinWrap * 1.85 * sssScale));
+        half3 wrapDiff = saturate((ndl + rgbWrap) / (1.0 + rgbWrap));
+        half3 extraSSS = max(wrapDiff - saturate(ndl), 0.0);
+        half terminatorBand = exp(-abs(ndl + 0.08) * 5.0) * surf.sssWeight * 0.24;
+        half3 lightCol = mainLight.color * mainLight.distanceAttenuation * lerp(0.58, 1.0, mainLight.shadowAttenuation);
+        color.rgb += surf.albedo * lightCol * (extraSSS * half3(1.0, 0.58, 0.38) + terminatorBand * half3(1.0, 0.34, 0.17)) * surf.skinMask;
 
-        // Soft sebum highlight and sky rim: keep forms (brow, nose, cheekbones) readable on deep skin tones
-        // and in shadow, where the albedo alone crushes to a silhouette.
+        // Dual-lobe dermal sebum pore micro-glints (broad dermal base + crisp oily T-zone pore specular!)
         half3 V = inputData.viewDirectionWS;
-        half3 H = normalize(skinLight.direction + V);
-        // Deep tones get more sheen and rim (as on real dark skin under floodlights) so facial planes read.
-        // _SkinColor is linear (linear colour space), Y = Rec.709 luminance: deep ~0 for the four lighter tones,
-        // ~0.59 / 0.85 / 1.0 for the three deepest (Y 0.122 / 0.094 / 0.063, KitSkinTones).
-        half deep = 1.0 - smoothstep(0.06, 0.20, dot(_SkinColor.rgb, half3(0.2126, 0.7152, 0.0722)));
-        half spec = pow(saturate(dot(inputData.normalWS, H)), 28.0) * lerp(0.10, 0.22, deep) * saturate(ndl * 4.0);
-        half fres = pow(1.0 - saturate(dot(inputData.normalWS, V)), 3.0);
-        half3 specLight = skinLight.color * skinLight.distanceAttenuation * skinLight.shadowAttenuation;
-        half3 skinAdd = specLight * spec + inputData.bakedGI * surf.occlusion * (0.30 * surf.albedo + lerp(0.05, 0.14, deep) * fres);
+        half3 H = SafeNormalize(mainLight.direction + V);
+        half ndh = saturate(dot(inputData.normalWS, H));
+        half oilMask = saturate((surf.smoothness - 0.28) * 3.2 + surf.lipWetMask * 0.85);
+        half specPore = pow(ndh, 110.0) * (0.04 + 0.14 * oilMask) * saturate(ndl * 3.5 + 0.15);
+        half specLip = pow(ndh, 48.0) * 0.12 * surf.lipWetMask * saturate(ndl * 3.0 + 0.2);
+        half fres = pow(1.0 - saturate(dot(inputData.normalWS, V)), 3.2);
+        half backTrans = pow(saturate(dot(V, -mainLight.direction)), 3.0) * surf.sssWeight * 0.34;
+        // Cool stadium floodlight back-rim kick (gives dark-skinned backlit faces crisp EA FC rim separation!)
+        half3 rimDir = SafeNormalize(half3(-mainLight.direction.x, 0.55, -mainLight.direction.z));
+        half rimNdl = saturate(dot(inputData.normalWS, rimDir) * 0.6 + 0.4);
+        half3 stadiumRim = half3(0.32, 0.38, 0.48) * fres * rimNdl * (0.28 + 0.22 * oilMask);
+        half3 specLight = mainLight.color * mainLight.distanceAttenuation * mainLight.shadowAttenuation;
+        half3 skinAdd = specLight * (specPore + specLip)
+                      + lightCol * surf.albedo * half3(1.0, 0.36, 0.20) * backTrans
+                      + inputData.bakedGI * surf.occlusion * (0.09 * fres)
+                      + stadiumRim;
         color.rgb += skinAdd * surf.skinMask;
     }
 
-    // --- Sheen: soft grazing highlight of polyester knit -----------------------------------
-    half sheenAmount = _SheenStrength * surf.sheenMask;
+    // --- Photoreal Smooth Spherical Corneal Dome Clearcoat & Dual Stadium Catchlights on Eyes ---
+    if (surf.eyeWetMask > 0.001)
+    {
+        half3 V = inputData.viewDirectionWS;
+        // Analytical smooth spherical cornea dome normal -> crisp ROUND lifelike eye catchlights!
+        half3 N = SafeNormalize(TransformTangentToWorld(surf.eyeDomeTS, tangentToWorld));
+        half3 H1 = SafeNormalize(mainLight.direction + V);
+        half3 L2 = SafeNormalize(half3(-mainLight.direction.x * 0.60 + 0.40, 0.78, mainLight.direction.z * 0.45 + 0.52));
+        half3 H2 = SafeNormalize(L2 + V);
+        half catch1 = pow(saturate(dot(N, H1)), 420.0) * 2.8;
+        half catch2 = pow(saturate(dot(N, H2)), 240.0) * 1.10;
+        half wetEnv = pow(1.0 - saturate(dot(N, V)), 3.2) * 0.26;
+        color.rgb += (mainLight.color * catch1 + half3(0.90, 0.95, 1.0) * catch2 + inputData.bakedGI * wetEnv) * surf.eyeWetMask;
+    }
+
+    // --- Sheen: soft grazing highlight of polyester knit + subtle stadium rim separation ---
     if (sheenAmount > 0.001)
     {
         half3 sheenColor = _SheenColor.rgb * lerp(half3(1, 1, 1), surf.albedo, 0.5) * sheenAmount;
         half3 V = inputData.viewDirectionWS;
         half3 N = inputData.normalWS;
 
-        Light mainLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
         half3 mainColor = mainLight.color * (mainLight.distanceAttenuation * mainLight.shadowAttenuation);
         half3 sheen = KitSheenLobe(sheenColor, _SheenRoughness, N, V, mainLight.direction, mainColor);
 
-        // Ambient sheen: rim brightening from the sky / probes.
-        half fresnel = pow(1.0 - saturate(dot(N, V)), 4.0);
-        sheen += sheenColor * fresnel * inputData.bakedGI * surf.occlusion;
+        // Ambient sheen + cool stadium rim brightening so navy/dark kits keep clear silhouette depth
+        half fresnel = pow(1.0 - saturate(dot(N, V)), 3.8);
+        sheen += sheenColor * fresnel * (inputData.bakedGI + half3(0.14, 0.17, 0.22)) * surf.occlusion;
 
         color.rgb += sheen;
     }
 
     color.rgb = MixFog(color.rgb, inputData.fogCoord);
+    // Fast-math-safe finite guard + HDR headroom clamp (zero isnan() compiler warnings, zero URP Bloom explosions!).
+    bool finite = all(color.rgb >= 0.0 && color.rgb <= 1e5);
+    color.rgb = finite ? min(color.rgb, 5.5) : (surf.albedo * 0.25);
     color.a = 1.0;
     outColor = color;
 

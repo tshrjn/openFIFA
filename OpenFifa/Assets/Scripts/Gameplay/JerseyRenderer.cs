@@ -81,6 +81,7 @@ namespace OpenFifa.Gameplay
         private Color? _bootAccent;
         private Color? _hairColour;
         private Vector4? _headStyle;
+        private Vector4? _faceMorph;
 
         /// <summary>Mesh UV channel holding the baked body-space position (w = 1 when baked).</summary>
         public const int BodyMapChannel = 3;
@@ -142,6 +143,70 @@ namespace OpenFifa.Gameplay
             if (_material == null) return;
             _material.SetVector(KitShaderIds.HeadStyle, _headStyle.Value);
             _material.SetColor(KitShaderIds.HairColor, hairColour);
+        }
+
+        /// <summary>
+        /// Sets per-player 3D craniofacial bone-structure morphs and drives the 6 real Blender BlendShapes
+        /// (with precomputed delta normals) across all SkinnedMeshRenderer LODs for genuine facial diversity.
+        /// </summary>
+        public void SetFaceMorph(Vector4 morph)
+        {
+            _faceMorph = morph;
+            bool hasBlendShapes = ApplyCraniofacialBlendShapes(morph);
+            // When real FBX BlendShapes (with precomputed delta normals) exist, zero shader _FaceMorph to avoid double-puffing!
+            if (_material != null && _material.HasProperty(KitShaderIds.FaceMorph))
+                _material.SetVector(KitShaderIds.FaceMorph, hasBlendShapes ? Vector4.zero : morph);
+        }
+
+        private bool ApplyCraniofacialBlendShapes(Vector4 morph)
+        {
+            var renderers = _bodyRenderers ?? GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            if (renderers == null) return false;
+            // Calibrated athletic masculine bone-structure weights (subtle natural diversity, zero puffy cheeks!)
+            float jaw = Mathf.Clamp01(0.5f + 0.5f * morph.x) * 34f;
+            float cheeks = Mathf.Clamp01(0.5f + 0.5f * morph.y) * 42f;
+            float brow = Mathf.Clamp01(0.5f + 0.5f * morph.z) * 52f;
+            float nose = Mathf.Clamp01(0.5f + 0.5f * morph.w) * 36f;
+            float lips = Mathf.Clamp01(0.5f + 0.5f * (morph.x * 0.6f - morph.y * 0.6f)) * 42f;
+            float chin = Mathf.Clamp01(0.5f + 0.5f * (morph.z * 0.5f - morph.w * 0.6f)) * 46f;
+
+            bool any = false;
+            foreach (var r in renderers)
+            {
+                var smr = r as SkinnedMeshRenderer;
+                if (smr == null || smr.sharedMesh == null || smr.sharedMesh.blendShapeCount == 0) continue;
+                any = true;
+                SetBlendIfFound(smr, "Face_JawWide", jaw);
+                SetBlendIfFound(smr, "Face_Cheekbones", cheeks);
+                SetBlendIfFound(smr, "Face_BrowStrong", brow);
+                SetBlendIfFound(smr, "Face_NoseBroad", nose);
+                SetBlendIfFound(smr, "Face_LipFull", lips);
+                SetBlendIfFound(smr, "Face_ChinStrong", chin);
+            }
+            return any;
+        }
+
+        private static void SetBlendIfFound(SkinnedMeshRenderer smr, string shapeName, float weight)
+        {
+            int idx = smr.sharedMesh.GetBlendShapeIndex(shapeName);
+            if (idx >= 0) smr.SetBlendShapeWeight(idx, weight);
+        }
+
+        /// <summary>Deterministic subtle masculine bone-structure morph vector derived from a player identifier.</summary>
+        public static Vector4 ComputeFaceMorph(string seedKey)
+        {
+            uint h = 2166136261u;
+            if (!string.IsNullOrEmpty(seedKey))
+            {
+                for (int i = 0; i < seedKey.Length; i++)
+                    h = (h ^ seedKey[i]) * 16777619u;
+            }
+            float Next(ref uint s)
+            {
+                s = s * 1664525u + 1013904223u;
+                return ((s >> 8) & 0xFFFFu) / 32767.5f - 1.0f;
+            }
+            return new Vector4(Next(ref h), Next(ref h), Next(ref h), Next(ref h));
         }
 
         /// <summary>
@@ -382,19 +447,23 @@ namespace OpenFifa.Gameplay
             if (_headStyle.HasValue) _material.SetVector(KitShaderIds.HeadStyle, _headStyle.Value);
             if (_hairColour.HasValue) _material.SetColor(KitShaderIds.HairColor, _hairColour.Value);
             if (_bootAccent.HasValue) _material.SetColor(KitShaderIds.BootAccentColor, _bootAccent.Value);
+            if (_material.HasProperty(KitShaderIds.FaceMorph))
+                _material.SetVector(KitShaderIds.FaceMorph, _faceMorph ?? ComputeFaceMorph(gameObject.name));
 
             if (mappingMode == KitMappingMode.SkinnedBody)
             {
-                // Every skinned part and sub-mesh (body + joints) shares this player's one kit material.
-                // Mannequin prints are seen at broadcast distance: half-size atlas saves ~1.5 MB per player.
-                nameNumberTextureWidth = Mathf.Min(nameNumberTextureWidth, 512);
-                nameNumberTextureHeight = Mathf.Min(nameNumberTextureHeight, 256);
+                // Keep 1024x512 (512x512 per panel) so back player names and numbers stay broadcast-crisp at closeups.
+                nameNumberTextureWidth = Mathf.Min(nameNumberTextureWidth, 1024);
+                nameNumberTextureHeight = Mathf.Min(nameNumberTextureHeight, 512);
                 _bodyRenderers = GetComponentsInChildren<SkinnedMeshRenderer>(true);
                 foreach (var r in _bodyRenderers) AssignToAllSlots(r);
                 if (AthleteBody.IsAthlete(gameObject))
                 {
                     AthleteBody.ApplyHeadParams(_material);
                     AthleteBody.ApplyGarmentMaps(_material, AthleteBody.HasGarmentMesh(gameObject));
+                    if (ApplyCraniofacialBlendShapes(_faceMorph ?? ComputeFaceMorph(gameObject.name))
+                        && _material.HasProperty(KitShaderIds.FaceMorph))
+                        _material.SetVector(KitShaderIds.FaceMorph, Vector4.zero);
                 }
                 return true;
             }

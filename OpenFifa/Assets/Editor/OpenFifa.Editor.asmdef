@@ -4,6 +4,7 @@
     "references": [
         "OpenFifa.Core",
         "OpenFifa.Gameplay",
+        "OpenFifa.Animations.Editor",
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Universal.Editor"

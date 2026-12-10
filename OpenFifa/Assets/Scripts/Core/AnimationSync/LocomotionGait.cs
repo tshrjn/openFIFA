@@ -16,15 +16,15 @@ namespace OpenFifa.Core
         //   (mean trunk lean: walk 12 deg, jog 25 deg, sprint 39 deg). The old table (1.4 / 3.4 / 6.5) played the jog
         //   clip at 3.4 m/s, so its feet covered 5.9 m/s: the "running in place" look.
 
-        /// <summary>UAL1 Walk_Loop (m/s).</summary>
-        public const float WalkSpeed = 1.0f;
-        /// <summary>UAL1 Jog_Fwd_Loop (m/s). A long-striding run: it covers the sim's whole non-sprint range.</summary>
-        public const float JogSpeed = 5.9f;
-        /// <summary>UAL1 Sprint_Loop (m/s), with the strong forward lean.</summary>
-        public const float SprintSpeed = 8.5f;
-        /// <summary>Generated jockey shuffle (Gen_Jockey_R_Loop), sideways (m/s), measured 0.71.</summary>
-        public const float JockeySpeed = 0.7f;
-        /// <summary>Backpedal = walk reversed.</summary>
+        /// <summary>Polished UAL1 Walk_Loop measured on Athlete.fbx (m/s).</summary>
+        public const float WalkSpeed = 1.12f;
+        /// <summary>Polished UAL1 Jog_Fwd_Loop measured on Athlete.fbx (m/s). Stays &lt; 6.0 m/s for full non-sprint range.</summary>
+        public const float JogSpeed = 5.51f;
+        /// <summary>Polished UAL1 Sprint_Loop measured on Athlete.fbx (m/s).</summary>
+        public const float SprintSpeed = 7.31f;
+        /// <summary>Generated jockey shuffle &amp; attacking side-step measured on Athlete.fbx (m/s).</summary>
+        public const float JockeySpeed = 0.70f;
+        /// <summary>Generated athletic defensive backpedal (Gen_Backpedal_Loop), tuned to match WalkSpeed.</summary>
         public const float BackpedalSpeed = WalkSpeed;
         /// <summary>Normalised time at which the right foot lands in the forward clips (left lands at 0).</summary>
         public const float RightFootStrikePhase = 0.5f;

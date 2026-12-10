@@ -60,19 +60,19 @@ void SuperHop1(uint3 gid : SV_DispatchThreadID) {
     uint st = super_row_ptr[s], en = super_row_ptr[s + 1u];
     float inv_d = 1.0 / (float)max(en - st, 1u);
     float sm[32];
-    [unroll] for (uint o = 0u; o < W; ++o) sm[o] = 0.0;
+    [unroll] for (uint o0 = 0u; o0 < W; ++o0) sm[o0] = 0.0;
     for (uint e = st; e < en; ++e) {
         uint nb = super_neighbors[e];
         float sc = super_inv_size[nb] / POOL_SCALE;
         uint nbb = nb * W;
-        for (uint o = 0u; o < W; ++o) sm[o] += (float)super_acc[nbb + o] * sc;
+        for (uint o1 = 0u; o1 < W; ++o1) sm[o1] += (float)super_acc[nbb + o1] * sc;
     }
-    for (uint o = 0u; o < W; ++o) sm[o] *= inv_d;
+    for (uint o2 = 0u; o2 < W; ++o2) sm[o2] *= inv_d;
     uint ob = s * W;
-    for (uint o = 0u; o < W; ++o) {
-        float acc = ReadF16(OFF_WS1_W + 1024u + o);
-        for (uint k = 0u; k < W; ++k) acc += sm[k] * ReadF16(OFF_WS1_W + k * W + o);
-        super_h[ob + o] = SiLU(acc);
+    for (uint o3 = 0u; o3 < W; ++o3) {
+        float acc = ReadF16(OFF_WS1_W + 1024u + o3);
+        for (uint k = 0u; k < W; ++k) acc += sm[k] * ReadF16(OFF_WS1_W + k * W + o3);
+        super_h[ob + o3] = SiLU(acc);
     }
 }
 
@@ -83,17 +83,17 @@ void SuperHop2(uint3 gid : SV_DispatchThreadID) {
     uint st = super_row_ptr[s], en = super_row_ptr[s + 1u];
     float inv_d = 1.0 / (float)max(en - st, 1u);
     float sm[32];
-    [unroll] for (uint o = 0u; o < W; ++o) sm[o] = 0.0;
+    [unroll] for (uint o0 = 0u; o0 < W; ++o0) sm[o0] = 0.0;
     for (uint e = st; e < en; ++e) {
         uint nbb = super_neighbors[e] * W;
-        for (uint o = 0u; o < W; ++o) sm[o] += super_h[nbb + o];
+        for (uint o1 = 0u; o1 < W; ++o1) sm[o1] += super_h[nbb + o1];
     }
-    for (uint o = 0u; o < W; ++o) sm[o] *= inv_d;
+    for (uint o2 = 0u; o2 < W; ++o2) sm[o2] *= inv_d;
     uint ob = s * W;
-    for (uint o = 0u; o < W; ++o) {
-        float acc = ReadF16(OFF_WS2_W + 1024u + o);
-        for (uint k = 0u; k < W; ++k) acc += sm[k] * ReadF16(OFF_WS2_W + k * W + o);
-        super_out[ob + o] = acc;
+    for (uint o3 = 0u; o3 < W; ++o3) {
+        float acc = ReadF16(OFF_WS2_W + 1024u + o3);
+        for (uint k = 0u; k < W; ++k) acc += sm[k] * ReadF16(OFF_WS2_W + k * W + o3);
+        super_out[ob + o3] = acc;
     }
 }
 

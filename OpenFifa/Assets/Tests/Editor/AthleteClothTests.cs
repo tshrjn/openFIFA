@@ -89,6 +89,9 @@ namespace OpenFifa.Tests.Editor
             Assert.Greater(topo.FaceArea.Length, 500, "cloth face count");
             Assert.Greater(topo.HingeWeights.Length, 500, "cloth hinge count");
             Assert.Greater(topo.ClusterInvSize.Length, 10, "coarse V-cycle clusters");
+            Assert.IsNotNull(topo.SuperInvSize, "Tiny-NeDO v3 Level-2 super-clusters missing");
+            Assert.GreaterOrEqual(topo.SuperInvSize.Length, 1, "Tiny-NeDO v3 super-cluster count");
+            Assert.GreaterOrEqual(lod0.sharedMesh.blendShapeCount, 6, "Athlete_LOD0 should carry 6 craniofacial BlendShapes");
 
             int pinned = 0, free = 0;
             for (int i = 0; i < topo.Pinned.Length; i++)
@@ -100,6 +103,39 @@ namespace OpenFifa.Tests.Editor
             }
             Assert.Greater(pinned, 20, "collar/shoulder/waistband pinned vertices");
             Assert.Greater(free, 300, "free-draping cloth vertices");
+        }
+
+        [Test]
+        public void HighResFaceAndNedoHairResources_LoadAndBuildCleanly()
+        {
+            var faceNorm = Resources.Load<Texture2D>(AthleteBody.FaceDetailNormalResourcePath);
+            var faceMask = Resources.Load<Texture2D>(AthleteBody.FaceDetailMaskResourcePath);
+            var irisBrow = Resources.Load<Texture2D>(AthleteBody.FaceIrisBrowResourcePath);
+            Assert.IsNotNull(faceNorm, "AthleteFace_DetailNormal missing");
+            Assert.IsNotNull(faceMask, "AthleteFace_DetailMask missing");
+            Assert.IsNotNull(irisBrow, "AthleteFace_IrisAndBrow missing");
+            Assert.GreaterOrEqual(faceNorm.width, 2048, "Face detail normal should be >= 2K");
+            Assert.GreaterOrEqual(faceMask.width, 2048, "Face detail mask should be >= 2K");
+            Assert.GreaterOrEqual(irisBrow.width, 1024, "Iris/brow atlas should be >= 1K");
+
+            Assert.IsNotNull(Resources.Load<Texture2D>(AthleteBody.FaceMicroTileResourcePath), "AthleteFace_MicroTile missing");
+            Assert.IsNotNull(Resources.Load<Texture2D>(AthleteBody.ClothKnitTileResourcePath), "AthleteCloth_KnitTile missing");
+            Assert.IsNotNull(Resources.Load<ComputeShader>(TinyNedoJerseyCloth.NedoV3SuperShaderResourcePath), "TinyNedoV3Super.compute missing");
+            Assert.IsNotNull(Resources.Load<ComputeShader>(TinyNedoHairSimulation.HairRodsComputePath), "TinyNedoHairRods.compute missing");
+            Assert.IsNotNull(Resources.Load<Texture2D>(HairCapBuilder.HairAlbedoAlphaPath), "HairCard_AlbedoAlpha missing");
+            Assert.IsNotNull(Resources.Load<Texture2D>(HairCapBuilder.HairNormalPath), "HairCard_Normal missing");
+            Assert.IsNotNull(Resources.Load<Texture2D>(HairCapBuilder.HairIDMaskPath), "HairCard_IDMask missing");
+            Assert.IsNotNull(Shader.Find("OpenFifa/Hair"), "OpenFifa/Hair shader missing");
+            Assert.IsNotNull(Shader.Find("OpenFifa/HairOpaque"), "OpenFifa/HairOpaque shader missing");
+
+            foreach (var style in new[] { HairStyle.Short, HairStyle.Curly, HairStyle.Tied })
+            {
+                Assert.IsTrue(HairCapBuilder.NeedsMesh(style), style + " should use 3D strand hair mesh");
+                var m = HairCapBuilder.GetMesh(style);
+                Assert.IsNotNull(m, style + " mesh null");
+                Assert.Greater(m.vertexCount, 400, style + " 3D hair card vertex count");
+                Assert.Greater(m.triangles.Length / 3, 400, style + " 3D hair card triangle count");
+            }
         }
     }
 }

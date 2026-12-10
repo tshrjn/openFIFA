@@ -63,6 +63,7 @@ namespace OpenFifa.Gameplay
             jersey.SetSkinTone(ToColor(look.Skin));
             jersey.SetBootColours(ToColor(look.BootBase), ToColor(look.BootAccent));
             jersey.SetHead(look.Hair, look.Facial, ToColor(look.HairColour), look.EyeTone);
+            jersey.SetFaceMorph(JerseyRenderer.ComputeFaceMorph(!string.IsNullOrEmpty(playerId) ? playerId : surname));
             jersey.ApplyKit(DefinitionFor(kitData), surname, number, team != null ? team.Initials : "");
             if (!jersey.IsApplied) return null;
             if (jersey.MappingMode == KitMappingMode.SkinnedBody)

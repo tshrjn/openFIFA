@@ -5,6 +5,8 @@ using System.IO;
 using System.Text;
 using OpenFifa.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace OpenFifa.Gameplay.SinglePlayer
 {
@@ -71,6 +73,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public const int OffsideSeedTries = 12;
 
         private SinglePlayerMatchController _c;
+        private Volume _dofVolume;
+        private DepthOfField _dof;
         private int _frame;
         private readonly StringBuilder _commentary = new StringBuilder(4096);
         /// <summary>commentary_cues.jsonl: one JSON object per Start/Stop cue with video time and clip ids, so the
@@ -438,9 +442,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
             unityCam.fieldOfView = CloseFov;
             cam.transform.position = aim + fwd * CloseDistance + side * (0.25f * CloseDistance) + Vector3.up * 0.1f;
             cam.transform.LookAt(aim);
+            // Broadcast telephoto bokeh (f/3.5, 58mm) focused on foreground player so player stays razor-sharp while softening crowd!
+            SetCloseupBokeh(true, Mathf.Max(1.0f, Vector3.Distance(cam.transform.position, aim) * 0.62f), 3.5f, 58f);
 
             yield return new WaitForEndOfFrame();
             Save(Path.Combine(OutputDir, file));
+            SetCloseupBokeh(false, 2.2f, 2.4f, 72f);
             cam.enabled = true;
             unityCam.fieldOfView = oldFov;
             cam.CameraMode = old;
@@ -547,11 +554,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     AthleteFacePoint(p, out face);
                     camT.position = face + fwd * 1.15f + Vector3.up * 0.03f; camT.LookAt(face);
                 }
+                SetCloseupBokeh(true, 1.15f, 2.4f, 72f);
                 yield return new WaitForEndOfFrame(); Save(Path.Combine(OutputDir, $"looks_face_p{n}.png"));
                 camT.position = face + (fwd * 0.7f + right * 0.5f).normalized * 1.15f; camT.LookAt(face);
                 yield return new WaitForEndOfFrame(); Save(Path.Combine(OutputDir, $"looks_face34_p{n}.png"));
                 camT.position = face + right * 1.15f; camT.LookAt(face);
                 yield return new WaitForEndOfFrame(); Save(Path.Combine(OutputDir, $"looks_profile_p{n}.png"));
+                SetCloseupBokeh(true, 4.2f, 3.6f, 65f);
                 unityCam.fieldOfView = 30f;
                 camT.position = body + (fwd * 0.85f + right * 0.35f).normalized * 4.2f + Vector3.up * 0.2f; camT.LookAt(body);
                 yield return new WaitForEndOfFrame(); Save(Path.Combine(OutputDir, $"looks_body_p{n}.png"));
@@ -559,6 +568,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 yield return new WaitForEndOfFrame(); Save(Path.Combine(OutputDir, $"looks_bodyback_p{n}.png"));
                 foreach (var r in hidden) if (r != null) r.enabled = true;
             }
+            SetCloseupBokeh(false, 2.0f, 2.8f, 65f);
             unityCam.fieldOfView = oldFov;
             cam.enabled = true;
             if (hud != null) hud.enabled = hudWas;
@@ -567,6 +577,31 @@ namespace OpenFifa.Gameplay.SinglePlayer
             File.WriteAllText(Path.Combine(OutputDir, "looks.txt"), log.ToString());
             Debug.Log("[capture] looks done");
             Application.Quit(0);
+        }
+
+        private void SetCloseupBokeh(bool active, float focusDist, float aperture, float focalLength)
+        {
+            if (_dofVolume == null && active)
+            {
+                var go = new GameObject("CloseupBokehVolume") { hideFlags = HideFlags.DontSave };
+                _dofVolume = go.AddComponent<Volume>();
+                _dofVolume.isGlobal = true;
+                _dofVolume.priority = 10f;
+                var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                profile.hideFlags = HideFlags.DontSave;
+                _dof = profile.Add<DepthOfField>(true);
+                _dof.mode.Override(DepthOfFieldMode.Bokeh);
+                _dof.bladeCount.Override(7);
+                _dofVolume.profile = profile;
+            }
+            if (_dofVolume == null || _dof == null) return;
+            _dofVolume.enabled = active;
+            if (active)
+            {
+                _dof.focusDistance.Override(Mathf.Max(0.35f, focusDist));
+                _dof.aperture.Override(aperture);
+                _dof.focalLength.Override(focalLength);
+            }
         }
 
         // Hair / facial-hair roster tokens forced onto portrait players 0..3 by -spLooksShowcase.

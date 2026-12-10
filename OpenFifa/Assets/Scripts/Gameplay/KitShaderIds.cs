@@ -63,7 +63,23 @@ namespace OpenFifa.Gameplay
         public static readonly int ClothAOMap = Shader.PropertyToID("_ClothAOMap");
         public static readonly int HasClothAOMap = Shader.PropertyToID("_HasClothAOMap");
         public static readonly int ClothAOStrength = Shader.PropertyToID("_ClothAOStrength");
+        public static readonly int ClothKnitTile = Shader.PropertyToID("_ClothKnitTile");
+        public static readonly int HasClothKnitTile = Shader.PropertyToID("_HasClothKnitTile");
         public static readonly int TinyNedoPositions = Shader.PropertyToID("_TinyNedoPositions");
         public static readonly int TinyNedoNormals = Shader.PropertyToID("_TinyNedoNormals");
+
+        public static readonly int FaceDetailNormal = Shader.PropertyToID("_FaceDetailNormal");
+        public static readonly int HasFaceDetailNormal = Shader.PropertyToID("_HasFaceDetailNormal");
+        public static readonly int FaceDetailNormalScale = Shader.PropertyToID("_FaceDetailNormalScale");
+        public static readonly int FaceDetailMask = Shader.PropertyToID("_FaceDetailMask");
+        public static readonly int HasFaceDetailMask = Shader.PropertyToID("_HasFaceDetailMask");
+        public static readonly int FaceMicroTile = Shader.PropertyToID("_FaceMicroTile");
+        public static readonly int HasFaceMicroTile = Shader.PropertyToID("_HasFaceMicroTile");
+        public static readonly int FaceIrisBrowTex = Shader.PropertyToID("_FaceIrisBrowTex");
+        public static readonly int HasFaceIrisBrow = Shader.PropertyToID("_HasFaceIrisBrow");
+        public static readonly int FaceAlbedoOverride = Shader.PropertyToID("_FaceAlbedoOverride");
+        public static readonly int HasFaceAlbedoOverride = Shader.PropertyToID("_HasFaceAlbedoOverride");
+        public static readonly int FaceDetailStrength = Shader.PropertyToID("_FaceDetailStrength");
+        public static readonly int FaceMorph = Shader.PropertyToID("_FaceMorph");
     }
 }
