@@ -802,8 +802,8 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             _replayPlayLabel.text = paused ? "PLAY" : "PAUSE";
             float spd = b.GetPlaybackSpeed != null ? b.GetPlaybackSpeed() : 0.5f;
             _replaySpeedLabel.text = $"{spd:0.00}x";
-            string ang = b.GetAngleName != null ? b.GetAngleName() : "BROADCAST";
-            _replayAngleLabel.text = ang.ToUpperInvariant();
+            string ang = b.GetAngleName != null ? b.GetAngleName() : "BroadcastSlowMo";
+            _replayAngleLabel.text = EaFcTheme.FormatCameraAngle(ang);
             float prog = b.GetNormalizedTime != null ? Mathf.Clamp01(b.GetNormalizedTime()) : 0f;
             _replayProgressFill.anchorMax = new Vector2(prog, 1f);
         }

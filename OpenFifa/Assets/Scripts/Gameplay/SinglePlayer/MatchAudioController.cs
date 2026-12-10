@@ -300,7 +300,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _paAudio?.ResetForMatch();
         }
 
-        /// <summary>Resets capture cue timestamp to 0 at the beginning of a capture clip window.</summary>
+        /// <summary>Resets capture cue timestamp to 0 and truncates pre-window log rows at the beginning of a capture clip window.</summary>
         public void BeginCaptureWindow()
         {
             _presentationClock = 0.0;
@@ -309,6 +309,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _lastOffsideWhistleTime = -10.0;
             _matchBedWeight = 1f;
             _menuAmbienceWeight = 0f;
+            if (!string.IsNullOrEmpty(_captureDir))
+                OpenCaptureLog(_captureDir);
         }
 
         /// <summary>Sets the exact presentation time (seconds) used for planner timestamps and capture logs.</summary>

@@ -546,7 +546,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 _c.StartMatch(_c.Level);
             }
             if (_c.Session != null) _c.Session.Sim.Config.HoldAtHalfTime = true;
-            for (int i = 0; i < 4; i++) yield return null;
+            for (int i = 0; i < 15; i++) yield return null;
             yield return Still("still_matchday_intro.png");
 
             // Play ~4 seconds so replay buffer fills and matchday intro clears
@@ -557,19 +557,20 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (ui != null)
             {
                 ui.ShowUiShowcaseOverlay("goal");
-                yield return null;
-                yield return null;
+                for (int i = 0; i < 15; i++) yield return null;
                 yield return Still("still_goal_overlay.png");
 
                 ui.ShowUiShowcaseOverlay("card");
-                yield return null;
-                yield return null;
+                for (int i = 0; i < 15; i++) yield return null;
                 yield return Still("still_card_overlay.png");
+
+                ui.Overlays?.ClearShowcaseOverlays();
+                yield return null;
             }
 
             if (_c.ReplayDirector != null && _c.ReplayDirector.StartManualReplay())
             {
-                for (int i = 0; i < 4; i++) yield return null;
+                for (int i = 0; i < 20; i++) yield return null;
                 yield return Still("still_replay.png");
                 _c.ReplayDirector.StopReplay();
                 yield return null;

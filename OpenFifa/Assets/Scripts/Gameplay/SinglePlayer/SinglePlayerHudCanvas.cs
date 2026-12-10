@@ -425,9 +425,24 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _awayChip.color = Opaque(_awayCol);
             _panelBar[0].color = Opaque(_homeCol);
             _panelBar[1].color = Opaque(_awayCol);
+
+            Color homeRadar = Opaque(_homeCol);
+            Color awayRadar = Opaque(_awayCol);
+            if (KitBroadcastContrast.ColourContrast(ToSimpleColor(homeRadar), ToSimpleColor(awayRadar)) < 24f)
+            {
+                Color alt = _c.AwayClub != null ? EaFcTheme.ParseHex(_c.AwayClub.SecondaryColour, Color.white) : Color.white;
+                if (KitBroadcastContrast.ColourContrast(ToSimpleColor(homeRadar), ToSimpleColor(alt)) < 24f && _c.AwayClub != null)
+                    alt = EaFcTheme.ParseHex(_c.AwayClub.AwayColour, Color.white);
+                if (KitBroadcastContrast.ColourContrast(ToSimpleColor(homeRadar), ToSimpleColor(alt)) < 24f)
+                    alt = new Color(0.95f, 0.97f, 1f, 1f);
+                awayRadar = Opaque(alt);
+            }
+
             for (int i = 0; i < MatchSimState.PlayerCount; i++)
-                _radarDotImg[i].color = Opaque(i < MatchSetup.PlayersPerTeam ? _homeCol : _awayCol);
+                _radarDotImg[i].color = i < MatchSetup.PlayersPerTeam ? homeRadar : awayRadar;
         }
+
+        private static SimpleColor ToSimpleColor(Color c) => new SimpleColor(c.r, c.g, c.b);
 
         private void UpdateCrests()
         {
@@ -450,7 +465,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     _crest[side].sprite = Sprite.Create(_crestTex[side], new Rect(0, 0, CrestPx, CrestPx), new Vector2(0.5f, 0.5f), 100f);
                 _crest[side].enabled = true;
                 _crestText[side].text = ClubCrest.Initials(name);
-                _crestText[side].color = pri.grayscale > 0.62f ? EaFcTheme.TextDark : Color.white;
+                EaFcTheme.StyleCrestInitials(_crestText[side], pri);
             }
         }
 
@@ -748,6 +763,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void UpdateRadarFade()
         {
+            if (_director != null && _director.Overlays != null && _director.Overlays.HidesRadar)
+            {
+                _radarAlpha = 0f;
+                if (_radarGroup.alpha != 0f) _radarGroup.alpha = 0f;
+                return;
+            }
             var rig = _c.BroadcastCamera;
             if (_radarCam == null && rig != null) _radarCam = rig.GetComponent<Camera>();
             var cam = _radarCam != null ? _radarCam : Camera.main;

@@ -196,17 +196,18 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
 
             // Brand
             var brand = EaFcTheme.MakeRect(inner, "Brand", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-                new Vector2(0f, 0.5f), Vector2.zero, new Vector2(170f, 36f));
+                new Vector2(0f, 0.5f), Vector2.zero, new Vector2(218f, 36f));
             EaFcTheme.AddRectImage(brand, "Slash", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                 new Vector2(0f, 0.5f), Vector2.zero, new Vector2(12f, 24f), EaFcTheme.AccentVolt, EaFcTheme.DiagonalSlashSprite);
             var brandTxt = EaFcTheme.AddText(brand, "Title", "OPENFOOTBALL", 16f, FontStyles.Bold, EaFcTheme.TextPrimary, TextAlignmentOptions.MidlineLeft);
             brandTxt.rectTransform.offsetMin = new Vector2(18f, 0f);
+            brandTxt.rectTransform.offsetMax = new Vector2(-54f, 0f);
             var edBadge = EaFcTheme.AddRectImage(brand, "EdBadge", new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
-                new Vector2(1f, 0.5f), Vector2.zero, new Vector2(40f, 18f), EaFcTheme.AccentCyan, EaFcTheme.ChamferFillSprite);
+                new Vector2(1f, 0.5f), new Vector2(-4f, 0f), new Vector2(46f, 20f), EaFcTheme.AccentCyan, EaFcTheme.ChamferFillSprite);
             EaFcTheme.AddText(edBadge.rectTransform, "Ed", "FC 27", 9.5f, FontStyles.Bold, EaFcTheme.TextDark, TextAlignmentOptions.Center);
 
             // Nav Tabs
-            float tx = 186f;
+            float tx = 228f;
             _tabKickOff = MakeNavTab(inner, "TabKickOff", "KICK OFF", tx, 94f, () => _dir.SetScreen(EaFcScreenState.MainMenu), out _tabKickOffBar);
             tx += 100f;
             _tabSquad = MakeNavTab(inner, "TabSquad", "SQUAD & TACTICS", tx, 142f, () => _dir.OpenSquadTactics(), out _tabSquadBar);
@@ -240,7 +241,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         {
             var bar = EaFcTheme.MakeRect(body, "LeagueBar", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f), new Vector2(0f, 0f), new Vector2(908f, 44f));
-            EaFcTheme.AddGlassCard(bar, "Card", EaFcTheme.PanelDark, EaFcTheme.BorderSubtle, true);
+            EaFcTheme.AddGlassCard(bar, "Card", new Color(0.03f, 0.045f, 0.075f, 0.96f), EaFcTheme.BorderSubtle, true);
 
             var prevSlot = EaFcTheme.MakeRect(bar, "PrevLeague", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                 new Vector2(0f, 0.5f), new Vector2(8f, 0f), new Vector2(34f, 30f));
@@ -336,11 +337,11 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             w.CrestInit = EaFcTheme.AddText(w.CrestImg.rectTransform, "Initials", "FC", 16f, FontStyles.Bold, Color.white, TextAlignmentOptions.Center);
 
             var ovrBox = EaFcTheme.MakeRect(infoRow, "OvrBox", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-                new Vector2(0f, 0.5f), new Vector2(78f, 0f), new Vector2(62f, 62f));
+                new Vector2(0f, 0.5f), new Vector2(78f, 0f), new Vector2(64f, 64f));
             EaFcTheme.AddGlassCard(ovrBox, "Bg", EaFcTheme.PanelElevated, EaFcTheme.AccentVolt, true);
             w.OvrVal = EaFcTheme.AddText(ovrBox, "Val", "82", 24f, FontStyles.Bold, EaFcTheme.TextPrimary, TextAlignmentOptions.Top);
-            w.OvrVal.rectTransform.offsetMax = new Vector2(0f, -6f);
-            EaFcTheme.AddText(ovrBox, "Lbl", "OVR", 9.5f, FontStyles.Bold, EaFcTheme.AccentVolt, TextAlignmentOptions.Bottom).rectTransform.offsetMin = new Vector2(0f, 6f);
+            w.OvrVal.rectTransform.offsetMax = new Vector2(0f, -8f);
+            EaFcTheme.AddText(ovrBox, "Lbl", "OVR", 9.5f, FontStyles.Bold, EaFcTheme.AccentVolt, TextAlignmentOptions.Bottom).rectTransform.offsetMin = new Vector2(0f, 8f);
 
             var metaCol = EaFcTheme.MakeRect(infoRow, "MetaCol", new Vector2(0f, 0.5f), new Vector2(1f, 0.5f),
                 new Vector2(0f, 0.5f), new Vector2(150f, 0f), new Vector2(-154f, 66f));
@@ -656,7 +657,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             if (w.CrestImg.sprite == null)
                 w.CrestImg.sprite = Sprite.Create(_crestTex[side], new Rect(0, 0, 64, 64), new Vector2(0.5f, 0.5f), 100f);
             w.CrestInit.text = ClubCrest.Initials(club != null ? club.Name : (side == 0 ? "Home" : "Away"));
-            w.CrestInit.color = cPri.grayscale > 0.62f ? EaFcTheme.TextDark : Color.white;
+            EaFcTheme.StyleCrestInitials(w.CrestInit, cPri);
 
             // Ratings
             EaFcTheme.ComputeClubRatings(club, out int ovr, out int atk, out int mid, out int def);

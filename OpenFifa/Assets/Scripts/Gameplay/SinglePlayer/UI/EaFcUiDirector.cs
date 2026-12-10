@@ -764,6 +764,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         public void ShowUiShowcaseOverlay(string kind)
         {
             if (!_built) EnsureBuilt();
+            Overlays?.ClearShowcaseOverlays();
             switch ((kind ?? string.Empty).ToLowerInvariant())
             {
                 case "intro":

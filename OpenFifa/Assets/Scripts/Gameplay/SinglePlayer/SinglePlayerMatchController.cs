@@ -141,6 +141,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private double _goalWindowUntil = -10.0;
         private double _foulWindowUntil = -10.0;
         private int _goalScoringTeam = -1;
+        private int _lastGoalScorerId = -1;
+        private int _lastFoulPlayerId = -1;
 
         public MatchAudioController MatchAudio => _matchAudio;
         public StadiumPAAudioPlayer StadiumPA => _stadiumPa;
@@ -1180,6 +1182,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _goalWindowUntil = -10.0;
             _foulWindowUntil = -10.0;
             _goalScoringTeam = -1;
+            _lastGoalScorerId = -1;
+            _lastFoulPlayerId = -1;
             SetBallRadius(Session.Sim.Config.Ball.Radius);
             _ball.rotation = Quaternion.identity;
 
@@ -1389,10 +1393,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     {
                         _goalWindowUntil = audioTime + 3.5;
                         _goalScoringTeam = fe.Team == SimTeam.Home ? 0 : 1;
+                        _lastGoalScorerId = fe.PlayerId;
                     }
                     else if (fe.Type == MatchEventType.Foul || fe.Type == MatchEventType.YellowCard || fe.Type == MatchEventType.RedCard)
                     {
                         _foulWindowUntil = audioTime + 2.0;
+                        _lastFoulPlayerId = fe.PlayerId;
                     }
                     else if (fe.Type == MatchEventType.Substitution)
                     {
@@ -1500,12 +1506,21 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 if (sp.SentOff) continue;
                 float fatigue = 1f - Mathf.Clamp01(sp.Stamina);
                 float sweat01 = Mathf.Clamp01(fatigue * 0.75f + matchClock01 * 0.35f + (Weather == WeatherType.HeavyRain ? 0.35f : Weather == WeatherType.LightRain ? 0.2f : 0f));
+                if (Frozen)
+                {
+                    // Composed resting athletic expression in frozen stills / close-up portraits
+                    SinglePlayerKitDresser.UpdateDynamicAppearance(model, sweat01, false, 0f, 0f, 0f);
+                    continue;
+                }
                 double blinkPhase = (_realClock + id * 0.37) % 4.1;
                 bool blink = blinkPhase < 0.14;
-                float effort = (sp.Sprinting || sp.ActionState == SimPlayerActionState.WindUp || sp.ActionState == SimPlayerActionState.Sliding) ? 0.7f : 0f;
+                bool activeAction = sp.Sprinting || sp.ActionState == SimPlayerActionState.WindUp || sp.ActionState == SimPlayerActionState.Sliding;
+                float effort = activeAction ? 0.22f : 0f;
                 int team = id < MatchSetup.PlayersPerTeam ? 0 : 1;
-                float smile = inGoal && _goalScoringTeam == team ? 0.8f : 0f;
-                float shout = inFoul ? 0.75f : (inGoal && _goalScoringTeam == team ? 0.6f : 0f);
+                float smile = inGoal && _goalScoringTeam == team ? (id == _lastGoalScorerId ? 0.45f : 0.25f) : 0f;
+                float shout = (inFoul && id == _lastFoulPlayerId) ? 0.24f
+                    : (inGoal && id == _lastGoalScorerId ? 0.28f : 0f);
+                if (inFoul && id == _lastFoulPlayerId) effort = Mathf.Max(effort, 0.38f);
                 SinglePlayerKitDresser.UpdateDynamicAppearance(model, sweat01, blink, effort, shout, smile);
             }
         }

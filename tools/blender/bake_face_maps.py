@@ -281,67 +281,67 @@ def generate_face_maps(athlete_path, out_dir, samples):
     on_head = valid_mask & (pz > 1.54)
     front_face = on_head & (py < -0.07) & (ny < 0.2)
 
-    # --- R: Baked AO + cavity darkening (nostrils, mouth interior, lip seam, ear concha, lid crease) ---
+    # --- R: Baked AO + subtle crevice darkening (nostrils, lip parting seam, without boxy mouth stain) ---
     ao = np.where(valid_mask, np.clip(ao_r, 0.0, 1.0), 1.0)
-    # Oral cavity / inside mouth bag (behind front teeth line inside lips).
-    mouth_bag = on_head & (ax < 0.028) & (pz > 1.622) & (pz < 1.668) & (py > -0.156) & (py < -0.10)
-    mouth_cavity = smoothstep_np(-0.156, -0.138, py) * mouth_bag.astype(np.float32)
-    ao *= 1.0 - 0.85 * mouth_cavity
+    # Oral crease inside tight elliptical mouth opening only (smoothly fades to zero outside lip corners).
+    lip_line_dist = np.sqrt((ax / 0.022) ** 2 + ((pz - 1.6485) / 0.0022) ** 2)
+    mouth_cavity = front_face * (1.0 - smoothstep_np(0.45, 1.0, lip_line_dist)) * smoothstep_np(-0.156, -0.145, py)
+    ao *= 1.0 - 0.32 * mouth_cavity
     # Nostril hollows.
-    d_nostril = np.sqrt(((ax - 0.0092) / 0.0055) ** 2 + ((py + 0.163) / 0.0050) ** 2 + ((pz - 1.6695) / 0.0040) ** 2)
-    nostril_cav = (1.0 - smoothstep_np(0.5, 1.1, d_nostril)) * front_face * np.clip(-nz * 1.5 + 0.3, 0.0, 1.0)
-    ao *= 1.0 - 0.55 * nostril_cav
-    # Lip parting seam shadow.
-    lip_seam = front_face * (1.0 - smoothstep_np(0.017, 0.025, ax)) * (1.0 - smoothstep_np(0.0005, 0.0022, np.abs(pz - 1.6485)))
-    ao *= 1.0 - 0.38 * lip_seam
-    ao = np.clip(ao, 0.06, 1.0)
+    d_nostril = np.sqrt(((ax - 0.0092) / 0.0052) ** 2 + ((py + 0.163) / 0.0046) ** 2 + ((pz - 1.6695) / 0.0036) ** 2)
+    nostril_cav = (1.0 - smoothstep_np(0.45, 1.05, d_nostril)) * front_face * np.clip(-nz * 1.5 + 0.3, 0.0, 1.0)
+    ao *= 1.0 - 0.45 * nostril_cav
+    # Lip parting seam shadow (softly tapered at mouth corners).
+    corner_fade = 1.0 - smoothstep_np(0.012, 0.024, ax)
+    lip_seam = front_face * corner_fade * (1.0 - smoothstep_np(0.0004, 0.0018, np.abs(pz - 1.6485)))
+    ao *= 1.0 - 0.30 * lip_seam
+    ao = np.clip(ao, 0.14, 1.0)
 
-    # --- G: Natural hemoglobin warmth (lips, cheeks, nose tip/bridge, ears, chin) ---
-    warmth = np.full((res, res), 0.05, dtype=np.float32)
+    # --- G: Soft anatomical hemoglobin warmth (lips, cheeks, nose tip/bridge, ears, chin) ---
+    warmth = np.full((res, res), 0.04, dtype=np.float32)
     # Anatomical lip contour: cupid's bow & lower lip fullness around mouth center z=1.6485, y<-0.150.
     bow_lift = 0.0014 * np.cos(np.clip(ax / 0.012, 0.0, 1.0) * np.pi) * (pz > 1.6485)
-    lip_w = 0.0245 * (1.0 - 0.12 * np.clip((pz - 1.6485) / 0.008, -1.0, 1.0))
-    lip_h = np.where(pz > 1.6485, 0.0068 + bow_lift, 0.0082)
+    lip_w = 0.0235 * (1.0 - 0.14 * np.clip((pz - 1.6485) / 0.008, -1.0, 1.0))
+    lip_h = np.where(pz > 1.6485, 0.0064 + bow_lift, 0.0076)
     d_lip = np.sqrt((ax / np.maximum(lip_w, 1e-4)) ** 2 + ((pz - 1.6485) / np.maximum(lip_h, 1e-4)) ** 2)
-    lips_mask = (1.0 - smoothstep_np(0.68, 1.04, d_lip)) * front_face * (1.0 - smoothstep_np(-0.160, -0.150, py))
+    lips_mask = (1.0 - smoothstep_np(0.55, 1.02, d_lip)) * front_face * (1.0 - smoothstep_np(-0.160, -0.150, py))
     upper_lip_mask = lips_mask * smoothstep_np(1.647, 1.651, pz)
-    warmth = np.maximum(warmth, 0.80 * lips_mask + 0.14 * upper_lip_mask)
+    warmth = np.maximum(warmth, 0.62 * lips_mask + 0.12 * upper_lip_mask)
 
-    # Cheeks (zygomatic apple warmth).
-    d_cheek = np.sqrt(((ax - 0.042) / 0.028) ** 2 + ((pz - 1.682) / 0.024) ** 2 + ((py + 0.142) / 0.024) ** 2)
+    # Cheeks (soft zygomatic apple warmth).
+    d_cheek = np.sqrt(((ax - 0.042) / 0.032) ** 2 + ((pz - 1.682) / 0.028) ** 2 + ((py + 0.142) / 0.028) ** 2)
     cheek_mask = (1.0 - smoothstep_np(0.0, 1.0, d_cheek)) * front_face
-    warmth = np.maximum(warmth, 0.46 * cheek_mask)
+    warmth = np.maximum(warmth, 0.28 * cheek_mask)
 
     # Nose bridge & tip warmth.
-    d_nose = np.sqrt((ax / 0.014) ** 2 + ((pz - 1.684) / 0.022) ** 2)
-    nose_mask = (1.0 - smoothstep_np(0.2, 1.0, d_nose)) * front_face * (1.0 - smoothstep_np(-0.168, -0.154, py))
-    warmth = np.maximum(warmth, 0.44 * nose_mask)
+    d_nose = np.sqrt((ax / 0.015) ** 2 + ((pz - 1.684) / 0.024) ** 2)
+    nose_mask = (1.0 - smoothstep_np(0.15, 1.0, d_nose)) * front_face * (1.0 - smoothstep_np(-0.168, -0.154, py))
+    warmth = np.maximum(warmth, 0.28 * nose_mask)
 
     # Ear cartilage warmth.
     ear_mask = on_head & (ax > 0.071) & (py > -0.052) & (py < -0.010) & (pz > 1.672) & (pz < 1.748)
-    warmth = np.maximum(warmth, 0.46 * ear_mask.astype(np.float32))
+    warmth = np.maximum(warmth, 0.30 * ear_mask.astype(np.float32))
 
     # Chin / brow subtle flush.
-    d_chin = np.sqrt((ax / 0.022) ** 2 + ((pz - 1.618) / 0.014) ** 2)
-    warmth = np.maximum(warmth, 0.24 * (1.0 - smoothstep_np(0.2, 1.0, d_chin)) * front_face)
+    d_chin = np.sqrt((ax / 0.024) ** 2 + ((pz - 1.618) / 0.016) ** 2)
+    warmth = np.maximum(warmth, 0.16 * (1.0 - smoothstep_np(0.15, 1.0, d_chin)) * front_face)
 
-    # --- B: Eyebrow hair strands + upper/lower eyelash definition mask ---
-    # Eyebrow ridge arch: ax in [0.014..0.054], z_brow(ax) from 1.7385 inner -> 1.7375 mid -> 1.7335 tail.
-    t_bx = np.clip((ax - 0.0135) / 0.0415, 0.0, 1.0)
-    z_brow = 1.7382 + 0.0022 * np.sin(t_bx * np.pi) - 0.0045 * (t_bx ** 1.7)
-    brow_half_h = 0.0046 * (1.0 - 0.52 * (t_bx ** 1.4))
-    in_brow_x = smoothstep_np(0.0125, 0.0165, ax) * (1.0 - smoothstep_np(0.047, 0.056, ax))
-    in_brow_z = 1.0 - smoothstep_np(brow_half_h * 0.45, brow_half_h * 1.15, np.abs(pz - z_brow))
+    # --- B: Natural organic eyebrow hair tufts + subtle upper/lower eyelash margin ---
+    t_bx = np.clip((ax - 0.0145) / 0.0395, 0.0, 1.0)
+    z_brow = 1.7385 + 0.0024 * np.sin(t_bx * np.pi) - 0.0042 * (t_bx ** 1.7)
+    brow_half_h = 0.0044 * (1.0 - 0.58 * (t_bx ** 1.35))
+    in_brow_x = smoothstep_np(0.0130, 0.0195, ax) * (1.0 - smoothstep_np(0.044, 0.055, ax))
+    in_brow_z = 1.0 - smoothstep_np(brow_half_h * 0.28, brow_half_h * 1.15, np.abs(pz - z_brow))
     brow_env = in_brow_x * in_brow_z * front_face * (1.0 - smoothstep_np(-0.145, -0.130, py))
 
-    # Directional overlapping eyebrow hair strokes (slanted ~24 deg upward-outward).
+    # Soft multi-scale organic hair density (avoids repeating vertical barcode stripes).
     ca, sa = np.cos(0.42), np.sin(0.42)
     bu = ax * ca + (pz - z_brow) * sa
     bv = -ax * sa + (pz - z_brow) * ca
-    hair_wave = value_noise_3d(bu * 380.0, bv * 2400.0, py * 380.0)
-    hair_fine = 0.5 + 0.5 * np.sin(bv * 4200.0 + hair_wave * 4.5)
-    brow_strands = smoothstep_np(0.28, 0.78, 0.55 * hair_fine + 0.45 * hair_wave)
-    brow_mask = brow_env * (0.35 + 0.65 * brow_strands)
+    hair_wave = value_noise_3d(bu * 460.0, bv * 1550.0, py * 420.0)
+    hair_fine = value_noise_3d(bu * 920.0 + 3.7, bv * 2900.0 - 1.9, py * 750.0)
+    brow_strands = smoothstep_np(0.24, 0.80, 0.58 * hair_wave + 0.42 * hair_fine)
+    brow_mask = brow_env * (0.48 + 0.52 * brow_strands)
 
     # Upper & lower eyelash margin around the true 3D eyeball proximity.
     dist_l = np.sqrt((px - ec_l.x) ** 2 + (py - ec_l.y) ** 2 + (pz - ec_l.z) ** 2) - er_l

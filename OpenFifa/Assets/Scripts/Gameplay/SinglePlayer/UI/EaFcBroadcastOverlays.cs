@@ -95,6 +95,18 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
 
         // ------------------------------------------------------------------ Public Triggers
 
+        public bool HidesRadar => _introActive || _goalTimer > 0f;
+
+        public void ClearShowcaseOverlays()
+        {
+            SkipIntro();
+            _goalTimer = 0f;
+            _cardTimer = 0f;
+            if (_goalBanner != null) _goalBanner.gameObject.SetActive(false);
+            if (_goalLower != null) _goalLower.gameObject.SetActive(false);
+            if (_cardPlate != null) _cardPlate.gameObject.SetActive(false);
+        }
+
         public void ShowMatchdayIntro(string weatherLabel, string timeOfDayLabel, TeamAIFormation homeForm, TeamAIFormation awayForm)
         {
             if (_introPlate == null) return;
@@ -196,7 +208,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             if (active)
             {
                 _replayBugGroup.alpha = 1f;
-                string angle = string.IsNullOrEmpty(angleName) ? "BROADCAST SLOW-MO" : angleName.ToUpperInvariant();
+                string angle = EaFcTheme.FormatCameraAngle(angleName);
                 _replayAngleText.text = $"{angle}  •  {speed:0.00}x";
             }
         }
@@ -510,15 +522,15 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         private void BuildReplayBug()
         {
             _replayBug = EaFcTheme.MakeRect(_root, "ReplayBroadcastBug", new Vector2(1f, 1f), new Vector2(1f, 1f),
-                new Vector2(1f, 1f), new Vector2(-24f, -20f), new Vector2(260f, 48f));
+                new Vector2(1f, 1f), new Vector2(-24f, -20f), new Vector2(286f, 52f));
             _replayBugGroup = _replayBug.gameObject.AddComponent<CanvasGroup>();
             EaFcTheme.AddGlassCard(_replayBug, "Card", EaFcTheme.PanelDark, EaFcTheme.AccentCyan, true);
             EaFcTheme.AddRectImage(_replayBug, "Slash", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-                new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(16f, 28f), EaFcTheme.AccentVolt, EaFcTheme.DiagonalSlashSprite);
+                new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(16f, 28f), EaFcTheme.AccentVolt, EaFcTheme.DiagonalSlashSprite);
             var txtCol = EaFcTheme.MakeRect(_replayBug, "Col", new Vector2(0f, 0f), new Vector2(1f, 1f),
-                new Vector2(0f, 0.5f), new Vector2(32f, 0f), new Vector2(-42f, -6f));
+                new Vector2(0f, 0.5f), new Vector2(36f, 0f), new Vector2(-46f, -8f));
             _replayBugText = EaFcTheme.AddText(txtCol, "Title", "OPENFOOTBALL REPLAY", 13f, FontStyles.Bold, EaFcTheme.TextPrimary, TextAlignmentOptions.TopLeft);
-            _replayAngleText = EaFcTheme.AddText(txtCol, "Angle", "BROADCAST • 0.50x", 11f, FontStyles.Bold, EaFcTheme.AccentCyan, TextAlignmentOptions.BottomLeft);
+            _replayAngleText = EaFcTheme.AddText(txtCol, "Angle", "BROADCAST SLOW-MO • 0.50x", 11f, FontStyles.Bold, EaFcTheme.AccentCyan, TextAlignmentOptions.BottomLeft, false, true, 9f);
             _replayBug.gameObject.SetActive(false);
 
             // Diagonal wipe bar
@@ -557,7 +569,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             if (initText != null)
             {
                 initText.text = ClubCrest.Initials(clubName);
-                initText.color = primary.grayscale > 0.62f ? EaFcTheme.TextDark : Color.white;
+                EaFcTheme.StyleCrestInitials(initText, primary);
             }
         }
 

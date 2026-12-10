@@ -359,7 +359,8 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             var fx = btn != null ? btn.GetComponent<EaFcSelectableFx>() : null;
             if (fx != null)
             {
-                fx.SetColors(active ? PanelElevated : PanelDark, PanelElevated,
+                Color activeBg = new Color(0.08f, 0.22f, 0.15f, 0.96f);
+                fx.SetColors(active ? activeBg : PanelDark, PanelElevated,
                     active ? AccentVolt : BorderSubtle, AccentVolt,
                     active ? AccentVolt : TextSecondary, TextPrimary);
             }
@@ -530,6 +531,28 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             tex.Apply(false, false);
         }
 
+        public static string FormatCameraAngle(string raw)
+        {
+            switch ((raw ?? string.Empty).Trim())
+            {
+                case "BroadcastSlowMo": return "BROADCAST SLOW-MO";
+                case "BehindGoalLow": return "BEHIND GOAL LOW";
+                case "ReverseGoalLine": return "REVERSE GOAL LINE";
+                case "TouchlineFollow": return "TOUCHLINE FOLLOW";
+                case "HeroOrbit": return "HERO ORBIT";
+                case "": return "BROADCAST SLOW-MO";
+                default: return raw.ToUpperInvariant();
+            }
+        }
+
+        public static void StyleCrestInitials(TextMeshProUGUI t, Color crestPrimary)
+        {
+            if (t == null) return;
+            t.color = crestPrimary.grayscale > 0.62f ? TextDark : Color.white;
+            t.outlineWidth = 0.24f;
+            t.outlineColor = crestPrimary.grayscale > 0.62f ? new Color32(255, 255, 255, 190) : new Color32(10, 14, 22, 230);
+        }
+
         public static void ResolveCrestColors(RosterClub club, Color primaryOverride, out Color primary, out Color secondary)
         {
             primary = new Color(primaryOverride.r, primaryOverride.g, primaryOverride.b, 1f);
@@ -597,7 +620,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                     float dist;
                     if (chamfer)
                     {
-                        float maxAxis = Mathf.Max(dx, dy);
+                        float maxAxis = Mathf.Max(dx, dy) - r;
                         float diag = (dx + dy - r) * 0.70710678f;
                         dist = Mathf.Max(maxAxis, diag);
                     }

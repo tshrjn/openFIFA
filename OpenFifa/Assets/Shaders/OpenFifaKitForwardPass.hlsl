@@ -204,18 +204,19 @@ void KitForwardFragment(
         {
             half ndl = dot(inputData.normalWS, skinLight.direction);
             half ndlSat = saturate(ndl);
-            float curv = saturate(length(fwidth(geomNormalWS)) / max(length(fwidth(input.positionWS)), 1e-4) * 0.015);
+            // Smooth occlusion-derived dermal curvature avoids piecewise-constant triangle facets from fwidth(geomNormalWS).
+            float curv = saturate(0.24 + 0.26 * (1.0 - surf.occlusion));
             half3 sssIrradiance = SAMPLE_TEXTURE2D(_SkinSSSLut, sampler_SkinSSSLut, float2(saturate(ndl * 0.5 + 0.5), curv)).rgb;
             // Subtract Lambert diffuse already accumulated by UniversalFragmentPBR so energy is conserved.
             half3 sssDelta = max(sssIrradiance - half3(ndlSat, ndlSat, ndlSat), half3(0.0, 0.0, 0.0));
             half softShadow = lerp(0.45, 1.0, skinLight.shadowAttenuation);
             half3 lightCol = skinLight.color * skinLight.distanceAttenuation * softShadow;
-            color.rgb += surf.albedo * lightCol * sssDelta * surf.skinMask;
+            color.rgb += surf.albedo * lightCol * (sssDelta * 0.72) * surf.skinMask;
 
             // Subtle warm back-scattering through ears & nasal wings under strong backlight.
             half3 V = inputData.viewDirectionWS;
             half backScatter = pow(saturate(dot(V, -skinLight.direction + inputData.normalWS * 0.35)), 3.0) * saturate(0.25 + curv);
-            color.rgb += surf.albedo * skinLight.color * skinLight.distanceAttenuation * half3(1.0, 0.34, 0.18) * (backScatter * 0.35 * surf.skinMask);
+            color.rgb += surf.albedo * skinLight.color * skinLight.distanceAttenuation * half3(1.0, 0.34, 0.18) * (backScatter * 0.22 * surf.skinMask);
 
             // Dynamic sweat micro-sheen lobe (energy-weighted GGX-like tight pore glints, only when _SkinSweat > 0).
             if (_SkinSweat > 0.01)
