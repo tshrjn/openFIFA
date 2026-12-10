@@ -65,6 +65,38 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
             }
         }
 
+        /// <summary>Re-imports Athlete.fbx, rebuilds animations/controller, ensures shader keeps, and saves SinglePlayerMatch.unity.</summary>
+        public static void RebuildAllAssetsBatch()
+        {
+            int code = 1;
+            try
+            {
+                EnsureShaderKeepMaterials();
+                AssetDatabase.ImportAsset(AthleteModelPath, ImportAssetOptions.ForceUpdate);
+                OpenFifa.Editor.FootballAnimationBuilder.BuildAll();
+                AssetDatabase.Refresh();
+                CreateScene();
+                Debug.Log(OpenFifa.Editor.AthleteImportReport.Report(AthleteModelPath));
+                var athlete = AssetDatabase.LoadAssetAtPath<GameObject>(AthleteModelPath);
+                if (athlete != null)
+                {
+                    foreach (var smr in athlete.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    {
+                        var m = smr.sharedMesh;
+                        if (m != null)
+                            Debug.Log($"[AthleteImport] {smr.name}: blendShapes={m.blendShapeCount}, tris={m.triangles.Length / 3}, verts={m.vertexCount}");
+                    }
+                }
+                AssetDatabase.SaveAssets();
+                code = 0;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[OpenFootball] asset rebuild failed: " + e);
+            }
+            EditorApplication.Exit(code);
+        }
+
         /// <summary>Builds the scene from scratch (idempotent) and saves it. Returns the scene path.</summary>
         public static string CreateScene()
         {
@@ -93,10 +125,13 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
             volume.priority = 0f;
             volume.sharedProfile = EnsureVolumeProfile();
 
+            OpenFifa.Gameplay.SinglePlayer.UI.EaFcTheme.EnsureEventSystem();
+
             var root = new GameObject("SinglePlayerMatch");
             var controller = root.AddComponent<SinglePlayerMatchController>();
             root.AddComponent<SinglePlayerHud>();
             root.AddComponent<SinglePlayerHudCanvas>();
+            root.AddComponent<OpenFifa.Gameplay.SinglePlayer.UI.EaFcUiDirector>();
             root.AddComponent<SinglePlayerCapture>();
 
             // Use the mannequin only when the animator controller exists; otherwise the capsules read better than a T-pose.
@@ -274,7 +309,22 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
                 m.renderQueue = (int)RenderQueue.Transparent;
                 AssetDatabase.CreateAsset(m, particlesPath);
             }
+            EnsureSimpleShaderKeep("OpenFifa/Eye", ShaderKeepFolder + "/KeepEye.mat", "KeepEye");
+            EnsureSimpleShaderKeep("OpenFifa/Hair", ShaderKeepFolder + "/KeepHair.mat", "KeepHair");
+            EnsureSimpleShaderKeep("OpenFifa/SkyDome", ShaderKeepFolder + "/KeepSkyDome.mat", "KeepSkyDome");
             AssetDatabase.SaveAssets();
+        }
+
+        private static void EnsureSimpleShaderKeep(string shaderName, string assetPath, string matName)
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(assetPath) != null) return;
+            var s = Shader.Find(shaderName);
+            if (s == null)
+            {
+                Debug.LogWarning("[OpenFootball] custom shader missing for Keep material: " + shaderName);
+                return;
+            }
+            AssetDatabase.CreateAsset(new Material(s) { name = matName }, assetPath);
         }
 
         private static RuntimeAnimatorController TryBuildAnimator()

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using OpenFifa.Core;
+using OpenFifa.Gameplay.SinglePlayer.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -42,6 +43,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public WeatherType Weather = WeatherType.Clear;
         [Tooltip("Force a pitch condition instead of the weather's (Normal = use the weather's).")]
         public PitchSurface SurfaceOverride = PitchSurface.Normal;
+        [Tooltip("Stadium lighting preset (Daylight, Dusk, Night); overridable via -spTimeOfDay.")]
+        public StadiumTimeOfDay TimeOfDay = StadiumTimeOfDay.Daylight;
         [Tooltip("Skip the difficulty picker.")]
         public bool AutoStart;
         [Tooltip("Attract mode: the team AI also controls the user's player.")]
@@ -124,6 +127,31 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private Transform _marker;
         private Transform _pitchRoot;
         private double _realClock;
+        private MatchAudioController _matchAudio;
+        private StadiumPAAudioPlayer _stadiumPa;
+        private StadiumAtmosphere _atmosphere;
+        private MatchVfxController _vfx;
+        private MatchReplayDirector _replayDirector;
+        private EaFcUiDirector _uiDirector;
+        private bool _uiDirectorWired;
+        private bool _cliHalf, _cliWeather, _cliTimeOfDay;
+        private string _captureDir;
+        private bool _kitsReady;
+        private readonly GameObject[] _playerModels = new GameObject[MatchSimState.PlayerCount];
+        private double _goalWindowUntil = -10.0;
+        private double _foulWindowUntil = -10.0;
+        private int _goalScoringTeam = -1;
+
+        public MatchAudioController MatchAudio => _matchAudio;
+        public StadiumPAAudioPlayer StadiumPA => _stadiumPa;
+        public StadiumAtmosphere Atmosphere => _atmosphere;
+        public MatchVfxController Vfx => _vfx;
+        public MatchReplayDirector ReplayDirector => _replayDirector;
+        public EaFcUiDirector UiDirector => _uiDirector;
+
+        /// <summary>When capturing, synchronized video timestamp provided by <see cref="SinglePlayerCapture"/>.</summary>
+        public bool CaptureVideoActive { get; set; }
+        public double CaptureVideoTime { get; set; }
 
         private void Awake()
         {
@@ -143,10 +171,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (indexed)
                 Debug.Log("[" + ProductName + "] commentary audio: " + _commentaryAudio.Index.Count + " clips" +
                           (_commentaryAudio.Enabled ? "" : " (catalog only, not played)"));
+            EnsureAndWireHubs();
         }
 
         private void Start()
         {
+            WireUiDirector();
             if (AutoStart) StartMatch(Level);
         }
 
@@ -170,15 +200,29 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 string next = i + 1 < args.Length ? args[i + 1] : null;
                 if (a == "-spLevel" && int.TryParse(next, out int lv)) Level = (TeamAIDifficultyLevel)Mathf.Clamp(lv, 0, 6);
                 else if (a == "-spSeed" && ulong.TryParse(next, out ulong sd)) Seed = sd;
-                else if (a == "-spHalf" && float.TryParse(next, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float h)) HalfSeconds = h;
+                else if (a == "-spHalf" && float.TryParse(next, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float h))
+                {
+                    HalfSeconds = h;
+                    _cliHalf = true;
+                }
                 else if (a == "-spWeather")
                 {
                     if (MatchWeatherOption.TryParse(next, out var w, out var surface))
                     {
                         Weather = w;
                         SurfaceOverride = surface ?? PitchSurface.Normal;
+                        _cliWeather = true;
                     }
                     else Debug.LogWarning("[" + ProductName + "] -spWeather expects " + MatchWeatherOption.Values + ", got '" + next + "'");
+                }
+                else if (a == "-spTimeOfDay")
+                {
+                    if (StadiumAtmosphere.TryParseTimeOfDay(next, out var tod))
+                    {
+                        TimeOfDay = tod;
+                        _cliTimeOfDay = true;
+                    }
+                    else Debug.LogWarning("[" + ProductName + "] -spTimeOfDay expects daylight|dusk|night, got '" + next + "'");
                 }
                 else if (a == "-spAutoStart") AutoStart = true;
                 else if (a == "-spAiVsAi") AiVsAi = true;
@@ -189,7 +233,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 else if (a == "-spHomeStyle" && next != null) ArgHomeStyle = next;
                 else if (a == "-spAwayStyle" && next != null) ArgAwayStyle = next;
                 else if (a == "-spNoCommentary") _muteCommentary = true;
-                else if (a == "-spCapture") _captureRun = true;
+                else if (a == "-spCapture")
+                {
+                    _captureRun = true;
+                    _captureDir = next;
+                }
                 else if (a == "-spForceOffside") ForceOffsideCapture = true;
             }
         }
@@ -437,8 +485,193 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private Material _weatherParticleMaterial;
 
+        /// <summary>Rebuilds live weather visuals and re-syncs atmosphere lighting after a runtime settings change.</summary>
+        public void ReapplyWeatherVisuals()
+        {
+            if (WeatherVisuals != null)
+            {
+                WeatherVisuals.SetWeatherImmediate(WeatherType.Clear);
+                Destroy(WeatherVisuals.gameObject);
+                WeatherVisuals = null;
+            }
+            if (_weatherParticleMaterial != null)
+            {
+                Destroy(_weatherParticleMaterial);
+                _weatherParticleMaterial = null;
+            }
+            RenderSettings.fog = false;
+            if (_atmosphere != null)
+            {
+                _atmosphere.SetTimeOfDay(TimeOfDay, persist: false);
+            }
+            else
+            {
+                foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+                    if (l.type == LightType.Directional)
+                    {
+                        l.transform.rotation = Quaternion.Euler(40f, -75f, 0f);
+                        BroadcastLighting.ConfigureSun(l);
+                    }
+                BroadcastLighting.ApplyAmbient();
+            }
+            var cam = BroadcastCamera != null ? BroadcastCamera.GetComponent<Camera>() : Camera.main;
+            if (cam != null)
+            {
+                cam.backgroundColor = new Color(0.09f, 0.11f, 0.16f);
+                ApplyWeatherVisuals(cam);
+            }
+            if (_atmosphere != null)
+                _atmosphere.SetTimeOfDay(TimeOfDay, persist: false);
+        }
+
+        private void EnsureAndWireHubs()
+        {
+            _matchAudio = GetComponent<MatchAudioController>() ?? gameObject.AddComponent<MatchAudioController>();
+            _stadiumPa = GetComponent<StadiumPAAudioPlayer>() ?? gameObject.AddComponent<StadiumPAAudioPlayer>();
+            _atmosphere = GetComponent<StadiumAtmosphere>() ?? FindFirstObjectByType<StadiumAtmosphere>() ?? gameObject.AddComponent<StadiumAtmosphere>();
+            _vfx = GetComponent<MatchVfxController>() ?? FindFirstObjectByType<MatchVfxController>() ?? gameObject.AddComponent<MatchVfxController>();
+            _replayDirector = GetComponent<MatchReplayDirector>() ?? FindFirstObjectByType<MatchReplayDirector>() ?? gameObject.AddComponent<MatchReplayDirector>();
+
+            bool liveOutput = !_muteCommentary && !_captureRun && CommentaryAudioPlayer.AudioOutputAvailable();
+            _matchAudio.Initialize(_captureRun, _captureDir, _muteCommentary || Application.isBatchMode);
+            _matchAudio.BindPeers(_commentaryAudio, _stadiumPa);
+            _stadiumPa.Initialize(_commentaryAudio != null ? _commentaryAudio.Index : null, null, _commentaryAudio, _matchAudio, liveOutput);
+
+            _replayDirector.Bind(this, BroadcastCamera);
+            _vfx.Initialize(_ball, PlayerTransform, BroadcastCamera);
+
+            if (!_cliTimeOfDay)
+                TimeOfDay = _captureRun ? StadiumTimeOfDay.Daylight : StadiumAtmosphere.ResolveInitialTimeOfDay();
+            _atmosphere.SetTimeOfDay(TimeOfDay, persist: false);
+            WireUiDirector();
+        }
+
+        private void WireUiDirector()
+        {
+            if (_uiDirector == null) _uiDirector = GetComponent<EaFcUiDirector>() ?? FindFirstObjectByType<EaFcUiDirector>();
+            if (_uiDirector == null) return;
+            if (_replayDirector != null) _replayDirector.ShowReplayHud = false;
+
+            if (_captureRun)
+            {
+                if (!_cliWeather && Weather != WeatherType.Clear)
+                {
+                    Weather = WeatherType.Clear;
+                    ReapplyWeatherVisuals();
+                }
+                _uiDirector.Settings.Weather = Weather;
+                _uiDirector.Settings.TimeOfDay = (EaFcTimeOfDay)(int)TimeOfDay;
+                if (!_cliHalf) HalfSeconds = _uiDirector.Settings.HalfLengthMinutes * 60f;
+            }
+            else if (_cliTimeOfDay)
+            {
+                _uiDirector.Settings.TimeOfDay = (EaFcTimeOfDay)(int)TimeOfDay;
+            }
+            else
+            {
+                TimeOfDay = (StadiumTimeOfDay)(int)_uiDirector.Settings.TimeOfDay;
+            }
+
+            if (_atmosphere != null)
+                _atmosphere.SetTimeOfDay(TimeOfDay, persist: false);
+
+            if (!string.IsNullOrEmpty(_uiDirector.HomeKitSlot) || !string.IsNullOrEmpty(_uiDirector.AwayKitSlot))
+            {
+                SinglePlayerKitDresser.HomeKitSlotOverride = _uiDirector.HomeKitSlot;
+                SinglePlayerKitDresser.AwayKitSlotOverride = _uiDirector.AwayKitSlot;
+            }
+
+            if (_uiDirectorWired) return;
+            _uiDirectorWired = true;
+            _uiDirector.OnUiSound += HandleUiSound;
+            _uiDirector.OnAudioSettingsChanged += HandleUiAudioSettings;
+            _uiDirector.OnCameraPresetChanged += HandleUiCameraPreset;
+            _uiDirector.OnTimeOfDayChanged += HandleUiTimeOfDay;
+            _uiDirector.OnWeatherChanged += HandleUiWeather;
+            _uiDirector.OnKitSlotsChanged += HandleUiKitSlots;
+            _uiDirector.OnQualityTierChanged += HandleUiQualityTier;
+
+            _uiDirector.InstantReplayBridge = new EaFcInstantReplayBridge
+            {
+                IsAvailable = () => _replayDirector != null && _replayDirector.HasPlayableBuffer,
+                IsActive = () => _replayDirector != null && _replayDirector.IsReplaying,
+                IsPaused = () => _replayDirector != null && _replayDirector.IsPaused,
+                GetPlaybackSpeed = () => _replayDirector != null ? _replayDirector.PlaybackSpeed : 0.5f,
+                GetNormalizedTime = () => _replayDirector != null ? _replayDirector.NormalizedTime : 0f,
+                GetAngleName = () => _replayDirector != null ? _replayDirector.ActiveCameraMode.ToString() : string.Empty,
+                StartReplay = () => _replayDirector?.StartManualReplay(),
+                StopReplay = () => _replayDirector?.StopReplay(),
+                TogglePlayPause = () => _replayDirector?.TogglePlayPause(),
+                CycleSpeed = () =>
+                {
+                    if (_replayDirector == null) return;
+                    float s = _replayDirector.PlaybackSpeed;
+                    float next = s < 0.35f ? 0.5f : (s < 0.75f ? 1.0f : 0.25f);
+                    _replayDirector.SetPlaybackSpeed(next);
+                },
+                CycleAngle = () => _replayDirector?.CycleCameraAngle(),
+                SeekNormalized = n => _replayDirector?.ScrubNormalized(n),
+            };
+        }
+
+        private void UnwireUiDirector()
+        {
+            if (_uiDirector == null || !_uiDirectorWired) return;
+            _uiDirectorWired = false;
+            _uiDirector.OnUiSound -= HandleUiSound;
+            _uiDirector.OnAudioSettingsChanged -= HandleUiAudioSettings;
+            _uiDirector.OnCameraPresetChanged -= HandleUiCameraPreset;
+            _uiDirector.OnTimeOfDayChanged -= HandleUiTimeOfDay;
+            _uiDirector.OnWeatherChanged -= HandleUiWeather;
+            _uiDirector.OnKitSlotsChanged -= HandleUiKitSlots;
+            _uiDirector.OnQualityTierChanged -= HandleUiQualityTier;
+        }
+
+        private void HandleUiSound(string cue) => _matchAudio?.PlayUiCue(cue);
+
+        private void HandleUiAudioSettings(EaFcAudioSettings a)
+        {
+            _matchAudio?.SetVolumes(a.Master, a.Commentary, a.Sfx, a.Crowd, a.MenuMusic, saveToPrefs: false);
+            _stadiumPa?.SetVolume(a.Master, a.Crowd);
+        }
+
+        private void HandleUiCameraPreset(EaFcCameraPreset preset)
+        {
+            BroadcastCamera?.SetBroadcastPreset((SinglePlayerCamera.BroadcastCameraPreset)(int)preset, savePreference: true);
+        }
+
+        private void HandleUiTimeOfDay(EaFcTimeOfDay tod)
+        {
+            TimeOfDay = (StadiumTimeOfDay)(int)tod;
+            _atmosphere?.SetTimeOfDay(TimeOfDay, persist: !_captureRun);
+        }
+
+        private void HandleUiWeather(WeatherType w)
+        {
+            Weather = w;
+            ReapplyWeatherVisuals();
+        }
+
+        private void HandleUiKitSlots(string homeSlot, string awaySlot)
+        {
+            SinglePlayerKitDresser.HomeKitSlotOverride = homeSlot;
+            SinglePlayerKitDresser.AwayKitSlotOverride = awaySlot;
+        }
+
+        private void HandleUiQualityTier(RenderQualityTier tier)
+        {
+            if (tier == RenderQualityTier.High)
+                BroadcastLighting.RestoreQualityTier();
+            else
+                BroadcastLighting.ApplyQualityTier();
+            var cam = BroadcastCamera != null ? BroadcastCamera.GetComponent<Camera>() : Camera.main;
+            var camData = cam != null ? cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>() : null;
+            if (camData != null) BroadcastLighting.ConfigureAntialiasing(camData);
+        }
+
         private void OnDestroy()
         {
+            UnwireUiDirector();
             if (_weatherParticleMaterial != null) Destroy(_weatherParticleMaterial);
             _weatherParticleMaterial = null;
         }
@@ -531,6 +764,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             Post(root, new Vector3(hw, h * 0.5f, z), new Vector3(r * 2f, h * 0.5f, r * 2f), Quaternion.identity);
             Post(root, new Vector3(0f, h, z), new Vector3(r * 2f, hw, r * 2f), Quaternion.Euler(0f, 0f, 90f));
             var netMat = BuildNet(root, side, z, hw, h);
+            var netTf = root.Find("Net");
+            if (netTf != null) GoalNetDeformer.Attach(netTf.gameObject, _ball, side);
             _netMaterials.Add(netMat);
             _netMouths.Add(new Vector3(0f, h * 0.5f, z));
         }
@@ -782,12 +1017,18 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// <summary>Session options for a level with the currently selected clubs (deterministic for a given seed).</summary>
         public SinglePlayerMatchOptions BuildOptions(TeamAIDifficultyLevel level, out Color homeColor, out Color awayColor)
         {
+            bool liveHold = !_captureRun && !AiVsAi && !ScriptedHuman;
             var options = new SinglePlayerMatchOptions
             {
                 Level = level,
                 Seed = Seed,
                 HumanTeam = HumanTeam,
-                Config = new MatchSimConfig { HalfDurationSeconds = HalfSeconds },
+                Config = new MatchSimConfig
+                {
+                    HalfDurationSeconds = HalfSeconds,
+                    HoldAtHalfTime = liveHold,
+                    EnableStoppageTime = liveHold,
+                },
                 Weather = Weather,
                 Surface = SurfaceOverride != PitchSurface.Normal ? SurfaceOverride : (PitchSurface?)null,
                 // Straight across the pitch from the +X side, not the camera's live yaw: the capture probe replays the
@@ -803,15 +1044,43 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 HomeClub = clubs[Mathf.Clamp(HomeClubIndex, 0, clubs.Count - 1)];
                 AwayClub = clubs[Mathf.Clamp(AwayClubIndex, 0, clubs.Count - 1)];
                 if (AwayClub == HomeClub) AwayClub = clubs[(HomeClubIndex + 1) % clubs.Count];
-                options.Setup = RosterMatchBuilder.BuildSetup(HomeClub, AwayClub, Seed, out var hs, out var aws, out var names, out var ids);
-                options.HomeTactics = hs.Tactics;
-                options.AwayTactics = aws.Tactics;
-                options.PlayerNames = names;
-                options.TeamNames = new[] { HomeClub.Name, AwayClub.Name };
-                options.PlayerIds = ids;
-                Names = names;
+
+                TeamAIFormation? homeForm = null, awayForm = null;
+                int[] homeStarters = null, awayStarters = null;
+                if (_uiDirector != null && _uiDirector.PreMatchSheet != null)
+                {
+                    bool humanHome = HumanTeam == SimTeam.Home;
+                    var sheet = _uiDirector.PreMatchSheet;
+                    var targetClub = humanHome ? HomeClub : AwayClub;
+                    if (sheet.Club != null && ReferenceEquals(sheet.Club, targetClub))
+                    {
+                        var indices = ExtractStarterIndices(targetClub, sheet);
+                        var form = _uiDirector.PreMatchTactics != null ? _uiDirector.PreMatchTactics.Formation : sheet.Tactics.Formation;
+                        if (humanHome) { homeForm = form; homeStarters = indices; }
+                        else { awayForm = form; awayStarters = indices; }
+                    }
+                }
+
+                var plan = RosterMatchBuilder.BuildMatchPlan(HomeClub, AwayClub, Seed, homeForm, homeStarters, awayForm, awayStarters);
+                options.MatchPlan = plan;
+                options.Setup = plan.Setup;
+                options.HomeTactics = plan.HomeSheet.Tactics;
+                options.AwayTactics = plan.AwaySheet.Tactics;
+                options.PlayerNames = plan.PlayerNames;
+                options.TeamNames = plan.TeamNames;
+                options.PlayerIds = plan.PlayerIds;
+                options.HomeBenchNames = plan.HomeBenchNames;
+                options.HomeBenchIds = plan.HomeBenchIds;
+                options.AwayBenchNames = plan.AwayBenchNames;
+                options.AwayBenchIds = plan.AwayBenchIds;
+                Names = plan.PlayerNames;
                 // Per sim id from each side's own sheet (two clubs can both field a No. 11: that is roster data, not a bug).
-                ShirtNumbers = MatchSheetNumbers.Build(hs, aws);
+                ShirtNumbers = MatchSheetNumbers.Build(plan.HomeSheet, plan.AwaySheet);
+                if (_uiDirector != null && (!string.IsNullOrEmpty(_uiDirector.HomeKitSlot) || !string.IsNullOrEmpty(_uiDirector.AwayKitSlot)))
+                {
+                    SinglePlayerKitDresser.HomeKitSlotOverride = _uiDirector.HomeKitSlot;
+                    SinglePlayerKitDresser.AwayKitSlotOverride = _uiDirector.AwayKitSlot;
+                }
                 // Stadium, crowd and HUD colours follow the kits actually worn (KitBroadcastContrast, the same rule
                 // that picks the away kit), not a separate RGB clash rule that could disagree with the pitch.
                 var kits = SinglePlayerKitDresser.Prepare(HomeClub, AwayClub) ? MatchKitBinder.Selection : null;
@@ -831,6 +1100,29 @@ namespace OpenFifa.Gameplay.SinglePlayer
             HomeColour = homeColor;
             AwayColour = awayColor;
             return options;
+        }
+
+        private static int[] ExtractStarterIndices(RosterClub club, RosterTeamSheet sheet)
+        {
+            if (club == null || club.Players == null || sheet == null || sheet.Starters == null) return null;
+            var indices = new int[MatchSetup.PlayersPerTeam];
+            for (int s = 0; s < indices.Length; s++)
+            {
+                var p = sheet.Starters[s];
+                if (p == null) return null;
+                int found = -1;
+                for (int k = 0; k < club.Players.Count; k++)
+                {
+                    if (ReferenceEquals(club.Players[k], p) || string.Equals(club.Players[k].Id, p.Id, StringComparison.Ordinal))
+                    {
+                        found = k;
+                        break;
+                    }
+                }
+                if (found < 0) return null;
+                indices[s] = found;
+            }
+            return indices;
         }
 
         /// <summary>
@@ -860,7 +1152,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
         {
             Level = level;
             var options = BuildOptions(level, out var homeColor, out var awayColor);
-            if (_stadium != null) _stadium.SetTeamColours(homeColor, awayColor);
+            if (_stadium != null)
+            {
+                _stadium.SetTeamColours(homeColor, awayColor);
+                if (HomeClub != null && AwayClub != null) _stadium.SetClubNames(HomeClub.Name, AwayClub.Name);
+            }
             Session = new SinglePlayerMatchSession(options);
             Input = new SinglePlayerInput(Session.Profile.PassAssist);
             Session.HumanSlots[0].Input = CreateHumanInput();
@@ -877,6 +1173,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 Session.AttachCommentaryEngine(_commentary);
                 _commentaryAudio?.Preload(Names, options.TeamNames);
             }
+            _matchAudio?.ResetForMatch((uint)(Seed & 0xFFFFFFFFUL));
+            _stadiumPa?.ResetForMatch();
+            _stadiumPa?.AttachEngine(_commentary);
+            _stadiumPa?.Preload();
+            _goalWindowUntil = -10.0;
+            _foulWindowUntil = -10.0;
+            _goalScoringTeam = -1;
             SetBallRadius(Session.Sim.Config.Ball.Radius);
             _ball.rotation = Quaternion.identity;
 
@@ -891,6 +1194,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public void EndMatch()
         {
             if (Session == null) return;
+            if (_replayDirector != null && _replayDirector.IsReplaying) _replayDirector.StopReplay();
             if (Offside != null) Offside.Skip(); // never leave time frozen or the camera cut in
             OffsideHold = false;
             OffsidePassPoseShown = false;
@@ -900,6 +1204,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _playersRoot = null;
             Array.Clear(_players, 0, _players.Length);
             Array.Clear(_drivers, 0, _drivers.Length);
+            Array.Clear(_playerModels, 0, _playerModels.Length);
+            _kitsReady = false;
             Session = null;
             Input = null;
             _commentary = null;
@@ -908,6 +1214,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 _commentaryAudio.StopAll();
                 _commentaryAudio.UnloadMatchClips();
             }
+            _stadiumPa?.StopAll();
             _subtitleUtterance = null;
             Frozen = false;
             PinCameraYaw = false;
@@ -961,6 +1268,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             root.SetParent(transform, false);
             _playersRoot = root;
             bool kits = prefab != null && SinglePlayerKitDresser.Prepare(HomeClub, AwayClub);
+            _kitsReady = kits;
             for (int id = 0; id < MatchSimState.PlayerCount; id++)
             {
                 bool homeTeam = id < MatchSetup.PlayersPerTeam;
@@ -976,6 +1284,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     visual.SetParent(p, false);
                     var model = Instantiate(prefab, visual);
                     model.name = "Model";
+                    _playerModels[id] = model;
                     var animator = model.GetComponentInChildren<Animator>();
                     if (animator == null) animator = model.AddComponent<Animator>();
                     if (AnimatorController != null) animator.runtimeAnimatorController = AnimatorController;
@@ -1022,19 +1331,37 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// </summary>
         public bool SimAdvancing =>
             Session != null && !Frozen && !OffsideHold && !Session.Paused
+            && (_replayDirector == null || !_replayDirector.IsReplaying)
             && Session.Sim.Phase != SimMatchPhase.HalfTime && Session.Sim.Phase != SimMatchPhase.FullTime;
 
         private void Update()
         {
-            if (Session == null) return;
-            // Commentary runs on presentation time: real time live, the fixed frame time in a capture (see PresentationClock).
-            _realClock += PresentationClock.FrameSeconds(Time.captureDeltaTime, Time.unscaledDeltaTime);
+            double dt = PresentationClock.FrameSeconds(Time.captureDeltaTime, Time.unscaledDeltaTime);
+            // Commentary & audio run on presentation time: real time live, fixed frame time in capture (or aligned video time).
+            _realClock += dt;
+            double audioTime = _captureRun && CaptureVideoActive ? CaptureVideoTime : _realClock;
+
+            if (Session == null)
+            {
+                _matchAudio?.ProcessFrame(null, default, Weather, CrowdBaseline, audioTime, (float)dt, 0f,
+                    matchStarted: false, paused: false, commentaryCues: null);
+                _stadiumPa?.Tick(audioTime);
+                return;
+            }
+
+            bool replaying = _replayDirector != null && _replayDirector.IsReplaying;
             // While the offside sequence plays, every button skips it (OffsidePresentation) instead of pausing.
             bool offsidePlaying = Offside != null && Offside.IsPlaying;
-            if (!offsidePlaying && PausePressed() && !Session.IsFinished) Session.TogglePause();
+            bool suppressPauseToggle = replaying || (_uiDirector != null
+                && (_uiDirector.State == EaFcScreenState.SquadTactics
+                    || _uiDirector.State == EaFcScreenState.Settings
+                    || _uiDirector.State == EaFcScreenState.HalfTime
+                    || _uiDirector.State == EaFcScreenState.FullTime
+                    || _uiDirector.State == EaFcScreenState.Replay));
+            if (!offsidePlaying && !suppressPauseToggle && PausePressed() && !Session.IsFinished) Session.TogglePause();
             // Touch edges are queued every frame and drained per sim tick (SinglePlayerInput.Read).
             Input?.PollFrame(SimAdvancing);
-            if (!Frozen)
+            if (!Frozen && !replaying)
             {
                 // The offside cut moves the camera; the stick keeps the broadcast camera's yaw meanwhile.
                 bool offsideCut = Offside != null && Offside.CameraCut != null && Offside.CameraCut.IsCut;
@@ -1054,7 +1381,24 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 Session.Advance(Time.deltaTime, null, _realClock);
                 OffsidePassHistory.Record(Session.Sim.State);
                 var frameEvents = Session.FrameEvents;
-                for (int i = 0; i < frameEvents.Count; i++) OffsideSource.Process(frameEvents[i]);
+                for (int i = 0; i < frameEvents.Count; i++)
+                {
+                    var fe = frameEvents[i];
+                    OffsideSource.Process(fe);
+                    if (fe.Type == MatchEventType.Goal)
+                    {
+                        _goalWindowUntil = audioTime + 3.5;
+                        _goalScoringTeam = fe.Team == SimTeam.Home ? 0 : 1;
+                    }
+                    else if (fe.Type == MatchEventType.Foul || fe.Type == MatchEventType.YellowCard || fe.Type == MatchEventType.RedCard)
+                    {
+                        _foulWindowUntil = audioTime + 2.0;
+                    }
+                    else if (fe.Type == MatchEventType.Substitution)
+                    {
+                        RefreshSubstitutedPlayerVisual(fe.PlayerId);
+                    }
+                }
 
                 var cues = Session.FrameCues;
                 if (_commentaryAudio != null)
@@ -1086,20 +1430,84 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     SubtitleUntil = Time.unscaledTime + Mathf.Max(2.5f, (float)(u.EndTime - u.StartTime) + 1.2f);
                 }
             }
+
+            if (!Frozen)
+            {
+                bool feedAudioWindow = !_captureRun || CaptureVideoActive;
+                if (feedAudioWindow)
+                {
+                    float pitchWetness = WeatherVisuals != null && WeatherVisuals.Logic != null
+                        ? WeatherVisuals.Logic.PitchCondition.Wetness
+                        : -1f;
+                    var audioEvents = !replaying && !Session.Paused ? Session.FrameEvents : null;
+                    var audioCues = !replaying && !Session.Paused ? Session.FrameCues : null;
+                    _matchAudio?.ProcessFrame(audioEvents, Session.Sim.State.Ball, Weather, _excitement,
+                        audioTime, (float)dt, pitchWetness, matchStarted: true, paused: Session.Paused || replaying,
+                        commentaryCues: audioCues);
+                    if (!replaying && !Session.Paused)
+                        _stadiumPa?.ProcessEvents(Session.FrameEvents, Session.Sim, audioTime);
+                    else
+                        _stadiumPa?.Tick(audioTime);
+                }
+            }
+
             // After Advance, so a whistle this frame already stops the legs; drivers run later (order 100).
             bool advancing = SimAdvancing;
             bool freezePose = Frozen || OffsideHold || Session.Paused;
-            for (int id = 0; id < _drivers.Length; id++)
+            if (!replaying)
             {
-                if (_drivers[id] == null) continue;
-                _drivers[id].Halted = !advancing;
-                _drivers[id].FreezePose = freezePose;
+                for (int id = 0; id < _drivers.Length; id++)
+                {
+                    if (_drivers[id] == null) continue;
+                    _drivers[id].Halted = !advancing;
+                    _drivers[id].FreezePose = freezePose;
+                }
+                SyncVisuals();
+                UpdateBallScale(Time.unscaledDeltaTime);
+                RotateBall(advancing ? Time.deltaTime : 0f);
             }
-            SyncVisuals();
-            UpdateBallScale(Time.unscaledDeltaTime);
-            RotateBall(advancing ? Time.deltaTime : 0f);
+            UpdatePlayerDynamicAppearances(audioTime);
             // Crowd excitement settles in real time (not slowed by the offside slow motion); held frames stop it.
-            if (!Frozen) UpdateCrowd(advancing ? Time.unscaledDeltaTime : 0f);
+            if (!Frozen && !replaying) UpdateCrowd(advancing ? Time.unscaledDeltaTime : 0f);
+        }
+
+        private void RefreshSubstitutedPlayerVisual(int playerId)
+        {
+            if (playerId < 0 || playerId >= _playerModels.Length) return;
+            var model = _playerModels[playerId];
+            if (model == null || Session == null) return;
+            if (Names != null && Session.Options.PlayerNames != null && playerId < Session.Options.PlayerNames.Length)
+            {
+                Names[playerId] = Session.Options.PlayerNames[playerId];
+            }
+            if (_players[playerId] != null && Names != null && playerId < Names.Length)
+                _players[playerId].name = $"P{playerId:00} {Names[playerId]}";
+            SinglePlayerKitDresser.Dress(model, Session, HomeClub, AwayClub, playerId, _kitsReady);
+        }
+
+        private void UpdatePlayerDynamicAppearances(double audioTime)
+        {
+            if (Session == null) return;
+            var s = Session.Sim.State;
+            float matchClock01 = Mathf.Clamp01(s.Clock / Mathf.Max(60f, Session.Sim.Config.HalfDurationSeconds));
+            bool inGoal = audioTime < _goalWindowUntil;
+            bool inFoul = audioTime < _foulWindowUntil;
+            for (int id = 0; id < _playerModels.Length; id++)
+            {
+                var model = _playerModels[id];
+                if (model == null) continue;
+                ref readonly var sp = ref s.Players[id];
+                if (sp.SentOff) continue;
+                float fatigue = 1f - Mathf.Clamp01(sp.Stamina);
+                float sweat01 = Mathf.Clamp01(fatigue * 0.75f + matchClock01 * 0.35f + (Weather == WeatherType.HeavyRain ? 0.35f : Weather == WeatherType.LightRain ? 0.2f : 0f));
+                double blinkPhase = (_realClock + id * 0.37) % 4.1;
+                bool blink = blinkPhase < 0.14;
+                float effort = (sp.Sprinting || sp.ActionState == SimPlayerActionState.WindUp || sp.ActionState == SimPlayerActionState.Sliding) ? 0.7f : 0f;
+                int team = id < MatchSetup.PlayersPerTeam ? 0 : 1;
+                float smile = inGoal && _goalScoringTeam == team ? 0.8f : 0f;
+                float shout = inFoul ? 0.75f : (inGoal && _goalScoringTeam == team ? 0.6f : 0f);
+                SinglePlayerKitDresser.UpdateDynamicAppearance(model, sweat01, blink, effort, shout, smile);
+            }
         }
 
         /// <summary>
@@ -1121,6 +1529,14 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private void LateUpdate()
         {
             if (Session == null) return;
+            bool replaying = _replayDirector != null && _replayDirector.IsReplaying;
+            if (replaying)
+            {
+                if (_marker != null) _marker.gameObject.SetActive(false);
+                UpdateBallVisual();
+                UpdateNetFade();
+                return;
+            }
             if (OffsideHold) ApplyPassPose(); // after the drivers and SyncVisuals, before the marker and ball visuals
             UpdateControlledMarker();
             UpdateBallVisual();
@@ -1317,7 +1733,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
         {
             int controlled = AiVsAi ? -1 : Session.ControlledId;
             bool show = controlled >= 0 && _players[controlled] != null && _players[controlled].gameObject.activeSelf;
-            _marker.gameObject.SetActive(show);
+            bool useVfxRing = _vfx != null && _vfx.enabled;
+            _marker.gameObject.SetActive(show && !useVfxRing);
             if (show)
             {
                 var pp = _players[controlled].position;
