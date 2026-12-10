@@ -11,6 +11,11 @@ namespace OpenFifa.Gameplay
 
         /// <summary>Resources path of the template material (keeps the shader in player builds).</summary>
         public const string MaterialResourcePath = "Kits/OpenFifaKit";
+        public const string EyeMaterialResourcePath = "Kits/OpenFifaEye";
+        public const string HairMaterialResourcePath = "Kits/OpenFifaHair";
+        public const string FaceAODataResourcePath = "Face/AthleteFace_AOData";
+        public const string FaceNormalResourcePath = "Face/AthleteFace_Normal";
+        public const string SkinSSSLutResourcePath = "Face/SkinSSS_LUT";
 
         public static readonly int PrimaryColor = Shader.PropertyToID("_PrimaryColor");
         public static readonly int SecondaryColor = Shader.PropertyToID("_SecondaryColor");
@@ -23,6 +28,18 @@ namespace OpenFifa.Gameplay
         public static readonly int BootAccentColor = Shader.PropertyToID("_BootAccentColor");
         public static readonly int HairColor = Shader.PropertyToID("_HairColor");
         public static readonly int HeadStyle = Shader.PropertyToID("_HeadStyle");
+        public static readonly int HeadParams = Shader.PropertyToID("_HeadParams");
+        public static readonly int UseFaceMaps = Shader.PropertyToID("_UseFaceMaps");
+        public static readonly int FaceAOData = Shader.PropertyToID("_FaceAOData");
+        public static readonly int FaceNormalMap = Shader.PropertyToID("_FaceNormalMap");
+        public static readonly int SkinSSSLut = Shader.PropertyToID("_SkinSSSLut");
+        public static readonly int SkinPoreScale = Shader.PropertyToID("_SkinPoreScale");
+        public static readonly int SkinSweat = Shader.PropertyToID("_SkinSweat");
+        public static readonly int FacialHairStyle = Shader.PropertyToID("_FacialHairStyle");
+        public static readonly int IrisColor = Shader.PropertyToID("_IrisColor");
+        public static readonly int IrisRingColor = Shader.PropertyToID("_IrisRingColor");
+        public static readonly int RootColor = Shader.PropertyToID("_RootColor");
+        public static readonly int SpecColor2 = Shader.PropertyToID("_SpecColor2");
         public static readonly int PatternType = Shader.PropertyToID("_PatternType");
         public static readonly int PatternScale = Shader.PropertyToID("_PatternScale");
         public static readonly int CollarStyle = Shader.PropertyToID("_CollarStyle");

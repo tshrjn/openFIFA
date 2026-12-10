@@ -1,3 +1,4 @@
+using System;
 using OpenFifa.Core;
 using UnityEngine;
 
@@ -5,7 +6,8 @@ namespace OpenFifa.Gameplay
 {
     /// <summary>
     /// Helpers for the Blender athlete body (see <see cref="AthleteHeadSpace"/>): detection, the kit shader's head
-    /// parameters, and the transform that carries mannequin head-bone-space meshes (hair caps) onto the athlete head.
+    /// parameters, per-player height/build/facial morphs, runtime expression/sweat updates, and the transform that
+    /// carries mannequin head-bone-space meshes (hair caps) onto the athlete head.
     /// </summary>
     public static class AthleteBody
     {
@@ -16,7 +18,19 @@ namespace OpenFifa.Gameplay
         /// </summary>
         public const float GaitScale = 1.05f;
 
-        private static readonly int HeadParamsId = Shader.PropertyToID("_HeadParams");
+        /// <summary>Reference height (cm) of the unscaled Athlete.fbx (1.83 m).</summary>
+        public const float ReferenceHeightCm = 183f;
+        public const float MinHeightScale = 0.90f;
+        public const float MaxHeightScale = 1.14f;
+
+        private const string BuildSlimShape = "Build_Slim";
+        private const string BuildStockyShape = "Build_Stocky";
+        private const string ExprBlinkShape = "Expr_Blink";
+        private const string ExprEffortShape = "Expr_Effort";
+        private const string ExprShoutShape = "Expr_Shout";
+        private const string ExprSmileShape = "Expr_Smile";
+
+        private static readonly int HeadParamsId = KitShaderIds.HeadParams;
 
         /// <summary>True when any skinned renderer under the model is an athlete body LOD.</summary>
         public static bool IsAthlete(GameObject model)
@@ -34,6 +48,95 @@ namespace OpenFifa.Gameplay
         public static void ApplyHeadParams(Material material)
         {
             if (material != null && material.HasProperty(HeadParamsId)) material.SetVector(HeadParamsId, HeadParams);
+        }
+
+        /// <summary>Clamped uniform scale factor for a player's height in cm relative to the 183 cm athlete rig.</summary>
+        public static float HeightScale(int heightCm) =>
+            heightCm > 0 ? Mathf.Clamp(heightCm / ReferenceHeightCm, MinHeightScale, MaxHeightScale) : 1f;
+
+        /// <summary>
+        /// Applies per-player height scaling to the model/visual transform without disturbing any parent physics/collider root.
+        /// </summary>
+        public static void ApplyHeightScale(GameObject model, int heightCm)
+        {
+            if (model == null) return;
+            float scale = HeightScale(heightCm);
+            model.transform.localScale = new Vector3(scale, scale, scale);
+        }
+
+        /// <summary>Sets Build_Slim / Build_Stocky blendshape weights on all skinned LODs with blendshapes.</summary>
+        public static void ApplyBuild(GameObject model, string build)
+        {
+            if (model == null) return;
+            float slim = string.Equals(build, "slim", StringComparison.OrdinalIgnoreCase) ? 100f : 0f;
+            float stocky = string.Equals(build, "stocky", StringComparison.OrdinalIgnoreCase) ? 100f : 0f;
+            foreach (var smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var mesh = smr.sharedMesh;
+                if (mesh == null || mesh.blendShapeCount == 0) continue;
+                int iSlim = mesh.GetBlendShapeIndex(BuildSlimShape);
+                if (iSlim >= 0) smr.SetBlendShapeWeight(iSlim, slim);
+                int iStocky = mesh.GetBlendShapeIndex(BuildStockyShape);
+                if (iStocky >= 0) smr.SetBlendShapeWeight(iStocky, stocky);
+            }
+        }
+
+        /// <summary>Applies the 10 deterministic Face_* identity blendshape weights from <paramref name="look"/>.</summary>
+        public static void ApplyFaceMorphs(GameObject model, PlayerLook look)
+        {
+            if (model == null || look == null || look.FaceMorphWeights == null) return;
+            int count = Mathf.Min(PlayerLook.FaceMorphNames.Length, look.FaceMorphWeights.Length);
+            foreach (var smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var mesh = smr.sharedMesh;
+                if (mesh == null || mesh.blendShapeCount == 0) continue;
+                for (int i = 0; i < count; i++)
+                {
+                    int idx = mesh.GetBlendShapeIndex(PlayerLook.FaceMorphNames[i]);
+                    if (idx >= 0) smr.SetBlendShapeWeight(idx, Mathf.Clamp01(look.FaceMorphWeights[i]) * 100f);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Lightweight runtime update driving skin sweat gloss (_SkinSweat) and facial expression blendshapes
+        /// (Expr_Blink, Expr_Effort, Expr_Shout, Expr_Smile) across Athlete_LOD0 and Athlete_LOD1.
+        /// </summary>
+        public static void UpdateDynamicAppearance(GameObject model, float sweat01, bool blink, float effort, float shout, float smile)
+        {
+            if (model == null) return;
+            var jersey = model.GetComponent<JerseyRenderer>();
+            if (jersey != null)
+            {
+                jersey.UpdateDynamicAppearance(sweat01, blink, effort, shout, smile);
+                return;
+            }
+
+            float sweat = Mathf.Clamp01(sweat01);
+            float wBlink = blink ? 100f : 0f;
+            float wEffort = Mathf.Clamp01(effort) * 100f;
+            float wShout = Mathf.Clamp01(shout) * 100f;
+            float wSmile = Mathf.Clamp01(smile) * 100f;
+
+            foreach (var smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var mats = smr.sharedMaterials;
+                if (mats != null && mats.Length > 0 && mats[0] != null && mats[0].HasProperty(KitShaderIds.SkinSweat))
+                    mats[0].SetFloat(KitShaderIds.SkinSweat, sweat);
+
+                var mesh = smr.sharedMesh;
+                if (mesh == null || mesh.blendShapeCount == 0) continue;
+                SetBlendIfPresent(smr, mesh, ExprBlinkShape, wBlink);
+                SetBlendIfPresent(smr, mesh, ExprEffortShape, wEffort);
+                SetBlendIfPresent(smr, mesh, ExprShoutShape, wShout);
+                SetBlendIfPresent(smr, mesh, ExprSmileShape, wSmile);
+            }
+        }
+
+        private static void SetBlendIfPresent(SkinnedMeshRenderer smr, Mesh mesh, string shapeName, float weight)
+        {
+            int idx = mesh.GetBlendShapeIndex(shapeName);
+            if (idx >= 0) smr.SetBlendShapeWeight(idx, weight);
         }
 
         /// <summary>

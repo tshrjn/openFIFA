@@ -5,11 +5,15 @@ using UnityEngine;
 namespace OpenFifa.Gameplay
 {
     /// <summary>
-    /// Procedural hair caps for the mannequin head (styles with volume: <see cref="HairStyle.Curly"/> and
-    /// <see cref="HairStyle.Tied"/>; shorter styles are painted by the kit shader). The cap is an ellipsoid shell
-    /// around the cranium, cut at the same hairline the shader paints, built once per style (shared mesh) in the
-    /// head bone's space and parented to the head bone, so it follows head animation without skinning.
-    /// One shared URP Lit material per hair colour (SRP Batcher friendly). Under 1k triangles per cap.
+    /// Hair attachment for player heads:
+    /// - On the Blender athlete (<see cref="AthleteBody.IsAthlete"/>), loads the matching UV-mapped hair FBX from
+    ///   <c>Resources/Hair/</c> (<c>Hair_BuzzFade</c>, <c>Hair_ShortCrop</c>, <c>Hair_Parted</c>, <c>Hair_Curly</c>,
+    ///   <c>Hair_Afro</c>, <c>Hair_Braids</c>, <c>Hair_LongTied</c>) using <c>OpenFifaHair.mat</c> with per-player
+    ///   <c>_HairColor</c>, parented directly to the head bone with zero local offset. <see cref="HairStyle.Bald"/>
+    ///   spawns no hair mesh (leaving clean scalp skin).
+    /// - Falls back to procedural ellipsoid hair caps (<see cref="GetMesh"/>) in isolated tests or on Quaternius
+    ///   mannequins (where styles with volume: <see cref="HairStyle.Curly"/> and <see cref="HairStyle.Tied"/> get caps
+    ///   and shorter styles are painted by the kit shader).
     ///
     /// Head constants are the Quaternius mannequin's, as logged by KitBodyMapPostprocessor ("head-bone space").
     /// </summary>
@@ -27,17 +31,54 @@ namespace OpenFifa.Gameplay
         private static readonly Vector3 CraniumRadii = new Vector3(0.090f, 0.106f, 0.121f);
 
         private static readonly Dictionary<HairStyle, Mesh> Meshes = new Dictionary<HairStyle, Mesh>();
+        private static readonly Dictionary<HairStyle, Mesh> LoadedMeshes = new Dictionary<HairStyle, Mesh>();
         private static readonly Dictionary<Color32, Material> Materials = new Dictionary<Color32, Material>();
+        private static readonly Dictionary<Color32, Material> HairShaderMaterials = new Dictionary<Color32, Material>();
+        private static Material _hairMaterialTemplate;
+        private static bool _hairTemplateLoaded;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
         private static readonly int CullId = Shader.PropertyToID("_Cull");
 
-        /// <summary>True for styles that need a hair mesh.</summary>
+        /// <summary>Resources path for the Blender hair FBX matching <paramref name="style"/>, or null for Bald.</summary>
+        public static string ResourcePathFor(HairStyle style)
+        {
+            switch (style)
+            {
+                case HairStyle.Buzz: return "Hair/Hair_BuzzFade";
+                case HairStyle.Short: return "Hair/Hair_ShortCrop";
+                case HairStyle.Parted: return "Hair/Hair_Parted";
+                case HairStyle.Curly: return "Hair/Hair_Curly";
+                case HairStyle.Afro: return "Hair/Hair_Afro";
+                case HairStyle.Braids: return "Hair/Hair_Braids";
+                case HairStyle.Tied: return "Hair/Hair_LongTied";
+                default: return null;
+            }
+        }
+
+        /// <summary>Loads and caches the Blender hair FBX mesh for <paramref name="style"/>, or null if Bald/missing.</summary>
+        public static Mesh LoadHairMesh(HairStyle style)
+        {
+            string path = ResourcePathFor(style);
+            if (string.IsNullOrEmpty(path)) return null;
+            if (LoadedMeshes.TryGetValue(style, out var cached) && cached != null) return cached;
+            var prefab = Resources.Load<GameObject>(path);
+            var mf = prefab != null ? prefab.GetComponentInChildren<MeshFilter>(true) : null;
+            Mesh mesh = mf != null ? mf.sharedMesh : Resources.Load<Mesh>(path);
+            if (mesh != null) LoadedMeshes[style] = mesh;
+            return mesh;
+        }
+
+        /// <summary>True for mannequin styles that need a procedural hair cap mesh.</summary>
         public static bool NeedsMesh(HairStyle style) => style == HairStyle.Curly || style == HairStyle.Tied;
 
+        /// <summary>True for styles that attach a 3D hair mesh (all non-Bald styles on Athlete).</summary>
+        public static bool NeedsMesh(HairStyle style, bool isAthlete) =>
+            isAthlete ? style != HairStyle.Bald : NeedsMesh(style);
+
         /// <summary>
-        /// Adds (or replaces) the hair cap under the model's head bone. Returns the renderer, or null when the style
-        /// is painted only or the model has no humanoid head bone.
+        /// Adds (or replaces) the hair mesh under the model's head bone. Returns the renderer, or null when the style
+        /// is Bald / painted-only or the model has no humanoid head bone.
         /// </summary>
         public static MeshRenderer Attach(GameObject model, HairStyle style, Color colour)
         {
@@ -50,20 +91,39 @@ namespace OpenFifa.Gameplay
                 if (Application.isPlaying) Object.Destroy(old.gameObject);
                 else Object.DestroyImmediate(old.gameObject);
             }
-            if (!NeedsMesh(style)) return null;
-            var material = GetMaterial(colour);
-            if (material == null) return null;
+
+            bool isAthlete = AthleteBody.IsAthlete(model);
+            if (!NeedsMesh(style, isAthlete)) return null;
+
+            Mesh mesh = isAthlete ? LoadHairMesh(style) : null;
+            bool usingBlenderHair = mesh != null;
+            Material material;
+            if (usingBlenderHair)
+            {
+                material = GetHairShaderMaterial(colour) ?? GetMaterial(colour);
+            }
+            else
+            {
+                mesh = GetMesh(style);
+                material = GetMaterial(colour);
+            }
+            if (mesh == null || material == null) return null;
 
             var go = new GameObject("HairCap");
             go.transform.SetParent(head, false);
-            if (AthleteBody.IsAthlete(model))
+            if (isAthlete && !usingBlenderHair)
             {
-                // Cap meshes are built in mannequin head-bone space: carry them onto the athlete head frame.
+                // Procedural fallback caps are built in mannequin head-bone space: carry them onto the athlete head frame.
                 AthleteBody.MannequinHeadToAthlete(out var p, out var r);
                 go.transform.localPosition = p;
                 go.transform.localRotation = r;
             }
-            go.AddComponent<MeshFilter>().sharedMesh = GetMesh(style);
+            else
+            {
+                go.transform.localPosition = Vector3.zero;
+                go.transform.localRotation = Quaternion.identity;
+            }
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = material;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
@@ -82,6 +142,36 @@ namespace OpenFifa.Gameplay
             foreach (var t in model.GetComponentsInChildren<Transform>(true))
                 if (t.name == "DEF-head" || t.name == "head" || t.name == "Head") return t;
             return null;
+        }
+
+        private static Material GetHairShaderMaterial(Color colour)
+        {
+            Color32 key = colour;
+            if (HairShaderMaterials.TryGetValue(key, out var cached) && cached != null) return cached;
+            if (!_hairTemplateLoaded)
+            {
+                _hairTemplateLoaded = true;
+                _hairMaterialTemplate = Resources.Load<Material>(KitShaderIds.HairMaterialResourcePath);
+            }
+            Material m = null;
+            if (_hairMaterialTemplate != null && JerseyRenderer.IsUsable(_hairMaterialTemplate.shader))
+            {
+                m = new Material(_hairMaterialTemplate);
+            }
+            else
+            {
+                var shader = Shader.Find("OpenFifa/Hair");
+                if (JerseyRenderer.IsUsable(shader)) m = new Material(shader);
+            }
+            if (m == null) return null;
+            m.name = "OpenFifaHair_" + ColorUtility.ToHtmlStringRGB(colour);
+            m.hideFlags = HideFlags.DontSave;
+            if (m.HasProperty(KitShaderIds.HairColor)) m.SetColor(KitShaderIds.HairColor, colour);
+            if (m.HasProperty(KitShaderIds.RootColor)) m.SetColor(KitShaderIds.RootColor, colour * 0.38f);
+            if (m.HasProperty(KitShaderIds.SpecColor2))
+                m.SetColor(KitShaderIds.SpecColor2, Color.Lerp(colour, new Color(0.85f, 0.75f, 0.65f, 1f), 0.35f));
+            HairShaderMaterials[key] = m;
+            return m;
         }
 
         private static Material GetMaterial(Color colour)

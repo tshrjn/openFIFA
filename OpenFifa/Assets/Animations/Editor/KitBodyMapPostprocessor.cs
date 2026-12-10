@@ -16,7 +16,7 @@ namespace OpenFifa.Editor
     /// </summary>
     public sealed class KitBodyMapPostprocessor : AssetPostprocessor
     {
-        public const uint Version = 22;
+        public const int Version = 23;
 
         /// <summary>Mesh UV channel holding (armT, legT, armWeight, legWeight).</summary>
         public const int LimbChannel = 2;
@@ -34,8 +34,11 @@ namespace OpenFifa.Editor
         /// </summary>
         public const string BodyMaterialPath = "Assets/Resources/Kits/OpenFifaKitBody.mat";
 
+        /// <summary>PBR eye shader material assigned to submesh slot 1 (M_Eyes) on Athlete models.</summary>
+        public const string EyeMaterialPath = "Assets/Resources/Kits/OpenFifaEye.mat";
+
         // HeadSculpt.Version is part of the importer version, so sculpt changes reimport the models.
-        public override uint GetVersion() => Version * 1000 + HeadSculpt.Version;
+        public override uint GetVersion() => (uint)Version * 1000u + HeadSculpt.Version;
 
         // After QuaterniusImportPostprocessor (default order 0).
         public override int GetPostprocessOrder() => 50;
@@ -47,9 +50,12 @@ namespace OpenFifa.Editor
             if (!IsOurs) return;
             var importer = assetImporter as ModelImporter;
             var human = importer != null ? importer.humanDescription.human : null;
+            bool isAthlete = assetPath.StartsWith(QuaterniusImportPostprocessor.AthleteRoot, StringComparison.Ordinal);
             context.DependsOnArtifact(BodyMaterialPath);
+            if (isAthlete) context.DependsOnArtifact(EyeMaterialPath);
             bool verbose = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OPENFIFA_KITBODY_DUMP"));
             var bodyMaterial = AssetDatabase.LoadAssetAtPath<Material>(BodyMaterialPath);
+            var eyeMaterial = isAthlete ? AssetDatabase.LoadAssetAtPath<Material>(EyeMaterialPath) : null;
             foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 // Head sculpt: calibrated on the UAL mannequin only. Before the bake (new head vertices get the body
@@ -61,7 +67,7 @@ namespace OpenFifa.Editor
                     string sculpt = HeadSculpt.Apply(smr, out sculpted);
                     if (verbose) Debug.Log($"[KitBodyMap] {assetPath} / {smr.name}: {sculpt}");
                 }
-                string result = Bake(root.transform, smr, human);
+                string result = Bake(root.transform, smr, human, isAthlete);
                 if (sculpted) // also when the bake skipped: the displaced head still needs its own normals
                 {
                     int n = HeadSculpt.RecomputeHeadNormals(smr);
@@ -73,14 +79,23 @@ namespace OpenFifa.Editor
                     && smr.sharedMesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord3))
                 {
                     var mats = new Material[Mathf.Max(1, smr.sharedMesh.subMeshCount)];
-                    for (int i = 0; i < mats.Length; i++) mats[i] = bodyMaterial;
+                    for (int i = 0; i < mats.Length; i++)
+                        mats[i] = (isAthlete && i == 1 && eyeMaterial != null) ? eyeMaterial : bodyMaterial;
                     smr.sharedMaterials = mats;
                 }
             }
         }
 
         /// <summary>Bakes one renderer's mesh in place. Returns a summary, or null when skipped.</summary>
-        public static string Bake(Transform root, SkinnedMeshRenderer smr, HumanBone[] human)
+        public static string Bake(Transform root, SkinnedMeshRenderer smr, HumanBone[] human) =>
+            Bake(root, smr, human, false);
+
+        /// <summary>
+        /// Bakes one renderer's mesh in place. When <paramref name="preserveHeadNormals"/> is true (or the mesh is an
+        /// Athlete LOD), head and eyeball vertices (kitY &gt; 0.05 or submesh index &gt;= 1) are excluded from the seam
+        /// normal weld so sculpted facial detail and eyeballs keep crisp normals.
+        /// </summary>
+        public static string Bake(Transform root, SkinnedMeshRenderer smr, HumanBone[] human, bool preserveHeadNormals)
         {
             var mesh = smr.sharedMesh;
             if (mesh == null || mesh.vertexCount == 0) return null;
@@ -192,9 +207,29 @@ namespace OpenFifa.Editor
             mesh.SetUVs(BodyChannel, uv3);
 
             // Smooth shading across the mannequin's segment and joint-ring seams (hard lines on sleeves/arms).
+            // On Athlete models, preserve MakeHuman's sculpted eyelids, nose, lips, ears, and eyeballs (kitY > 0.05 or submesh >= 1).
+            bool skipHeadWeld = preserveHeadNormals || mesh.name.StartsWith(AthleteHeadSpace.MeshPrefix, StringComparison.Ordinal);
             var meshNormals = mesh.normals;
             if (meshNormals != null && meshNormals.Length == verts.Length)
             {
+                bool[] skipWeld = null;
+                if (skipHeadWeld)
+                {
+                    skipWeld = new bool[verts.Length];
+                    for (int m = 1; m < mesh.subMeshCount; m++)
+                    {
+                        var indices = mesh.GetIndices(m);
+                        for (int k = 0; k < indices.Length; k++)
+                        {
+                            int vi = indices[k];
+                            if ((uint)vi < (uint)skipWeld.Length) skipWeld[vi] = true;
+                        }
+                    }
+                    for (int v = 0; v < verts.Length; v++)
+                    {
+                        if (body1[v * KitBodyMapBaker.Stride + 1] > 0.05f) skipWeld[v] = true;
+                    }
+                }
                 var flat = new float[verts.Length * 3];
                 for (int v = 0; v < verts.Length; v++)
                 {
@@ -202,7 +237,10 @@ namespace OpenFifa.Editor
                 }
                 var welded = KitNormalWelder.Weld(positions, flat, SeamWeldRadius);
                 for (int v = 0; v < verts.Length; v++)
+                {
+                    if (skipWeld != null && skipWeld[v]) continue;
                     meshNormals[v] = new Vector3(welded[v * 3], welded[v * 3 + 1], welded[v * 3 + 2]);
+                }
                 mesh.normals = meshNormals;
             }
 

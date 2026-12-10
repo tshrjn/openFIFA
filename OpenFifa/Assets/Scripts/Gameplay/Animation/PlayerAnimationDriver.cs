@@ -56,6 +56,8 @@ namespace OpenFifa.Gameplay
 
         [Header("IK")]
         [SerializeField] private bool enableContactIk = true;
+        [SerializeField] private bool enableFootLock = true;
+        [SerializeField] private bool enableInertializer = true;
         [SerializeField, Range(0f, 1f)] private float lookAtWeight = 0.8f;
         [SerializeField] private float ballRadius = ContactIkSolver.DefaultBallRadius;
         [Tooltip("Peak strike-foot IK weight of a running dribble touch (layered on locomotion). Below 1 keeps some of the run cycle in the leg.")]
@@ -106,15 +108,29 @@ namespace OpenFifa.Gameplay
 
         private ActionSyncPlan _plan;
         private int _planActionId;
+        private SkillMoveKind _planSkill;
         private bool _actionStarted;
         private bool _contactFired;
         private float _simTime;
+        private float _ikDt = 1f / 60f;
         private bool _hasLastTouchFoot;
         private bool _touchSideOverride;
         private ActionSide _lastTouchFoot;
         private float _lastTouchEnd = float.NegativeInfinity;
         private float _tickSeconds;
         private readonly GaitPhaseEstimator _gait = new GaitPhaseEstimator();
+        private BipedFootLock _footLock;
+        private FootLockConfig _footLockConfig = FootLockConfig.Default;
+
+        private AngleInertializer _yawInertializer = new AngleInertializer(0.10f);
+        private ScalarInertializer _leanFwdInertializer = new ScalarInertializer(0.11f);
+        private ScalarInertializer _leanRightInertializer = new ScalarInertializer(0.11f);
+        private Vec3Inertializer _warpInertializer = new Vec3Inertializer(0.09f);
+        private float _shownYaw, _prevShownYaw, _shownYawVel;
+        private float _shownLeanFwd, _prevShownLeanFwd, _shownLeanFwdVel;
+        private float _shownLeanRight, _prevShownLeanRight, _shownLeanRightVel;
+        private Vector3 _shownWarp, _prevShownWarp, _shownWarpVel;
+        private bool _hasShownPose;
 
         private Vector3 _prevVelocity;
         private Vector3 _acceleration;
@@ -238,6 +254,8 @@ namespace OpenFifa.Gameplay
         public bool FreezePose { get; set; }
         public ActionSyncPlan CurrentPlan => _plan;
         public bool IsActionActive => _plan != null;
+        public BipedFootLock FootLock => _footLock;
+        public FootLockConfig FootLockConfig { get => _footLockConfig; set => _footLockConfig = value; }
         /// <summary>True while a running dribble touch (IK layered on locomotion) is planned or playing.</summary>
         public bool IsLayeredActionActive => _plan != null && _plan.Profile.LayeredOnLocomotion;
         /// <summary>Last measured contact error (s): positive = the animation reached contact late.</summary>
@@ -292,6 +310,7 @@ namespace OpenFifa.Gameplay
             if (_source == null || animator == null) return;
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
+            _ikDt = Mathf.Min(dt, 0.1f);
 
             float rawTime = _source.SimTime;
             Vector3 rawPos = _source.Position;
@@ -347,7 +366,7 @@ namespace OpenFifa.Gameplay
             UpdateIdleVariety(dt, pos, vel);
             DriveLocomotion(dt, pos, vel, yaw, gaitStrafe, gaitForward);
             UpdateActionPlayback();
-            ApplyWarp();
+            ApplyWarp(dt, teleported);
         }
 
         /// <summary>Yaw (deg) the body is shown at: the sim facing, turned at a human rate (see BodyFacingSmoother).</summary>
@@ -374,6 +393,7 @@ namespace OpenFifa.Gameplay
                 _facing.Snap(simYaw);
                 _lean.Reset();
                 _yawRate = 0f;
+                if (teleported) _footLock.Reset();
                 return;
             }
             float target = simYaw;
@@ -449,6 +469,11 @@ namespace OpenFifa.Gameplay
         private void PollAction(Vector3 pos, Vector3 vel, float yaw)
         {
             PlayerAnimAction a = _source.CurrentAction;
+            if (_plan != null && _plan.Request.Kind == AnimActionKind.Shield && a.IsNone)
+            {
+                AbortAction();
+                return;
+            }
             bool layered = !a.IsNone && _planner.ProfileFor(a.Kind).LayeredOnLocomotion;
             var decision = ActionPlaybackPolicy.Decide(_plan, _planActionId, _actionStarted, a.IsNone, a.Id, a.ContactTime,
                 a.BallAtContact.ToSim(), layered, _simTime, _tickSeconds);
@@ -512,6 +537,7 @@ namespace OpenFifa.Gameplay
             EndAction();
             _plan = _planner.Plan(request);
             _planActionId = a.Id;
+            _planSkill = a.Skill;
             _actionStarted = false;
             _contactFired = false;
         }
@@ -524,12 +550,23 @@ namespace OpenFifa.Gameplay
             // Keep the foot of a touch and the side of a clip already playing (no mid-clip mirror flip).
             ActionSide side = layered || _actionStarted ? old.Request.Side : a.Side;
             ActionSyncPlan fresh = _planner.Plan(RequestFor(a, side, pos, vel, yaw));
+            _planSkill = a.Skill;
             if (_actionStarted && !layered)
             {
-                // Clip already playing: continue from the frame shown now at the rate that lands the new contact.
-                ActionTimingPlan timing = ActionPlaybackPolicy.Retime(old.Timing, fresh.Profile, _simTime, a.ContactTime);
-                fresh = new ActionSyncPlan(fresh.Request, fresh.Profile, timing, fresh.Warp, fresh.Ik, fresh.HasStridePlan, fresh.Stride);
-                animator.SetFloat(ActionRateHash, timing.PlaybackRate);
+                if (old.Request.Kind != fresh.Request.Kind)
+                {
+                    int state = ResolveActionStateHash(fresh.Request.Kind, _planSkill, out _);
+                    animator.SetFloat(ActionRateHash, fresh.Timing.PlaybackRate);
+                    if (animator.HasState(actionLayer, state))
+                        animator.CrossFadeInFixedTime(state, actionCrossFade, actionLayer, fresh.Timing.StartOffset);
+                }
+                else
+                {
+                    // Clip already playing: continue from the frame shown now at the rate that lands the new contact.
+                    ActionTimingPlan timing = ActionPlaybackPolicy.Retime(old.Timing, fresh.Profile, _simTime, a.ContactTime);
+                    fresh = new ActionSyncPlan(fresh.Request, fresh.Profile, timing, fresh.Warp, fresh.Ik, fresh.HasStridePlan, fresh.Stride);
+                    animator.SetFloat(ActionRateHash, timing.PlaybackRate);
+                }
             }
             _plan = fresh;
             // _actionStarted and _contactFired carry over: the same action is still playing.
@@ -611,8 +648,7 @@ namespace OpenFifa.Gameplay
             {
                 // Compensate for frame granularity: we may already be slightly past the planned start.
                 float clipOffset = timing.StartOffset + (_simTime - timing.StartTime) * timing.PlaybackRate;
-                string stateName = AnimStateNames.StateFor(_plan.Request.Kind);
-                int state = Animator.StringToHash(stateName);
+                int state = ResolveActionStateHash(_plan.Request.Kind, _planSkill, out string stateName);
                 animator.SetFloat(ActionRateHash, timing.PlaybackRate);
                 animator.SetBool(MirrorHash, _plan.Request.Side == ActionSide.Left);
                 if (animator.HasState(actionLayer, state))
@@ -620,11 +656,24 @@ namespace OpenFifa.Gameplay
                 else
                     Debug.LogWarning($"{name}: Animator has no state '{stateName}'", this);
                 _actionStarted = true;
+                TriggerInertializeEntry();
                 if (_backend != null && _backend.IsActive) _backend.SetActionOverride(true, _plan.Request.Kind);
                 ActionStarted?.Invoke(this, _plan);
             }
 
             if (_simTime > _plan.EndTime) EndAction();
+        }
+
+        private int ResolveActionStateHash(AnimActionKind kind, SkillMoveKind skill, out string stateName)
+        {
+            if (kind == AnimActionKind.SkillMove && skill != SkillMoveKind.None)
+            {
+                stateName = SimAnimActionTracker.SkillStateFor(skill);
+                int skillHash = Animator.StringToHash(stateName);
+                if (animator.HasState(actionLayer, skillHash)) return skillHash;
+            }
+            stateName = AnimStateNames.StateFor(kind);
+            return Animator.StringToHash(stateName);
         }
 
         /// <summary>
@@ -650,11 +699,39 @@ namespace OpenFifa.Gameplay
         private void EndAction()
         {
             if (_plan == null) return;
-            if (_actionStarted && !_plan.Profile.LayeredOnLocomotion && _backend != null && _backend.IsActive)
+            bool wasStarted = _actionStarted;
+            bool wasLayered = _plan.Profile.LayeredOnLocomotion;
+            if (wasStarted && !wasLayered && _backend != null && _backend.IsActive)
                 _backend.SetActionOverride(false, _plan.Request.Kind);
             _plan = null;
+            _planSkill = SkillMoveKind.None;
             _actionStarted = false;
-            ResetVisualRoot();
+            if (wasStarted && !wasLayered) TriggerInertializeExit();
+            else if (!enableInertializer) ResetVisualRoot();
+        }
+
+        private void TriggerInertializeEntry()
+        {
+            if (!enableInertializer || !_hasShownPose || _plan == null) return;
+            float targetYaw = AnimMath.WrapAngle(_facing.Yaw + _plan.Warp.YawAt(_simTime));
+            Vector3 targetWarp = _plan.Warp.TranslationAt(_simTime).ToUnity();
+            _yawInertializer.TransitionFromOutput(_shownYaw, _shownYawVel, targetYaw, 0f);
+            _leanFwdInertializer.TransitionFromOutput(_shownLeanFwd, _shownLeanFwdVel, _lean.ForwardDeg, 0f);
+            _leanRightInertializer.TransitionFromOutput(_shownLeanRight, _shownLeanRightVel, _lean.RightDeg, 0f);
+            _warpInertializer.TransitionFromOutput(_shownWarp.ToSim(), _shownWarpVel.ToSim(), targetWarp.ToSim(), SimVec3.Zero);
+        }
+
+        private void TriggerInertializeExit()
+        {
+            if (!enableInertializer || !_hasShownPose)
+            {
+                ResetVisualRoot();
+                return;
+            }
+            _yawInertializer.TransitionFromOutput(_shownYaw, _shownYawVel, _facing.Yaw, _facing.YawRate);
+            _leanFwdInertializer.TransitionFromOutput(_shownLeanFwd, _shownLeanFwdVel, _lean.ForwardDeg, 0f);
+            _leanRightInertializer.TransitionFromOutput(_shownLeanRight, _shownLeanRightVel, _lean.RightDeg, 0f);
+            _warpInertializer.TransitionFromOutput(_shownWarp.ToSim(), _shownWarpVel.ToSim(), SimVec3.Zero, SimVec3.Zero);
         }
 
         private void ResetVisualRoot()
@@ -674,22 +751,66 @@ namespace OpenFifa.Gameplay
             return Quaternion.Euler(0f, yawOffset, 0f) * Quaternion.Euler(_lean.ForwardDeg, 0f, -_lean.RightDeg);
         }
 
-        private void ApplyWarp()
+        private void ApplyWarp(float dt, bool teleported)
         {
+            float targetWarpYaw = _plan != null ? _plan.Warp.YawAt(_simTime) : 0f;
+            float targetYaw = AnimMath.WrapAngle(_facing.Yaw + targetWarpYaw);
+            float targetLeanFwd = _lean.ForwardDeg;
+            float targetLeanRight = _lean.RightDeg;
+            Vector3 targetWarp = _plan != null ? _plan.Warp.TranslationAt(_simTime).ToUnity() : Vector3.zero;
+
+            if (!_hasShownPose || teleported || Halted)
+            {
+                _yawInertializer.Reset();
+                _leanFwdInertializer.Reset();
+                _leanRightInertializer.Reset();
+                _warpInertializer.Reset();
+                _shownYaw = _prevShownYaw = targetYaw;
+                _shownLeanFwd = _prevShownLeanFwd = targetLeanFwd;
+                _shownLeanRight = _prevShownLeanRight = targetLeanRight;
+                _shownWarp = _prevShownWarp = targetWarp;
+                _shownYawVel = _shownLeanFwdVel = _shownLeanRightVel = 0f;
+                _shownWarpVel = Vector3.zero;
+                _hasShownPose = true;
+            }
+            else if (enableInertializer)
+            {
+                float yawHl = _plan != null ? 0.05f : 0.11f;
+                float warpHl = _plan != null ? 0.04f : 0.09f;
+                _shownYaw = _yawInertializer.Step(targetYaw, dt, yawHl);
+                _shownLeanFwd = _leanFwdInertializer.Step(targetLeanFwd, dt, 0.11f);
+                _shownLeanRight = _leanRightInertializer.Step(targetLeanRight, dt, 0.11f);
+                _shownWarp = _warpInertializer.Step(targetWarp.ToSim(), dt, warpHl).ToUnity();
+                if (dt > 1e-4f)
+                {
+                    _shownYawVel = AnimMath.DeltaAngle(_prevShownYaw, _shownYaw) / dt;
+                    _shownLeanFwdVel = (_shownLeanFwd - _prevShownLeanFwd) / dt;
+                    _shownLeanRightVel = (_shownLeanRight - _prevShownLeanRight) / dt;
+                    _shownWarpVel = (_shownWarp - _prevShownWarp) / dt;
+                }
+                _prevShownYaw = _shownYaw;
+                _prevShownLeanFwd = _shownLeanFwd;
+                _prevShownLeanRight = _shownLeanRight;
+                _prevShownWarp = _shownWarp;
+            }
+            else
+            {
+                _shownYaw = targetYaw;
+                _shownLeanFwd = targetLeanFwd;
+                _shownLeanRight = targetLeanRight;
+                _shownWarp = targetWarp;
+            }
+
             if (visualRoot == null || visualRoot == transform)
             {
                 // No separate visual: show the smoothed facing on the root itself.
-                if (followSimTransform) transform.rotation = Quaternion.Euler(0f, _facing.Yaw, 0f);
+                if (followSimTransform) transform.rotation = Quaternion.Euler(0f, _shownYaw, 0f);
                 return;
             }
-            if (_plan == null)
-            {
-                ResetVisualRoot();
-                return;
-            }
-            Vector3 worldOffset = _plan.Warp.TranslationAt(_simTime).ToUnity();
-            visualRoot.localPosition = transform.InverseTransformVector(worldOffset);
-            visualRoot.localRotation = BodyRotation(_plan.Warp.YawAt(_simTime));
+
+            visualRoot.localPosition = transform.InverseTransformVector(_shownWarp);
+            float yawOffset = AnimMath.DeltaAngle(_simYaw, _shownYaw);
+            visualRoot.localRotation = Quaternion.Euler(0f, yawOffset, 0f) * Quaternion.Euler(_shownLeanFwd, 0f, -_shownLeanRight);
         }
 
         /// <summary>Called by <see cref="PlayerAnimatorHooks"/> on the clip's contact frame.</summary>
@@ -809,6 +930,9 @@ namespace OpenFifa.Gameplay
             animator.SetLookAtWeight(0f);
             _actionLookAt = false;
 
+            bool contactLeftFoot = false;
+            bool contactRightFoot = false;
+
             if (enableContactIk && _plan != null && _actionStarted)
             {
                 ContactIkTargets ik = _plan.Ik;
@@ -821,10 +945,20 @@ namespace OpenFifa.Gameplay
                 float vr = VisualBallRadius;
                 bool foot = ik.StrikeEffector == ContactEffector.LeftFoot || ik.StrikeEffector == ContactEffector.RightFoot;
                 SimVec3 strike = foot ? VisualBallContact.StrikeTarget(ik.StrikeTarget, simBall, ballRadius, vr) : ik.StrikeTarget;
-                if (ws > 0f) ApplyEffector(ik.StrikeEffector, strike.ToUnity(), ws);
+                if (ws > 0f)
+                {
+                    ApplyEffector(ik.StrikeEffector, strike.ToUnity(), ws);
+                    if (ik.StrikeEffector == ContactEffector.LeftFoot) contactLeftFoot = true;
+                    else if (ik.StrikeEffector == ContactEffector.RightFoot) contactRightFoot = true;
+                }
                 float wp = ik.PlantWeightAt(_simTime);
                 SimVec3 plant = VisualBallContact.PlantTarget(ik.PlantTarget, simBall, ballRadius, vr);
-                if (wp > 0f) ApplyEffector(ik.PlantEffector, plant.ToUnity(), wp);
+                if (wp > 0f)
+                {
+                    ApplyEffector(ik.PlantEffector, plant.ToUnity(), wp);
+                    if (ik.PlantEffector == ContactEffector.LeftFoot) contactLeftFoot = true;
+                    else if (ik.PlantEffector == ContactEffector.RightFoot) contactRightFoot = true;
+                }
                 if (_plan.Request.Kind != AnimActionKind.Header && ws > 0f)
                 {
                     animator.SetLookAtWeight(ws * lookAtWeight * (layered ? dribbleTouchLookAtScale : 1f), 0.2f, 0.9f, 0f, 0.5f);
@@ -832,6 +966,8 @@ namespace OpenFifa.Gameplay
                     _actionLookAt = true;
                 }
             }
+
+            ApplyFootLock(contactLeftFoot, contactRightFoot);
 
             // Idle/slow look-around: the head follows the ball in saccades (IdleVariety), when no action owns the head.
             if (!_actionLookAt && _idle != null && !Halted && _idle.LookWeight > 0.01f &&
@@ -853,6 +989,58 @@ namespace OpenFifa.Gameplay
             }
 
             IkPass?.Invoke(animator, layerIndex);
+        }
+
+        private void ApplyFootLock(bool contactLeftFoot, bool contactRightFoot)
+        {
+            if (!enableFootLock || !animator.isHuman) return;
+            if (Halted || (_backend != null && _backend.IsActive))
+            {
+                _footLock.Reset();
+                return;
+            }
+
+            bool fullBodyAction = _plan != null && !_plan.Profile.LayeredOnLocomotion && _actionStarted;
+            bool extL = _extIkWeight[(int)AvatarIKGoal.LeftFoot] > 0f;
+            bool extR = _extIkWeight[(int)AvatarIKGoal.RightFoot] > 0f;
+            bool allowL = !fullBodyAction && !contactLeftFoot && !extL;
+            bool allowR = !fullBodyAction && !contactRightFoot && !extR;
+
+            Vector3 animL = animator.GetIKPosition(AvatarIKGoal.LeftFoot);
+            Vector3 animR = animator.GetIKPosition(AvatarIKGoal.RightFoot);
+            float groundY = transform.position.y;
+            bool lockL = false, lockR = false;
+
+            if (!fullBodyAction && useLocomotionPhase && _gait.Valid && !animator.IsInTransition(0))
+            {
+                AnimatorStateInfo st = animator.GetCurrentAnimatorStateInfo(0);
+                if (st.shortNameHash == LocomotionHash)
+                {
+                    float phase = DribbleTouchSolver.Wrap01(st.normalizedTime);
+                    float maxH = _footLockConfig.AnkleHeight + 0.14f;
+                    lockL = allowL && DribbleTouchSolver.IsPlanted(ActionSide.Left, phase, rightFootStrikePhase, stanceFraction) && (animL.y - groundY <= maxH);
+                    lockR = allowR && DribbleTouchSolver.IsPlanted(ActionSide.Right, phase, rightFootStrikePhase, stanceFraction) && (animR.y - groundY <= maxH);
+                }
+            }
+            else if (!fullBodyAction)
+            {
+                float speed = _prevVelocity.magnitude;
+                bool turningInPlace = speed < _gaitSolver.IdleSpeed && Mathf.Abs(_facing.YawRate) > turnInPlaceStepRate;
+                if (!turningInPlace)
+                {
+                    float maxH = _footLockConfig.AnkleHeight + 0.06f;
+                    if (allowL && animL.y - groundY <= maxH && (animL.y <= animR.y + 0.01f || speed < _gaitSolver.IdleSpeed))
+                        lockL = true;
+                    if (allowR && animR.y - groundY <= maxH && (animR.y <= animL.y + 0.01f || speed < _gaitSolver.IdleSpeed))
+                        lockR = true;
+                }
+            }
+
+            SimVec3 rootPos = transform.position.ToSim();
+            SimVec3 targetL = _footLock.UpdateFoot(ActionSide.Left, lockL, animL.ToSim(), rootPos, groundY, _ikDt, _footLockConfig, out float wL);
+            SimVec3 targetR = _footLock.UpdateFoot(ActionSide.Right, lockR, animR.ToSim(), rootPos, groundY, _ikDt, _footLockConfig, out float wR);
+            if (allowL && wL > 0.001f) SetGoal(AvatarIKGoal.LeftFoot, targetL.ToUnity(), wL);
+            if (allowR && wR > 0.001f) SetGoal(AvatarIKGoal.RightFoot, targetR.ToUnity(), wR);
         }
 
         private void ApplyEffector(ContactEffector effector, Vector3 target, float weight)
