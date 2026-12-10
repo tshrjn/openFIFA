@@ -40,7 +40,7 @@ namespace OpenFifa.Gameplay
         private readonly List<Renderer> _nearOccluders = new List<Renderer>();
         public float Excitement => _target;
 
-        private Material _structure, _lamp, _halo, _coneMat, _flagMat, _flashMat;
+        private Material _structure, _roofMat, _lamp, _halo, _coneMat, _flagMat, _flashMat;
         private readonly Material[] _crowd = new Material[CrowdVariation.PhaseGroups];
         private readonly Material[] _led = new Material[LedBoardSchedule.PhaseGroups];
         private float _goalStart = -1000f;
@@ -147,8 +147,8 @@ namespace OpenFifa.Gameplay
                     : new Color(1.0f, 0.93f, 0.80f);
             }
 
-            // LED brightness pops slightly more at dusk/night
-            float ledBoost = timeOfDay == StadiumTimeOfDay.Daylight ? 1.25f : (timeOfDay == StadiumTimeOfDay.Dusk ? 1.45f : 1.65f);
+            // LED brightness pops cleanly against Daylight, Dusk & Night stadium contrast
+            float ledBoost = timeOfDay == StadiumTimeOfDay.Daylight ? 1.40f : (timeOfDay == StadiumTimeOfDay.Dusk ? 1.65f : 1.95f);
             for (int g = 0; g < _led.Length; g++)
                 if (_led[g] != null) SetMap(_led[g], _ledTex, new Color(ledBoost, ledBoost, ledBoost));
         }
@@ -244,7 +244,7 @@ namespace OpenFifa.Gameplay
         private void OnDestroy()
         {
             foreach (var m in _meshes) if (m != null) Destroy(m);
-            foreach (var o in new Object[] { _structure, _lamp, _halo, _coneMat, _flagMat, _flashMat, _palette, _crowdTex, _ledTex, _haloTex, _beamTex, _flashTex, _flagsTex })
+            foreach (var o in new Object[] { _structure, _roofMat, _lamp, _halo, _coneMat, _flagMat, _flashMat, _palette, _crowdTex, _ledTex, _haloTex, _beamTex, _flashTex, _flagsTex })
                 if (o != null) Destroy(o);
             foreach (var m in _crowd) if (m != null) Destroy(m);
             foreach (var m in _led) if (m != null) Destroy(m);
@@ -267,16 +267,26 @@ namespace OpenFifa.Gameplay
             if (m.HasProperty(ColorId)) m.SetColor(ColorId, c);
         }
 
-        private static Material Lit(string name, Texture t, float smoothness)
+        private static Material Lit(string name, Texture t, float smoothness, float metallic = 0f, bool matte = true)
         {
             var m = new Material(LitShader()) { name = name };
             SetMap(m, t, Color.white);
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
-            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
-            if (m.HasProperty("_SpecularHighlights")) m.SetFloat("_SpecularHighlights", 0f);
-            if (m.HasProperty("_EnvironmentReflections")) m.SetFloat("_EnvironmentReflections", 0f);
-            m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
-            m.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (matte)
+            {
+                if (m.HasProperty("_SpecularHighlights")) m.SetFloat("_SpecularHighlights", 0f);
+                if (m.HasProperty("_EnvironmentReflections")) m.SetFloat("_EnvironmentReflections", 0f);
+                m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                m.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            }
+            else
+            {
+                if (m.HasProperty("_SpecularHighlights")) m.SetFloat("_SpecularHighlights", 1f);
+                if (m.HasProperty("_EnvironmentReflections")) m.SetFloat("_EnvironmentReflections", 1f);
+                m.DisableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                m.DisableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            }
             return m;
         }
 
@@ -336,9 +346,10 @@ namespace OpenFifa.Gameplay
             _flagsTex = StadiumTextures.NewCrowdFlagsAtlas();
             SetTeamColours(home, away);
 
-            _structure = Lit("Stadium Structure", _palette, 0.15f);
-            for (int g = 0; g < _crowd.Length; g++) _crowd[g] = Lit("Stadium Crowd " + g, _crowdTex, 0f);
-            for (int g = 0; g < _led.Length; g++) _led[g] = Unlit("Stadium LED " + g, _ledTex, new Color(1.25f, 1.25f, 1.25f));
+            _structure = Lit("Stadium Structure", _palette, 0.24f, metallic: 0.08f, matte: false);
+            _roofMat = Lit("Stadium Roof", _palette, 0.38f, metallic: 0.22f, matte: false);
+            for (int g = 0; g < _crowd.Length; g++) _crowd[g] = Lit("Stadium Crowd " + g, _crowdTex, 0f, matte: true);
+            for (int g = 0; g < _led.Length; g++) _led[g] = Unlit("Stadium LED " + g, _ledTex, new Color(1.40f, 1.40f, 1.40f));
             _lamp = Unlit("Stadium Lamps", Texture2D.whiteTexture, new Color(5f, 4.85f, 4.4f));
             _halo = Additive("Stadium Halo", _haloTex, new Color(0.85f, 0.82f, 0.75f, 1f));
             _coneMat = Additive("Stadium Volumetric Cones", _beamTex, new Color(0.85f, 0.92f, 1f, 0.75f));
@@ -362,7 +373,7 @@ namespace OpenFifa.Gameplay
             BuildCrowdFlags();
             BuildFlashbulbs();
 
-            Emit("Roofs", ShadowCastingMode.Off, true, (_roof, _structure));
+            Emit("Roofs", ShadowCastingMode.Off, true, (_roof, _roofMat));
             Emit("Stadium Misc", ShadowCastingMode.Off, true, (_misc, _structure));
             for (int i = 0; i < _nearParts.Count; i++)
             {

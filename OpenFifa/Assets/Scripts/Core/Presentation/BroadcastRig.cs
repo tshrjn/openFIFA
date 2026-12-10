@@ -24,6 +24,16 @@ namespace OpenFifa.Core
         /// <summary>Vertical field of view (deg): players ~42 px tall at 720p in mid-pitch.</summary>
         public const float DefaultFov = 27f;
 
+        /// <summary>EA FC 26 Tele Broadcast preset constants (~79.8 px player height at 720p / ~11.1% frame height).</summary>
+        public const float EaTeleHeight = 18.0f;
+        public const float EaTeleNearSetback = 23.0f;
+        public const float EaTeleFarSetback = 10.0f;
+        public const float EaTeleFov = 17.5f;
+        public const float EaTeleMinPitchDegrees = 16.0f;
+        public const float EaTeleMaxPitchDegrees = 32.5f;
+        public const float EaTeleMaxYawDegrees = 27.0f;
+        public const float EaTeleBallScreenFromTop = 0.56f;
+
         /// <summary>
         /// Camera depth behind the near (+X) touchline for a framed point at <paramref name="focusX"/>: linear from
         /// <paramref name="farSetback"/> (focus on the far touchline, -halfWidth) to <paramref name="nearSetback"/>
@@ -39,12 +49,20 @@ namespace OpenFifa.Core
 
         /// <summary>
         /// Tilt (degrees below the horizon) that puts a ground point <paramref name="horizontalDistance"/> away at
-        /// <paramref name="fromTop"/> down the frame, clamped to the broadcast range.
+        /// <paramref name="fromTop"/> down the frame, clamped to [<see cref="MinPitchDegrees"/>, <see cref="MaxPitchDegrees"/>].
         /// </summary>
-        public static float PitchDegrees(float height, float horizontalDistance, float verticalFovDegrees, float fromTop)
+        public static float PitchDegrees(float height, float horizontalDistance, float verticalFovDegrees, float fromTop) =>
+            PitchDegrees(height, horizontalDistance, verticalFovDegrees, fromTop, MinPitchDegrees, MaxPitchDegrees);
+
+        /// <summary>
+        /// Tilt (degrees below the horizon) that puts a ground point <paramref name="horizontalDistance"/> away at
+        /// <paramref name="fromTop"/> down the frame, clamped to [<paramref name="minPitchDegrees"/>, <paramref name="maxPitchDegrees"/>].
+        /// </summary>
+        public static float PitchDegrees(float height, float horizontalDistance, float verticalFovDegrees, float fromTop,
+            float minPitchDegrees, float maxPitchDegrees)
         {
             float pitch = RawPitchDegrees(height, horizontalDistance, verticalFovDegrees, fromTop);
-            return pitch < MinPitchDegrees ? MinPitchDegrees : (pitch > MaxPitchDegrees ? MaxPitchDegrees : pitch);
+            return pitch < minPitchDegrees ? minPitchDegrees : (pitch > maxPitchDegrees ? maxPitchDegrees : pitch);
         }
 
         /// <summary>
@@ -92,6 +110,20 @@ namespace OpenFifa.Core
             float nearSetback, float farSetback, float verticalFovDegrees, float fromTop, float maxYawDegrees,
             out float camX, out float camY, out float camZ, out float yawDegrees, out float pitchDegrees)
         {
+            Pose(focusX, focusZ, halfWidth, halfLength, height, nearSetback, farSetback, verticalFovDegrees, fromTop,
+                maxYawDegrees, MinPitchDegrees, MaxPitchDegrees,
+                out camX, out camY, out camZ, out yawDegrees, out pitchDegrees);
+        }
+
+        /// <summary>
+        /// Full broadcast pose with explicit downward tilt clamp bounds
+        /// [<paramref name="minPitchDegrees"/>, <paramref name="maxPitchDegrees"/>].
+        /// </summary>
+        public static void Pose(float focusX, float focusZ, float halfWidth, float halfLength, float height,
+            float nearSetback, float farSetback, float verticalFovDegrees, float fromTop, float maxYawDegrees,
+            float minPitchDegrees, float maxPitchDegrees,
+            out float camX, out float camY, out float camZ, out float yawDegrees, out float pitchDegrees)
+        {
             camX = halfWidth + Setback(focusX, halfWidth, nearSetback, farSetback);
             camY = height;
             float zLimit = Math.Max(0f, halfLength - GantryEndInset);
@@ -100,7 +132,7 @@ namespace OpenFifa.Core
             // Unity yaw = atan2(forward.x, forward.z); the horizontal forward is (-across, dz).
             yawDegrees = (float)(Math.Atan2(-across, dz) * 180.0 / Math.PI);
             float horizontal = (float)Math.Sqrt(across * across + dz * dz);
-            pitchDegrees = PitchDegrees(height, horizontal, verticalFovDegrees, fromTop);
+            pitchDegrees = PitchDegrees(height, horizontal, verticalFovDegrees, fromTop, minPitchDegrees, maxPitchDegrees);
         }
 
         /// <summary>

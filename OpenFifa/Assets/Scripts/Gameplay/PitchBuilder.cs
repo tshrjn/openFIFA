@@ -14,6 +14,9 @@ namespace OpenFifa.Gameplay
 
         private PitchConfigData _config;
         private Material _lineMaterial;
+        private Material _spotMaterial;
+        private Texture2D _lineTexture;
+        private Texture2D _spotTexture;
 
         /// <summary>Grass beyond the touch and goal lines (m). 0 keeps the surface exactly the size of the pitch.</summary>
         public float RunOffMetres { get; set; }
@@ -36,7 +39,7 @@ namespace OpenFifa.Gameplay
         private CornerFlagAnimator _cornerFlagAnimator;
 
         /// <summary>Height of the line strips above the pitch origin; the surface cube's top is at 0.05.</summary>
-        private const float LineY = 0.065f;
+        private const float LineY = 0.056f;
         private const float SurfaceTopY = 0.05f;
 
         private void Awake()
@@ -253,7 +256,7 @@ namespace OpenFifa.Gameplay
                 pts[i] = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
             }
             AddFlatLine(centerCircle, pts, true);
-            var mat = LineMaterial;
+            var mat = SpotMaterial;
 
             // Center spot
             var centerSpot = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -431,7 +434,7 @@ namespace OpenFifa.Gameplay
             spot.transform.localPosition = position;
             spot.transform.localScale = new Vector3(0.25f, 0.01f, 0.25f);
             var mr = spot.GetComponent<MeshRenderer>();
-            mr.sharedMaterial = LineMaterial;
+            mr.sharedMaterial = SpotMaterial;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = true;
 
@@ -505,19 +508,130 @@ namespace OpenFifa.Gameplay
             AddFlatLine(line, new[] { a, -a }, false, width);
         }
 
-        /// <summary>Shared lit white material: the strips face up, so they take the same light (and shadows) as the grass.</summary>
+        /// <summary>Shared lit chalk-painted line material with organic width feathering and chalk grain.</summary>
         private Material LineMaterial
         {
             get
             {
                 if (_lineMaterial == null)
                 {
-                    _lineMaterial = CreateColorMaterial(new Color(0.96f, 0.96f, 0.94f));
-                    if (_lineMaterial.HasProperty("_Smoothness")) _lineMaterial.SetFloat("_Smoothness", 0.1f);
+                    var chalk = new Color(241f / 255f, 243f / 255f, 236f / 255f, 1f);
+                    _lineMaterial = CreateColorMaterial(chalk);
                     _lineMaterial.name = "PitchLines";
+                    ConfigureChalkMaterial(_lineMaterial, ref _lineTexture, featherEdges: true);
                 }
                 return _lineMaterial;
             }
+        }
+
+        /// <summary>Shared lit chalk-painted material for circular pitch spots (opaque, no strip-edge fade).</summary>
+        private Material SpotMaterial
+        {
+            get
+            {
+                if (_spotMaterial == null)
+                {
+                    var chalk = new Color(241f / 255f, 243f / 255f, 236f / 255f, 1f);
+                    _spotMaterial = CreateColorMaterial(chalk);
+                    _spotMaterial.name = "PitchSpots";
+                    ConfigureChalkMaterial(_spotMaterial, ref _spotTexture, featherEdges: false);
+                }
+                return _spotMaterial;
+            }
+        }
+
+        private static void ConfigureChalkMaterial(Material mat, ref Texture2D tex, bool featherEdges)
+        {
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", new Color(241f / 255f, 243f / 255f, 236f / 255f, 1f));
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.05f);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+            if (mat.HasProperty("_SpecularHighlights")) mat.SetFloat("_SpecularHighlights", 0f);
+            mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+
+            if (tex == null)
+                tex = BuildChalkTexture(featherEdges);
+
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+
+            if (featherEdges && mat.HasProperty("_Surface"))
+            {
+                mat.SetFloat("_Surface", 1f);
+                mat.SetFloat("_Blend", 0f);
+                mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                mat.SetFloat("_ZWrite", 0f);
+                mat.SetOverrideTag("RenderType", "Transparent");
+                mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent - 50;
+            }
+        }
+
+        private static Texture2D BuildChalkTexture(bool featherEdges)
+        {
+            const int w = 128, h = 32;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true)
+            {
+                name = featherEdges ? "PitchLineChalk" : "PitchSpotChalk",
+                wrapModeU = TextureWrapMode.Repeat,
+                wrapModeV = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                anisoLevel = 4,
+            };
+            var px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = (y + 0.5f) / h;
+                float edgeDist = Mathf.Min(v, 1f - v);
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (x + 0.5f) / w;
+                    // Seamless periodic grain along u (period 1) + fine grass-blade speckle
+                    float wave = Mathf.Sin(u * Mathf.PI * 6f + v * 4.2f) * 0.5f
+                               + Mathf.Cos(u * Mathf.PI * 14f - v * 9.5f) * 0.5f;
+                    uint hsh = (uint)(x * 73856093 ^ y * 19349663 ^ 0x51A7u);
+                    hsh ^= hsh >> 13;
+                    hsh *= 0x5bd1e995u;
+                    hsh ^= hsh >> 15;
+                    float grain = (hsh & 0xFFFF) / 65535f;
+                    float bladeBreak = (((hsh >> 16) & 0xFF) / 255f);
+
+                    float chalkVal = Mathf.Clamp01(0.92f + 0.06f * (grain - 0.5f) + 0.03f * wave);
+                    float alpha = 1f;
+                    float grassTint = 0f;
+                    if (featherEdges)
+                    {
+                        float featherSpan = 0.13f + 0.04f * grain;
+                        float edge = Mathf.SmoothStep(0.01f, featherSpan, edgeDist);
+                        // Slight grass-blade porosity inside paint and feathered outer edges
+                        float pore = bladeBreak > 0.90f ? 0.84f : 1f;
+                        alpha = Mathf.Clamp01(edge * (0.93f + 0.07f * grain) * pore);
+                        grassTint = (1f - edge) * 0.35f;
+                    }
+                    float r = Mathf.Lerp(chalkVal, 0.36f, grassTint);
+                    float g = Mathf.Lerp(chalkVal, 0.56f, grassTint);
+                    float b = Mathf.Lerp(chalkVal * 0.99f, 0.28f, grassTint);
+                    px[y * w + x] = new Color(r, g, b, alpha);
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply(true, true);
+            return tex;
+        }
+
+        private void OnDestroy()
+        {
+            if (_lineMaterial != null) DestroySafe(_lineMaterial);
+            if (_spotMaterial != null) DestroySafe(_spotMaterial);
+            if (_lineTexture != null) DestroySafe(_lineTexture);
+            if (_spotTexture != null) DestroySafe(_spotTexture);
+        }
+
+        private static void DestroySafe(Object o)
+        {
+            if (o == null) return;
+            if (Application.isPlaying) Destroy(o);
+            else DestroyImmediate(o);
         }
 
         /// <summary>

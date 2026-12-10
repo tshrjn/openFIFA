@@ -62,22 +62,22 @@ namespace OpenFifa.Gameplay
         public static void FillPalette(Texture2D tex, Color home, Color away)
         {
             var cells = new Color[PaletteCells * PaletteCells];
-            cells[(int)StadiumCell.Concrete] = new Color(0.56f, 0.56f, 0.55f);
-            cells[(int)StadiumCell.ConcreteDark] = new Color(0.26f, 0.27f, 0.29f);
-            cells[(int)StadiumCell.Tread] = new Color(0.42f, 0.42f, 0.43f);
-            cells[(int)StadiumCell.Roof] = new Color(0.62f, 0.64f, 0.67f);
-            cells[(int)StadiumCell.RoofUnder] = new Color(0.86f, 0.87f, 0.88f);
-            cells[(int)StadiumCell.Fascia] = Shade(home, 0.85f);
-            cells[(int)StadiumCell.FasciaAway] = Shade(away, 0.85f);
-            cells[(int)StadiumCell.Steel] = new Color(0.38f, 0.4f, 0.43f);
-            cells[(int)StadiumCell.Glass] = new Color(0.64f, 0.72f, 0.78f);
-            cells[(int)StadiumCell.Tunnel] = new Color(0.06f, 0.065f, 0.08f);
-            cells[(int)StadiumCell.Apron] = new Color(0.16f, 0.27f, 0.15f);
-            cells[(int)StadiumCell.BoardBack] = new Color(0.16f, 0.17f, 0.19f);
-            cells[(int)StadiumCell.Bench] = Color.Lerp(Shade(home, 0.72f), new Color(0.28f, 0.30f, 0.34f), 0.32f);
-            cells[(int)StadiumCell.White] = new Color(0.9f, 0.9f, 0.9f);
-            cells[(int)StadiumCell.Wall] = new Color(0.2f, 0.21f, 0.24f);
-            cells[(int)StadiumCell.LampFrame] = new Color(0.12f, 0.12f, 0.13f);
+            cells[(int)StadiumCell.Concrete] = new Color(0.54f, 0.55f, 0.56f);
+            cells[(int)StadiumCell.ConcreteDark] = new Color(0.17f, 0.19f, 0.23f);
+            cells[(int)StadiumCell.Tread] = new Color(0.39f, 0.40f, 0.42f);
+            cells[(int)StadiumCell.Roof] = new Color(0.60f, 0.63f, 0.68f);
+            cells[(int)StadiumCell.RoofUnder] = new Color(0.84f, 0.86f, 0.89f);
+            cells[(int)StadiumCell.Fascia] = Color.Lerp(Shade(home, 0.72f), new Color(0.08f, 0.11f, 0.18f), 0.42f);
+            cells[(int)StadiumCell.FasciaAway] = Color.Lerp(Shade(away, 0.72f), new Color(0.08f, 0.11f, 0.18f), 0.42f);
+            cells[(int)StadiumCell.Steel] = new Color(0.42f, 0.45f, 0.50f);
+            cells[(int)StadiumCell.Glass] = new Color(0.56f, 0.68f, 0.78f);
+            cells[(int)StadiumCell.Tunnel] = new Color(0.05f, 0.055f, 0.07f);
+            cells[(int)StadiumCell.Apron] = new Color(0.13f, 0.23f, 0.13f);
+            cells[(int)StadiumCell.BoardBack] = new Color(0.11f, 0.12f, 0.15f);
+            cells[(int)StadiumCell.Bench] = Color.Lerp(Shade(home, 0.72f), new Color(0.24f, 0.27f, 0.32f), 0.34f);
+            cells[(int)StadiumCell.White] = new Color(0.91f, 0.91f, 0.92f);
+            cells[(int)StadiumCell.Wall] = new Color(0.11f, 0.13f, 0.18f);
+            cells[(int)StadiumCell.LampFrame] = new Color(0.10f, 0.11f, 0.13f);
             int n = PaletteCells * PaletteCellPx;
             var px = new Color32[n * n];
             for (int y = 0; y < n; y++)
@@ -135,8 +135,8 @@ namespace OpenFifa.Gameplay
         public static Color[] CrowdPixels(int w, int h, Color home, Color away, uint seed)
         {
             var px = new Color[w * h];
-            var bg = new Color(0.1f, 0.105f, 0.12f);
-            var seat = Color.Lerp(Shade(home, 0.5f), new Color(0.22f, 0.23f, 0.26f), 0.5f);
+            var bg = new Color(0.075f, 0.082f, 0.098f);
+            var seat = Color.Lerp(Shade(home, 0.44f), new Color(0.13f, 0.15f, 0.21f), 0.58f);
             for (int i = 0; i < px.Length; i++) px[i] = bg;
 
             for (int band = 0; band < StadiumCrowd.BandCount; band++)
@@ -151,16 +151,17 @@ namespace OpenFifa.Gameplay
                         r2 = StadiumCrowd.Unit(StadiumCrowd.Hash(hsh + 2)), r3 = StadiumCrowd.Unit(StadiumCrowd.Hash(hsh + 3)),
                         r4 = StadiumCrowd.Unit(StadiumCrowd.Hash(hsh + 4)), r5 = StadiumCrowd.Unit(StadiumCrowd.Hash(hsh + 5));
                     int cx = s * CrowdSeatPx + CrowdSeatPx / 2;
-                    // Seat back with bevelled rim (shows on empty seats and between spectators).
-                    FillRect(px, w, h, cx - 13, y0 + 8, cx + 13, y0 + 31, seat * 0.72f, seat * 1.05f, 3f);
-                    FillRect(px, w, h, cx - 11, y0 + 28, cx + 11, y0 + 31, seat * 1.15f, seat * 1.25f, 1f);
+                    // Seat back with crisp bevelled rim & under-rim shadow recess (shows on empty seats and between spectators).
+                    FillRect(px, w, h, cx - 13, y0 + 8, cx + 13, y0 + 31, seat * 0.66f, seat * 1.04f, 3f);
+                    FillRect(px, w, h, cx - 12, y0 + 26, cx + 12, y0 + 28, seat * 0.55f, seat * 0.62f, 0f);
+                    FillRect(px, w, h, cx - 12, y0 + 28, cx + 12, y0 + 31, seat * 1.26f, seat * 1.44f, 1f);
                     int kind = StadiumCrowd.SeatKind(band, s, vs);
                     if (kind < 0) continue;
 
                     Color baseClub = kind == 0 ? home : away;
                     Color shirt = kind < 2 ? baseClub : NeutralShirts[(int)(r0 * NeutralShirts.Length) % NeutralShirts.Length];
-                    shirt = Shade(shirt, 0.85f + 0.3f * r1);
-                    Color accent = shirt.grayscale > 0.6f ? new Color(0.14f, 0.16f, 0.2f) : new Color(0.95f, 0.95f, 0.96f);
+                    shirt = Shade(shirt, 0.80f + 0.34f * r1);
+                    Color accent = shirt.grayscale > 0.6f ? new Color(0.12f, 0.14f, 0.18f) : new Color(0.96f, 0.96f, 0.97f);
                     int jx = cx + (int)((r2 - 0.5f) * 4f);
                     int halfW = 11 + (int)(r3 * 3f);
                     int shoulder = y0 + CrowdVariation.ShoulderBasePx + Mathf.Min(CrowdVariation.ShoulderJitterPx, (int)(r4 * 4f));
@@ -183,7 +184,7 @@ namespace OpenFifa.Gameplay
                     }
 
                     // Torso: shaded jersey with club pattern variety (stripes, sash, hoop, jacket over shirt)
-                    FillRect(px, w, h, jx - halfW, y0 + 6, jx + halfW, shoulder, shirt * 0.72f, shirt * 1.04f, 5f);
+                    FillRect(px, w, h, jx - halfW, y0 + 6, jx + halfW, shoulder, shirt * 0.64f, shirt * 1.07f, 5f);
                     if (kind < 2)
                     {
                         int style = (int)(r3 * 5f);
@@ -280,13 +281,13 @@ namespace OpenFifa.Gameplay
 
             Color[] bgs =
             {
-                Shade(home, 0.82f), new Color(0.02f, 0.03f, 0.08f), new Color(0.93f, 0.93f, 0.94f), Shade(away, 0.78f),
-                new Color(0.02f, 0.25f, 0.30f), new Color(0.03f, 0.03f, 0.05f), new Color(0.96f, 0.76f, 0.06f), homeDark,
+                Shade(home, 0.78f), new Color(0.02f, 0.03f, 0.085f), new Color(0.94f, 0.94f, 0.95f), Shade(away, 0.74f),
+                new Color(0.015f, 0.19f, 0.25f), new Color(0.025f, 0.03f, 0.055f), new Color(0.96f, 0.74f, 0.05f), homeDark,
             };
             Color[] fgs =
             {
-                homeAccent, new Color(0.20f, 0.88f, 1f), Shade(home, 0.88f), awayAccent,
-                new Color(0.97f, 0.97f, 0.97f), new Color(1f, 0.58f, 0.14f), new Color(0.05f, 0.05f, 0.08f), new Color(1f, 0.9f, 0.35f),
+                homeAccent, new Color(0.24f, 0.90f, 1f), Shade(home, 0.84f), awayAccent,
+                new Color(0.98f, 0.98f, 0.98f), new Color(1f, 0.60f, 0.16f), new Color(0.04f, 0.05f, 0.08f), new Color(1f, 0.92f, 0.40f),
             };
 
             string homeWord = SanitizeLedWord(homeName);
@@ -339,8 +340,8 @@ namespace OpenFifa.Gameplay
                     c = fg ? fgs[ad] : bgGrad;
                 }
                 // Crisp dark pixel border + subtle LED pitch matrix scanline
-                if (lx <= 1 || ly == 0 || ly == row - 1) c = new Color(0.01f, 0.01f, 0.015f);
-                if ((y & 1) == 1) c *= 0.95f;
+                if (lx <= 1 || ly <= 1 || ly >= row - 2) c = new Color(0.01f, 0.012f, 0.02f);
+                if ((y & 1) == 1) c *= 0.93f;
                 c.a = 1f;
                 px[y * w + x] = c;
             }

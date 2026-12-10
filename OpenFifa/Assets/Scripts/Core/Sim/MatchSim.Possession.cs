@@ -97,7 +97,7 @@ namespace OpenFifa.Core
                 SimVec3 dir = flatV / flatSpeed;
                 SimVec3 rel = (k.Position - b.Position).Flat;
                 float along = SimVec3.Dot(rel, dir);
-                if (along > flatSpeed * bdt) continue;
+                if (along > 0.35f * flatSpeed * bdt) continue;
                 if (along < -0.5f) continue; // already past him
                 float tCa = SimMath.Max(0f, along) / flatSpeed;
                 SimVec3 ca = b.Position + b.Velocity * tCa + new SimVec3(0f, -0.5f * _cfg.Ball.Gravity * tCa * tCa, 0f);
@@ -148,10 +148,12 @@ namespace OpenFifa.Core
                     // Parry: ShotLive stays, so a parry that still goes in is the shooter's goal.
                     NoteTouch(gk);
                     float side = ca.X >= k.Position.X ? 1f : -1f;
-                    float vz = -b.Velocity.Z * _cfg.Actions.GkParrySpeedFactor;
-                    float vx = b.Velocity.X * 0.4f + side * (2f + 4f * _s.Rng.NextFloat());
-                    _s.Ball.Velocity = new SimVec3(vx, 1f + speed * 0.12f, vz);
-                    _s.Ball.Spin = SimVec3.Zero;
+                    float highBias = SimMath.Clamp01((ca.Y - _cfg.Pitch.GoalHeight * 0.7f) / SimMath.Max(0.1f, _cfg.Pitch.GoalHeight * 0.3f));
+                    float vz = -b.Velocity.Z * _cfg.Actions.GkParrySpeedFactor * (1f - 0.3f * highBias);
+                    float vx = b.Velocity.X * 0.4f + side * (2f + 4f * _s.Rng.NextFloat() + 1.5f * highBias);
+                    float vy = 1f + speed * 0.12f + 1.8f * highBias;
+                    _s.Ball.Velocity = new SimVec3(vx, vy, vz);
+                    _s.Ball.Spin = SimVec3.ClampMagnitude(new SimVec3(-vz * 0.25f, side * 12f, vx * 0.25f), _cfg.Ball.MaxSpin);
                     _s.Ball.Grounded = false;
                     k.ControlBlockedUntilTick = _s.Tick + _cfg.SecondsToTicks(0.4f);
                     _s.KickSerial++;
@@ -263,21 +265,32 @@ namespace OpenFifa.Core
             SimVec3 d = contact - q;
             float dist = d.Magnitude;
             SimVec3 nrm = dist > 1e-6f ? d / dist : -_s.Ball.Velocity.Normalized;
+            if (nrm.SqrMagnitude < 0.5f) nrm = SimVec3.Up;
             SimVec3 vRel = _s.Ball.Velocity - hp.Velocity;
             float vn = SimVec3.Dot(vRel, nrm);
-            SimVec3 tangential = vRel - nrm * vn;
-            SimVec3 vOut = tangential * ac.BodyTangentialKeep - nrm * (vn * ac.BodyRestitution) + hp.Velocity;
+            SimVec3 vOut = _s.Ball.Velocity - nrm * ((1f + ac.BodyRestitution) * vn);
+            SimVec3 spinOut = _s.Ball.Spin;
+            SimVec3 contactArm = nrm * -r;
+            SimVec3 contactSurfV = vRel + SimVec3.Cross(spinOut, contactArm);
+            SimVec3 tang = contactSurfV - nrm * SimVec3.Dot(contactSurfV, nrm);
+            float tangSpeed = tang.Magnitude;
+            if (tangSpeed > 1e-4f)
+            {
+                float m = SimMath.Max(1e-4f, _cfg.Ball.Mass);
+                float jn = SimMath.Max(0f, m * (1f + ac.BodyRestitution) * (-vn));
+                float jToZero = tangSpeed * m / (1f + m * r * r / SimMath.Max(1e-6f, _cfg.Ball.MomentOfInertia));
+                float mu = SimMath.Clamp(ac.BodyDeflectionSpinTransfer, 0.2f, 0.9f);
+                float jt = SimMath.Min(mu * jn, jToZero);
+                SimVec3 jTangential = (tang / tangSpeed) * -jt;
+                BallIntegrator.ApplyContactImpulse(ref vOut, ref spinOut, jTangential, contactArm, _cfg.Ball);
+            }
 
             SimVec3 pos = q + nrm * hitRadius;
             _s.Ball.Position = new SimVec3(pos.X, SimMath.Max(pos.Y, r), pos.Z);
-            _s.Ball.Velocity = vOut;
+            _s.Ball.Velocity = SimVec3.ClampMagnitude(vOut, _cfg.Ball.MaxSpeed);
             _s.Ball.ClearKnuckle();
-            // Glancing friction at the contact point (-nrm * r from the centre) slows the tangential motion and spins the
-            // ball: J_t = -m (1 - keep) v_t, dw = (arm x J_t) / I.
-            SimVec3 frictionImpulse = tangential * (-(1f - ac.BodyTangentialKeep) * _cfg.Ball.Mass * ac.BodyDeflectionSpinTransfer);
-            SimVec3 spinKick = SimVec3.Cross(nrm * -r, frictionImpulse) / _cfg.Ball.MomentOfInertia;
-            _s.Ball.Spin = SimVec3.ClampMagnitude(_s.Ball.Spin * 0.5f + spinKick, _cfg.Ball.MaxSpin);
-            _s.Ball.Grounded = _s.Ball.Position.Y <= r + 1e-3f && vOut.Y <= 0.01f;
+            _s.Ball.Spin = SimVec3.ClampMagnitude(spinOut, _cfg.Ball.MaxSpin);
+            _s.Ball.Grounded = _s.Ball.Position.Y <= r + 1e-3f && _s.Ball.Velocity.Y <= 0.01f;
 
             int previous = _s.LastTouchPlayer;
             SimTeam previousTeam = _s.LastTouchTeam;

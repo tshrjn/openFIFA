@@ -531,7 +531,7 @@ namespace OpenFifa.Tests.Editor
         {
             // What captures did before: skip with StepOnce (commentary stamped with sim time, ~90 s) and then carry on
             // with the real clock (~0.5 s). The engine sees time run backwards and stays silent far longer.
-            var s = Session(1, out _);
+            var s = Session(2, out _);
             while (s.Sim.Tick < 90 * s.Sim.Config.TickRate) s.StepOnce(null);
             Assert.Greater(FirstLineAfter(s, 0.5), 15.0);
         }

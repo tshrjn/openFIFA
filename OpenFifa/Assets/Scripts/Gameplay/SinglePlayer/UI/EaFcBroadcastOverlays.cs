@@ -490,8 +490,8 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                 new Vector2(0f, 0.5f), Vector2.zero, new Vector2(6f, 0f), EaFcTheme.AccentAmber);
 
             _cardGraphic = EaFcTheme.AddRectImage(_cardPlate, "CardIcon", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-                new Vector2(0f, 0.5f), new Vector2(18f, 0f), new Vector2(22f, 32f), EaFcTheme.AccentAmber, EaFcTheme.RoundedFillSprite);
-            _cardGraphic.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -10f);
+                new Vector2(0f, 0.5f), new Vector2(18f, 0f), new Vector2(24f, 34f), EaFcTheme.AccentAmber, EaFcTheme.SharpCardSprite);
+            _cardGraphic.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -8f);
 
             var textCol = EaFcTheme.MakeRect(_cardPlate, "Info", new Vector2(0f, 0f), new Vector2(1f, 1f),
                 new Vector2(0f, 0.5f), new Vector2(52f, 0f), new Vector2(-62f, -10f));

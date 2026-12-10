@@ -396,12 +396,12 @@ half3 KitKnitNormalTS(float2 kc, half strength, half fabric)
     float f = max(_KnitScale, 1.0);                  // cycles per metre
     float2 a = kc * f * TWO_PI;
 
-    // Pique / mesh knit: offset bumps plus finer vertical wales.
+    // Pique / mesh knit: offset bumps plus finer vertical wales and subtle diagonal twill relief.
     float2 sa, ca;
     sincos(a, sa, ca);
     float2 slope = float2(ca.x * sa.y, sa.x * ca.y);
-    slope.x += 0.35 * cos(a.x * 2.0 + a.y);
-    slope.y += 0.35 * cos(a.x * 2.0 + a.y);
+    float diag = cos(a.x * 2.0 + a.y) * 0.35 + cos(a.x - a.y * 1.5) * 0.16;
+    slope += diag;
 
     // Fade out before it aliases (reaches pixel size).
     float footprint = max(fwidth(kc.x), fwidth(kc.y)) * f;
@@ -409,9 +409,9 @@ half3 KitKnitNormalTS(float2 kc, half strength, half fabric)
 
     // Low-frequency drape wrinkles survive at distance.
     float2 w = kc * float2(5.3, 8.1);
-    float2 wrinkle = float2(cos(w.x + 1.7 * sin(w.y)), cos(w.y * 1.3 + w.x * 0.6)) * _WrinkleStrength;
+    float2 wrinkle = float2(cos(w.x + 1.7 * sin(w.y)), cos(w.y * 1.3 + w.x * 0.6)) * (_WrinkleStrength * 1.15);
 
-    half2 xy = -(slope * strength * fade) + wrinkle * fabric;   // no drape wrinkles on bare skin
+    half2 xy = -(slope * (strength * 1.12) * fade) + wrinkle * fabric;   // no drape wrinkles on bare skin
     return normalize(half3(xy, 1.0));
 }
 
@@ -801,9 +801,10 @@ KitSurface KitBuildSurface(KitSpace k)
         albedo *= lerp(1.0, lerp(0.42, 1.0, aoData.r), skin);
         o.occlusion *= lerp(1.0, aoData.r, skin);
 
-        // Facial roughness from map (T-zone oiliness, damp lips, matte cheeks) + dynamic sweat gloss.
+        // Facial roughness from map (T-zone oiliness, damp lips, matte cheeks) + baseline/dynamic dermal sheen.
         half tzoneMask = saturate(1.0 - aoData.a * 1.45);
-        half skinSmooth = lerp(1.0 - aoData.a, 0.78, _SkinSweat * (0.45 + 0.55 * tzoneMask));
+        half effSweat = max(_SkinSweat, half(0.16));
+        half skinSmooth = lerp(1.0 - aoData.a, 0.78, effSweat * (0.45 + 0.55 * tzoneMask));
         o.smoothness = lerp(o.smoothness, skinSmooth, bareSkinMask);
     }
     o.albedo = albedo;

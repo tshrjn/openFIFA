@@ -648,7 +648,7 @@ namespace OpenFifa.Core
             SimVec3 dir = flatV / flatSpeed;
             SimVec3 rel = (k.Position - b.Position).Flat;
             float along = SimVec3.Dot(rel, dir);
-            if (along > flatSpeed * bdt) return false;
+            if (along > 0.35f * flatSpeed * bdt) return false;
             pending = false; // the keeper's one chance is on this substep
             if (along < -0.5f) return false;
             float tCa = SimMath.Max(0f, along) / flatSpeed;

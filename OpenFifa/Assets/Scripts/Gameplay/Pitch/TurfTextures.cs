@@ -5,22 +5,23 @@ using UnityEngine;
 namespace OpenFifa.Gameplay
 {
     /// <summary>
-    /// Runtime-generated broadcast turf on stock URP/Lit (SRP-batcher friendly, no custom shader):
-    /// - _BaseMap (1024 x 512, sRGB, covers pitch + run-off once): olive base, soft mow stripes, macro variation,
+    /// Runtime-generated broadcast turf on OpenFifa/Turf (with URP/Lit fallback):
+    /// - _BaseMap (1024 x 512, sRGB, covers pitch + run-off once): emerald-olive base, soft mow stripes, macro variation,
     ///   goalmouth / spot wear; alpha = smoothness (stripe-dependent sheen).
     /// - _BumpMap (512 x 256): ground undulation and per-stripe blade lean (view-dependent stripe sheen).
     /// - _DetailAlbedoMap / _DetailNormalMap (512 x 512, linear, tiling every ~3 m): blade speckle; their mips fade to
     ///   neutral, which is the distance blend.
+    /// - GPU world-space micro-relief, backlit subsurface scattering, mow sheen, and wetness puddles in OpenFifa/Turf.
     /// All textures are mipmapped, trilinear, made non-readable after upload (no CPU copy kept). Sizes, anisotropy and
     /// compression follow the render quality tier (<see cref="BroadcastLighting.Quality"/>): desktop keeps the sizes
     /// above with aniso 4 on the base maps and 2 on the detail maps, and block-compresses the two albedo maps at runtime
     /// (Texture2D.Compress: DXT5; turf GPU memory 6.0 MiB -> 3.0 MiB); mobile halves every size (no runtime ASTC on iOS, so the
     /// maps stay small instead: 1.5 MiB) with aniso 2.
-    /// Keyword variants (_NORMALMAP, _DETAIL_MULX2, _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A) ship in player builds via the
-    /// template material Resources/OpenFootball/ShaderKeep/KeepTurfLit.mat, which this clones.
     /// </summary>
     public static class TurfTextures
     {
+        public const string CustomTemplateResource = "OpenFootball/ShaderKeep/KeepTurfCustom";
+        public const string CustomShaderName = "OpenFifa/Turf";
         public const string TemplateResource = "OpenFootball/ShaderKeep/KeepTurfLit";
         public const int BaseWidth = 1024, BaseHeight = 512, NormalWidth = 512, NormalHeight = 256, DetailSize = 512;
 
@@ -89,9 +90,13 @@ namespace OpenFifa.Gameplay
             SetFloat(mat, "_DetailNormalMapScale", 0.85f);
             TurfMath.DetailTiling(surfaceLength, surfaceWidth, eff.DetailTileMetres, out float tx, out float ty);
             if (mat.HasProperty("_DetailAlbedoMap")) mat.SetTextureScale("_DetailAlbedoMap", new Vector2(tx, ty));
+            if (mat.HasProperty("_DetailNormalMap")) mat.SetTextureScale("_DetailNormalMap", new Vector2(tx, ty));
             SetFloat(mat, "_Metallic", 0f);
             SetFloat(mat, "_Smoothness", 1f);               // multiplier on the base-map alpha
             SetFloat(mat, "_SmoothnessTextureChannel", 1f); // albedo alpha
+            SetFloat(mat, "_Wetness", 0f);
+            SetFloat(mat, "_MowSheenStrength", 0.35f);
+            SetFloat(mat, "_SubsurfaceStrength", 0.42f);
             SetFloat(mat, "_SpecularHighlights", 1f);
             SetFloat(mat, "_EnvironmentReflections", 1f);
             mat.EnableKeyword("_NORMALMAP");
@@ -105,17 +110,25 @@ namespace OpenFifa.Gameplay
 
         private static TurfSettings EnrichSettings(TurfSettings src)
         {
+            // Keep default grass inside the Premier League #3E7A2A..#4C8A34 range with slightly richer emerald-olive depth.
+            bool isDefaultBase = Mathf.Abs(src.BaseR - 69f / 255f) < 0.002f
+                && Mathf.Abs(src.BaseG - 123f / 255f) < 0.002f
+                && Mathf.Abs(src.BaseB - 46f / 255f) < 0.002f;
+            float baseR = isDefaultBase ? 64f / 255f : src.BaseR;
+            float baseG = isDefaultBase ? 130f / 255f : src.BaseG;
+            float baseB = isDefaultBase ? 46f / 255f : src.BaseB;
+
             return new TurfSettings
             {
-                BaseR = src.BaseR,
-                BaseG = src.BaseG,
-                BaseB = src.BaseB,
+                BaseR = baseR,
+                BaseG = baseG,
+                BaseB = baseB,
                 WornR = src.WornR,
                 WornG = src.WornG,
                 WornB = src.WornB,
                 StripeWidth = src.StripeWidth,
-                StripeContrast = src.StripeContrast <= 0.11f ? 0.155f : src.StripeContrast,
-                StripeEdge = src.StripeEdge >= 0.30f ? 0.19f : src.StripeEdge,
+                StripeContrast = src.StripeContrast <= 0.11f ? 0.105f : src.StripeContrast,
+                StripeEdge = src.StripeEdge >= 0.30f ? 0.22f : src.StripeEdge,
                 CrossMow = src.CrossMow,
                 MacroAmount = src.MacroAmount,
                 WearAmount = src.WearAmount,
@@ -141,6 +154,8 @@ namespace OpenFifa.Gameplay
             bool fullPitch = fieldLength >= 90f;
             float penaltyDepth = fullPitch ? 16.5f : Mathf.Min(10f, fieldLength * 0.2f);
             float penaltyHalfW = fullPitch ? 20.16f : Mathf.Min(8f, fieldWidth * 0.25f);
+            float sixYardDepth = fullPitch ? 5.5f : Mathf.Min(4f, fieldLength * 0.1f);
+            float sixYardHalfW = fullPitch ? 9.16f : Mathf.Min(5f, fieldWidth * 0.15f);
             float centerRadius = fullPitch ? 9.15f : 3f;
 
             for (int j = 0; j < h; j++)
@@ -153,25 +168,29 @@ namespace OpenFifa.Gameplay
                     float ax = Mathf.Abs(x);
                     float az = Mathf.Abs(z);
 
-                    // Subtle box-edge / penalty-arc traffic wear
+                    // Crisp organic box-edge & 6-yard keeper traffic wear
                     float boxDist = Mathf.Abs(ax - (hl - penaltyDepth));
-                    float boxWear = (az < penaltyHalfW && boxDist < 1.6f)
-                        ? Mathf.Exp(-(boxDist * boxDist) / 1.1f) * 0.26f
+                    float boxWear = (az < penaltyHalfW && boxDist < 1.35f)
+                        ? Mathf.Exp(-(boxDist * boxDist) / 0.75f) * 0.24f
+                        : 0f;
+                    float sixDist = Mathf.Abs(ax - (hl - sixYardDepth));
+                    float sixWear = (az < sixYardHalfW && sixDist < 1.15f)
+                        ? Mathf.Exp(-(sixDist * sixDist) / 0.60f) * 0.28f
                         : 0f;
 
                     // Subtle center-circle & halfway-line traffic wear
                     float rCenter = Mathf.Sqrt(x * x + z * z);
                     float ringDist = Mathf.Abs(rCenter - centerRadius);
-                    float ringWear = ringDist < 1.2f ? Mathf.Exp(-(ringDist * ringDist) / 0.65f) * 0.20f : 0f;
-                    float midfieldWear = (Mathf.Abs(x) < 2.2f && az < centerRadius * 0.85f)
-                        ? Mathf.Exp(-(x * x) / 1.8f) * 0.14f
+                    float ringWear = ringDist < 1.05f ? Mathf.Exp(-(ringDist * ringDist) / 0.52f) * 0.18f : 0f;
+                    float midfieldWear = (Mathf.Abs(x) < 1.9f && az < centerRadius * 0.85f)
+                        ? Mathf.Exp(-(x * x) / 1.4f) * 0.14f
                         : 0f;
 
-                    float extra = Mathf.Max(boxWear, Mathf.Max(ringWear, midfieldWear));
+                    float extra = Mathf.Max(Mathf.Max(boxWear, sixWear), Mathf.Max(ringWear, midfieldWear));
                     if (extra <= 0.01f) continue;
 
-                    float n = TurfMath.Fbm(x / 1.1f + 9.4f, z / 1.1f - 3.7f, s.Seed + 97u, 2) * 0.5f + 0.5f;
-                    float blend = Mathf.Clamp01(extra * (0.45f + 0.85f * n) * s.WearAmount);
+                    float n = TurfMath.Fbm(x / 0.9f + 9.4f, z / 0.9f - 3.7f, s.Seed + 97u, 2) * 0.5f + 0.5f;
+                    float blend = Mathf.Clamp01(extra * (0.40f + 0.90f * n) * s.WearAmount);
                     if (blend <= 0.01f) continue;
 
                     int o = (j * w + i) * 4;
@@ -180,9 +199,9 @@ namespace OpenFifa.Gameplay
                     float b = data[o + 2] / 255f;
                     float sm = data[o + 3] / 255f;
 
-                    r += (s.WornR - r) * blend * 0.52f;
-                    g += (s.WornG - g) * blend * 0.52f;
-                    b += (s.WornB - b) * blend * 0.52f;
+                    r += (s.WornR - r) * blend * 0.48f;
+                    g += (s.WornG - g) * blend * 0.48f;
+                    b += (s.WornB - b) * blend * 0.48f;
                     sm = Mathf.Clamp01(sm - s.WearSmoothnessLoss * blend * 0.65f);
 
                     data[o] = (byte)Mathf.RoundToInt(Mathf.Clamp01(r) * 255f);
@@ -223,6 +242,10 @@ namespace OpenFifa.Gameplay
 
         private static Material CreateBaseMaterial()
         {
+            var customTemplate = Resources.Load<Material>(CustomTemplateResource);
+            if (customTemplate != null) return new Material(customTemplate);
+            var customShader = Shader.Find(CustomShaderName);
+            if (customShader != null) return new Material(customShader);
             var template = Resources.Load<Material>(TemplateResource);
             if (template != null) return new Material(template);
             var shader = Shader.Find("Universal Render Pipeline/Lit");

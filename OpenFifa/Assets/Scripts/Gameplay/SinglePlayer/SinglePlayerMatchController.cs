@@ -133,6 +133,16 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private MatchVfxController _vfx;
         private MatchReplayDirector _replayDirector;
         private EaFcUiDirector _uiDirector;
+        private Light _sun;
+        private Transform _ballShadow;
+        private Transform _ballSunShadow;
+        private Material _ballShadowMat;
+        private Material _ballSunShadowMat;
+        private Texture2D _ballTex, _ballNormalTex, _ballShadowTex;
+        private Mesh _ballShadowQuad;
+        private Mesh _playerAoMesh;
+        private Material _playerAoMat;
+        private Texture2D _playerAoTex;
         private bool _uiDirectorWired;
         private bool _cliHalf, _cliWeather, _cliTimeOfDay;
         private string _captureDir;
@@ -388,13 +398,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
             foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
                 if (l.type == LightType.Directional)
                 {
-                    // ~40 deg sun from the camera side, angled down the pitch: long readable player shadows that fall
-                    // away from the broadcast camera.
-                    l.transform.rotation = Quaternion.Euler(40f, -75f, 0f);
-                    l.shadows = LightShadows.Soft; // resolution, cascades and bias come from the URP asset
-                    BroadcastLighting.ConfigureSun(l); // warm tint, shadow strength 0.8, high soft-shadow filter
+                    _sun = l;
+                    BroadcastLighting.ConfigureSun(l, TimeOfDay, 1f, 1f, rotateSun: true);
                 }
-            BroadcastLighting.ApplyAmbient(); // trilight fill so shaded sides are not black
+            BroadcastLighting.ApplyAmbient(TimeOfDay); // trilight fill so shaded sides are not black
             BroadcastLighting.ApplyQualityTier(); // iPad/mobile (or -spQuality low): lighter AA, shadows, no SSAO
 
             var cam = Camera.main;
@@ -414,6 +421,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             BroadcastCamera = cam.GetComponent<SinglePlayerCamera>() ?? cam.gameObject.AddComponent<SinglePlayerCamera>();
             BroadcastCamera.HalfLength = pitch.HalfLength;
             BroadcastCamera.HalfWidth = pitch.HalfWidth;
+            BroadcastCamera.BroadcastPreset = SinglePlayerCamera.BroadcastCameraPreset.EaTele;
+            if (!_captureRun) BroadcastCamera.RefreshPresetFromPrefs();
             FitBroadcastCameraToStand();
             if (_stadium != null)
             {
@@ -430,7 +439,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             Tint(_ball.gameObject, Color.white);
             ApplyBallPattern(_ball.gameObject);
             BroadcastCamera.Ball = _ball;
-            _ballShadow = BuildBallShadow();
+            _ballShadow = BuildBallShadow("BallContactShadow", 3052);
+            _ballSunShadow = BuildBallShadow("BallSunShadow", 3048);
 
             _marker = BuildMarkerRing();
             _marker.gameObject.SetActive(false);
@@ -468,10 +478,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
             // Fog solved for the far touchline (near ~34 m, far ~98 m from the camera) instead of the close-camera
             // presets; precipitation reaches past the far touchline even at the camera's widest yaw.
             float pitchWidth = 2f * BroadcastCamera.HalfWidth;
+            BroadcastCamera.GetActiveDollyRange(out float rigH, out float nearSb, out _);
             // The camera rides between its far and near setbacks: solve for the farthest far-touchline distance.
-            WeatherVisuals.FogReferenceDistance = BroadcastFog.FarTouchlineDistance(BroadcastCamera.BroadcastRigHeight,
-                BroadcastCamera.BroadcastNearSetback, pitchWidth);
-            WeatherVisuals.FarReach = (BroadcastCamera.BroadcastNearSetback + pitchWidth)
+            WeatherVisuals.FogReferenceDistance = BroadcastFog.FarTouchlineDistance(rigH, nearSb, pitchWidth);
+            WeatherVisuals.FarReach = (nearSb + pitchWidth)
                                       / Mathf.Cos(Mathf.Clamp(BroadcastCamera.MaxYawDegrees, 0f, 60f) * Mathf.Deg2Rad);
             var q = BroadcastLighting.Quality;
             _weatherParticleMaterial = CreateWeatherParticleMaterial();
@@ -524,6 +534,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
             if (_atmosphere != null)
                 _atmosphere.SetTimeOfDay(TimeOfDay, persist: false);
+            SyncBallWind();
         }
 
         private void EnsureAndWireHubs()
@@ -676,6 +687,15 @@ namespace OpenFifa.Gameplay.SinglePlayer
             UnwireUiDirector();
             if (_weatherParticleMaterial != null) Destroy(_weatherParticleMaterial);
             _weatherParticleMaterial = null;
+            if (_ballTex != null) Destroy(_ballTex);
+            if (_ballNormalTex != null) Destroy(_ballNormalTex);
+            if (_ballShadowTex != null) Destroy(_ballShadowTex);
+            if (_ballShadowQuad != null) Destroy(_ballShadowQuad);
+            if (_ballShadowMat != null) Destroy(_ballShadowMat);
+            if (_ballSunShadowMat != null) Destroy(_ballSunShadowMat);
+            if (_playerAoMesh != null) Destroy(_playerAoMesh);
+            if (_playerAoMat != null) Destroy(_playerAoMat);
+            if (_playerAoTex != null) Destroy(_playerAoTex);
         }
 
         /// <summary>
@@ -714,46 +734,121 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int MainTexId = Shader.PropertyToID("_MainTex");
+        private static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
 
         /// <summary>
-        /// Procedural panel pattern (dark patches at the 12 icosahedron vertices) so the ball's spin is visible.
-        /// Generated at runtime, no asset.
+        /// Procedural 32-panel thermal-bonded match ball texture + tangent-space seam/pebble normal map
+        /// so spin, panel chevrons, and floodlight specular read sharply both on broadcast camera and close-up.
         /// </summary>
-        private static void ApplyBallPattern(GameObject go)
+        private void ApplyBallPattern(GameObject go)
         {
             var r = go.GetComponent<Renderer>();
             if (r == null || r.sharedMaterial == null) return;
-            const int W = 128, H = 64;
+            const int W = 512, H = 256;
             float phi = (1f + Mathf.Sqrt(5f)) * 0.5f;
-            var verts = new Vector3[12];
+            var ico = new Vector3[12];
             int n = 0;
             for (int a = -1; a <= 1; a += 2)
             for (int b = -1; b <= 1; b += 2)
             {
-                verts[n++] = new Vector3(0f, a, b * phi).normalized;
-                verts[n++] = new Vector3(a, b * phi, 0f).normalized;
-                verts[n++] = new Vector3(b * phi, 0f, a).normalized;
+                ico[n++] = new Vector3(0f, a, b * phi).normalized;
+                ico[n++] = new Vector3(a, b * phi, 0f).normalized;
+                ico[n++] = new Vector3(b * phi, 0f, a).normalized;
             }
-            float cosR = Mathf.Cos(0.33f);
+            var seeds = new Vector3[32];
+            for (int i = 0; i < 12; i++) seeds[i] = ico[i];
+            int sIdx = 12;
+            for (int i = 0; i < 12; i++)
+            for (int j = i + 1; j < 12; j++)
+            {
+                if (Vector3.Dot(ico[i], ico[j]) < 0.4f) continue;
+                for (int k = j + 1; k < 12; k++)
+                {
+                    if (Vector3.Dot(ico[i], ico[k]) < 0.4f || Vector3.Dot(ico[j], ico[k]) < 0.4f) continue;
+                    if (sIdx < 32) seeds[sIdx++] = (ico[i] + ico[j] + ico[k]).normalized;
+                }
+            }
+
             var px = new Color32[W * H];
+            var nxPx = new Color32[W * H];
             for (int y = 0; y < H; y++)
             {
                 float lat = ((y + 0.5f) / H - 0.5f) * Mathf.PI;
+                float clat = Mathf.Cos(lat), slat = Mathf.Sin(lat);
                 for (int x = 0; x < W; x++)
                 {
                     float lon = (x + 0.5f) / W * 2f * Mathf.PI;
-                    var d = new Vector3(Mathf.Cos(lat) * Mathf.Cos(lon), Mathf.Sin(lat), Mathf.Cos(lat) * Mathf.Sin(lon));
-                    bool dark = false;
-                    for (int k = 0; k < 12 && !dark; k++) dark = Vector3.Dot(d, verts[k]) > cosR;
-                    px[y * W + x] = dark ? new Color32(30, 32, 40, 255) : new Color32(245, 245, 245, 255);
+                    float clon = Mathf.Cos(lon), slon = Mathf.Sin(lon);
+                    var d = new Vector3(clat * clon, slat, clat * slon);
+                    var tVec = new Vector3(-slon, 0f, clon);
+                    var bVec = new Vector3(-slat * clon, clat, -slat * slon);
+
+                    float best1 = -2f, best2 = -2f;
+                    int i1 = 0, i2 = 1;
+                    for (int k = 0; k < sIdx; k++)
+                    {
+                        float dot = Vector3.Dot(d, seeds[k]);
+                        if (dot > best1) { best2 = best1; i2 = i1; best1 = dot; i1 = k; }
+                        else if (dot > best2) { best2 = dot; i2 = k; }
+                    }
+                    Vector3 planeN = (seeds[i1] - seeds[i2]).normalized;
+                    float seamDist = Vector3.Dot(d, planeN);
+
+                    // Thermal-bonded panel seam groove + chamfer bevel
+                    float groove = 1f - Mathf.SmoothStep(0.012f, 0.024f, seamDist);
+                    float bevelSlope = Mathf.SmoothStep(0.010f, 0.020f, seamDist) * (1f - Mathf.SmoothStep(0.022f, 0.042f, seamDist));
+                    Vector3 nPerturb = planeN * (bevelSlope * 0.45f);
+
+                    // Subtle polyurethane leather micro-pebble grain
+                    uint h = (uint)(x * 73856093 ^ y * 19349663) * 0x9E3779B1u;
+                    h ^= h >> 15;
+                    float gx = ((h & 255) / 255f - 0.5f) * 0.07f;
+                    float gy = (((h >> 8) & 255) / 255f - 0.5f) * 0.07f;
+                    float tx = Mathf.Clamp(Vector3.Dot(nPerturb, tVec) + gx, -0.8f, 0.8f);
+                    float ty = Mathf.Clamp(Vector3.Dot(nPerturb, bVec) + gy, -0.8f, 0.8f);
+                    float tz = Mathf.Sqrt(Mathf.Max(0.05f, 1f - tx * tx - ty * ty));
+                    nxPx[y * W + x] = new Color32(
+                        (byte)Mathf.RoundToInt((tx * 0.5f + 0.5f) * 255f),
+                        (byte)Mathf.RoundToInt((ty * 0.5f + 0.5f) * 255f),
+                        (byte)Mathf.RoundToInt((tz * 0.5f + 0.5f) * 255f),
+                        255);
+
+                    // Panel colorway: pearlescent off-white base, deep navy pentagons, volt/cyan flash trim
+                    Color col = new Color(0.955f, 0.962f, 0.975f);
+                    if (i1 < 12)
+                    {
+                        float starTrim = Mathf.SmoothStep(0.024f, 0.032f, seamDist) * (1f - Mathf.SmoothStep(0.052f, 0.062f, seamDist));
+                        Color graphic = (i1 % 2 == 0) ? new Color(0.76f, 0.96f, 0.16f) : new Color(0.06f, 0.68f, 0.92f);
+                        col = Color.Lerp(new Color(0.09f, 0.14f, 0.24f), graphic, starTrim * 0.95f);
+                    }
+                    else if ((i1 + i2) % 3 == 0 && seamDist < 0.048f)
+                    {
+                        float band = Mathf.SmoothStep(0.020f, 0.028f, seamDist) * (1f - Mathf.SmoothStep(0.042f, 0.048f, seamDist));
+                        col = Color.Lerp(col, new Color(0.11f, 0.18f, 0.30f), band * 0.72f);
+                    }
+                    col = Color.Lerp(col, new Color(0.11f, 0.13f, 0.17f), groove * 0.82f);
+                    px[y * W + x] = col;
                 }
             }
-            var tex = new Texture2D(W, H, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, name = "BallPanels" };
-            tex.SetPixels32(px);
-            tex.Apply(true, true);
+            _ballTex = new Texture2D(W, H, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 8, name = "MatchBallPro" };
+            _ballTex.SetPixels32(px);
+            _ballTex.Apply(true, true);
+
+            _ballNormalTex = new Texture2D(W, H, TextureFormat.RGBA32, true, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 8, name = "MatchBallNormal" };
+            _ballNormalTex.SetPixels32(nxPx);
+            _ballNormalTex.Apply(true, true);
+
             var m = r.sharedMaterial;
-            if (m.HasProperty(BaseMapId)) m.SetTexture(BaseMapId, tex);
-            if (m.HasProperty(MainTexId)) m.SetTexture(MainTexId, tex);
+            if (m.HasProperty(BaseMapId)) m.SetTexture(BaseMapId, _ballTex);
+            if (m.HasProperty(MainTexId)) m.SetTexture(MainTexId, _ballTex);
+            if (m.HasProperty(BumpMapId))
+            {
+                m.SetTexture(BumpMapId, _ballNormalTex);
+                if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 0.65f);
+                m.EnableKeyword("_NORMALMAP");
+            }
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.72f);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.0f);
         }
 
         private void BuildGoal(int side, PitchSpec pitch)
@@ -1160,6 +1255,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 if (HomeClub != null && AwayClub != null) _stadium.SetClubNames(HomeClub.Name, AwayClub.Name);
             }
             Session = new SinglePlayerMatchSession(options);
+            SyncBallWind();
             Input = new SinglePlayerInput(Session.Profile.PassAssist);
             Session.HumanSlots[0].Input = CreateHumanInput();
             // Seeded by the fixture as well as the match seed, and sharing one line memory across the session, so the
@@ -1265,6 +1361,24 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private static SimpleColor ToSimple(Color c) => new SimpleColor(c.r, c.g, c.b);
 
+        private void SyncBallWind()
+        {
+            if (Session?.Sim?.Config?.Ball == null) return;
+            Session.Sim.Config.Ball.WindVelocity = WeatherWindVelocity(Weather);
+        }
+
+        private static SimVec3 WeatherWindVelocity(WeatherType weather)
+        {
+            switch (weather)
+            {
+                case WeatherType.Overcast: return new SimVec3(1.5f, 0f, 0.8f);
+                case WeatherType.LightRain: return new SimVec3(2.8f, 0f, -1.6f);
+                case WeatherType.HeavyRain: return new SimVec3(4.5f, 0f, -2.5f);
+                case WeatherType.Snow: return new SimVec3(3.2f, 0f, 1.8f);
+                default: return SimVec3.Zero;
+            }
+        }
+
         private void SpawnPlayers(Color home, Color away)
         {
             var prefab = PlayerModelPrefab != null ? PlayerModelPrefab : Resources.Load<GameObject>("OpenFootball/PlayerModel");
@@ -1273,6 +1387,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _playersRoot = root;
             bool kits = prefab != null && SinglePlayerKitDresser.Prepare(HomeClub, AwayClub);
             _kitsReady = kits;
+            EnsurePlayerAoResources();
             for (int id = 0; id < MatchSimState.PlayerCount; id++)
             {
                 bool homeTeam = id < MatchSetup.PlayersPerTeam;
@@ -1281,6 +1396,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 var p = new GameObject($"P{id:00} {Names[id]}").transform;
                 p.SetParent(root, false);
                 _players[id] = p;
+                AttachPlayerAoShadow(p);
 
                 if (prefab != null)
                 {
@@ -1526,17 +1642,19 @@ namespace OpenFifa.Gameplay.SinglePlayer
         }
 
         /// <summary>
-        /// Spins the ball mesh: rolling (v / r about Up x v, plus the sim's side spin) on the ground, the sim's
-        /// angular velocity in flight. The sim's spin vector maps one-to-one onto Unity's AngleAxis convention.
+        /// Spins the ball mesh from the sim's true angular velocity (scaled to VisualBallRadius when grounded so pure
+        /// rolling stays slip-free while skidding driven passes, checking backspin, and sidespin remain visible).
         /// </summary>
         private void RotateBall(float dt)
         {
             if (dt <= 0f) return;
             var b = Session.Sim.State.Ball;
-            SimVec3 w = b.Grounded ? BallIntegrator.RollingSpin(b.Velocity, VisualBallRadius, b.Spin.Y) : b.Spin; // rolls without slip as drawn
-            float mag = w.Magnitude;
+            SimVec3 w = b.Spin;
+            float scale = b.Grounded ? (_ballRadius / Mathf.Max(0.01f, VisualBallRadius)) : 1f;
+            float mag = w.Magnitude * scale;
             if (mag < 1e-3f) return;
-            var axis = new Vector3(w.X / mag, w.Y / mag, w.Z / mag);
+            float rawMag = w.Magnitude;
+            var axis = new Vector3(w.X / rawMag, w.Y / rawMag, w.Z / rawMag);
             _ball.rotation = Quaternion.AngleAxis(mag * dt * Mathf.Rad2Deg, axis) * _ball.rotation;
         }
 
@@ -1582,10 +1700,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
         {
             if (_stadium == null || _stadium.Layout == null || BroadcastCamera == null) return;
             var stand = _stadium.Layout.MainStand;
-            // Depth range the rig rides over (BroadcastRig.Setback): far-side play to near-side play.
-            float near = Mathf.Min(BroadcastCamera.BroadcastFarSetback, BroadcastCamera.BroadcastNearSetback);
-            float far = Mathf.Max(BroadcastCamera.BroadcastFarSetback, BroadcastCamera.BroadcastNearSetback);
-            float h = BroadcastCamera.BroadcastRigHeight;
+            BroadcastCamera.GetActiveDollyRange(out float h, out float nearSb, out float farSb);
+            float near = Mathf.Min(farSb, nearSb);
+            float far = Mathf.Max(farSb, nearSb);
             for (int k = 0; k < 40; k++)
             {
                 bool ok = true;
@@ -1595,7 +1712,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 if (ok) break;
                 h += 0.5f;
             }
-            BroadcastCamera.BroadcastRigHeight = h;
+            BroadcastCamera.SetActivePresetHeight(h);
         }
         private float _excitement = CrowdBaseline;
         /// <summary>Crowd excitement at rest and how fast it settles back (per second).</summary>
@@ -1627,8 +1744,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _stadium.SetExcitement(_excitement);
         }
 
-        private Transform _ballShadow;
-        private Material _ballShadowMat;
         private readonly List<Material> _netMaterials = new List<Material>(2);
         private readonly List<Vector3> _netMouths = new List<Vector3>(2);
 
@@ -1640,7 +1755,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// The cap was 3x: a 0.33 m ball next to feet whose IK aimed at the 0.11 m sim ball. 1.8x keeps it readable on
         /// the broadcast camera (the camera is 30-50 m away) without dwarfing the boots.
         /// </remarks>
-        public const float MinBallPixels = 7.5f, MaxBallScale = 1.8f;
+        public const float MinBallPixels = 8.5f, MaxBallScale = 1.22f;
         /// <summary>Time constant (s) of the visual ball scale: the camera dollying and zooming no longer makes it pulse.</summary>
         public const float BallScaleSmoothing = 0.6f;
 
@@ -1670,7 +1785,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         /// <summary>
         /// Ball readability at broadcast distance: draws the ball at the smoothed scale (<see cref="UpdateBallScale"/>),
-        /// keeps it resting on the grass, and places the contact shadow blob under it (larger and fainter with height).
+        /// keeps it resting on the grass, and drives dual grounded AO + sun-projected shadows for clear 3D height cueing.
         /// </summary>
         private void UpdateBallVisual()
         {
@@ -1680,53 +1795,128 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _ball.localScale = Vector3.one * (2f * r);
             if (p.y < r) _ball.position = new Vector3(p.x, r, p.z);
 
-            if (_ballShadow != null)
+            float h = Mathf.Max(0f, p.y - _ballRadius);
+            if (_ballShadow != null && _ballShadowMat != null)
             {
-                float h = Mathf.Max(0f, p.y - _ballRadius);
-                // Contact shadow: about 0.5 m and dark on the ground, spreading and fading as the ball rises.
-                float size = Mathf.Max(0.5f, 2.4f * r) * (1f + h * 0.12f);
-                _ballShadow.position = new Vector3(p.x, RingY - 0.01f, p.z);
-                _ballShadow.localScale = new Vector3(size, 1f, size);
-                _ballShadowMat.color = new Color(0f, 0f, 0f, Mathf.Lerp(0.8f, 0.15f, Mathf.Clamp01(h / 6f)));
+                float aoSize = Mathf.Max(0.42f, 2.1f * r) * (1f + h * 0.08f);
+                _ballShadow.position = new Vector3(p.x, 0.058f, p.z);
+                _ballShadow.localScale = new Vector3(aoSize, 1f, aoSize);
+                _ballShadowMat.color = new Color(0f, 0f, 0f, 0.72f * Mathf.Clamp01(1f - h / 0.85f));
+            }
+            if (_ballSunShadow != null && _ballSunShadowMat != null)
+            {
+                if (_sun == null)
+                {
+                    foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+                        if (l.type == LightType.Directional) { _sun = l; break; }
+                }
+                Vector3 sunDir = _sun != null ? _sun.transform.forward : Quaternion.Euler(31f, -54f, 0f) * Vector3.forward;
+                float proj = h / Mathf.Max(0.35f, -sunDir.y);
+                float sx = sunDir.x * proj;
+                float sz = sunDir.z * proj;
+                float sunSize = Mathf.Max(0.45f, 2.3f * r) * (1f + h * 0.16f);
+                _ballSunShadow.position = new Vector3(p.x + sx, 0.057f, p.z + sz);
+                _ballSunShadow.localScale = new Vector3(sunSize, 1f, sunSize);
+                float weatherShadow = _sun != null ? Mathf.Clamp01(_sun.shadowStrength) : 0.8f;
+                _ballSunShadowMat.color = new Color(0f, 0f, 0f, Mathf.Lerp(0.55f, 0.16f, Mathf.Clamp01(h / 7f)) * weatherShadow);
             }
         }
 
-        private Transform BuildBallShadow()
+        private Transform BuildBallShadow(string goName, int queue)
         {
-            const int N = 64;
-            var px = new Color32[N * N];
-            float c = (N - 1) * 0.5f;
-            for (int y = 0; y < N; y++)
-                for (int x = 0; x < N; x++)
-                {
-                    float d = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c)) / c;
-                    // Solid core to ~45% of the radius, then a soft falloff: reads as a contact shadow, not a smudge.
-                    float a = Mathf.Clamp01((1f - d) / 0.55f);
-                    px[y * N + x] = new Color32(255, 255, 255, (byte)(a * a * (3f - 2f * a) * 255f));
-                }
-            var tex = new Texture2D(N, N, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, name = "BallShadow" };
-            tex.SetPixels32(px);
-            tex.Apply(true, true);
-            var mesh = new Mesh
+            if (_ballShadowTex == null)
             {
-                name = "BallShadowQuad",
-                vertices = new[] { new Vector3(-0.5f, 0f, -0.5f), new Vector3(-0.5f, 0f, 0.5f), new Vector3(0.5f, 0f, 0.5f), new Vector3(0.5f, 0f, -0.5f) },
-                uv = new[] { new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f) },
-                colors = new[] { Color.white, Color.white, Color.white, Color.white },
-                triangles = new[] { 0, 1, 2, 0, 2, 3 },
-            };
-            mesh.RecalculateBounds();
-            var go = new GameObject("BallShadow");
+                const int N = 64;
+                var px = new Color32[N * N];
+                float c = (N - 1) * 0.5f;
+                for (int y = 0; y < N; y++)
+                    for (int x = 0; x < N; x++)
+                    {
+                        float d = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c)) / c;
+                        float a = Mathf.Clamp01((1f - d) / 0.58f);
+                        px[y * N + x] = new Color32(255, 255, 255, (byte)(a * a * (3f - 2f * a) * 255f));
+                    }
+                _ballShadowTex = new Texture2D(N, N, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, name = "BallShadow" };
+                _ballShadowTex.SetPixels32(px);
+                _ballShadowTex.Apply(true, true);
+            }
+            if (_ballShadowQuad == null)
+            {
+                _ballShadowQuad = new Mesh
+                {
+                    name = "BallShadowQuad",
+                    vertices = new[] { new Vector3(-0.5f, 0f, -0.5f), new Vector3(-0.5f, 0f, 0.5f), new Vector3(0.5f, 0f, 0.5f), new Vector3(0.5f, 0f, -0.5f) },
+                    uv = new[] { new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f) },
+                    colors = new[] { Color.white, Color.white, Color.white, Color.white },
+                    triangles = new[] { 0, 1, 2, 0, 2, 3 },
+                };
+                _ballShadowQuad.RecalculateBounds();
+            }
+            var go = new GameObject(goName);
             go.transform.SetParent(transform, false);
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshFilter>().sharedMesh = _ballShadowQuad;
             var mr = go.AddComponent<MeshRenderer>();
             var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit");
-            _ballShadowMat = new Material(shader) { name = "BallShadow", mainTexture = tex, color = new Color(0f, 0f, 0f, 0.5f) };
-            _ballShadowMat.renderQueue = 3050;
-            mr.sharedMaterial = _ballShadowMat;
+            var mat = new Material(shader) { name = goName, mainTexture = _ballShadowTex, color = new Color(0f, 0f, 0f, 0.5f) };
+            mat.renderQueue = queue;
+            mr.sharedMaterial = mat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
+            if (queue >= 3050) _ballShadowMat = mat;
+            else _ballSunShadowMat = mat;
             return go.transform;
+        }
+
+        private void EnsurePlayerAoResources()
+        {
+            if (_playerAoTex == null)
+            {
+                const int N = 64;
+                var px = new Color32[N * N];
+                float c = (N - 1) * 0.5f;
+                for (int y = 0; y < N; y++)
+                    for (int x = 0; x < N; x++)
+                    {
+                        float d = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c)) / c;
+                        float a = Mathf.Clamp01((1f - d) / 0.72f);
+                        px[y * N + x] = new Color32(255, 255, 255, (byte)(a * a * (3f - 2f * a) * 255f));
+                    }
+                _playerAoTex = new Texture2D(N, N, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, name = "PlayerContactAO" };
+                _playerAoTex.SetPixels32(px);
+                _playerAoTex.Apply(true, true);
+            }
+            if (_playerAoMesh == null)
+            {
+                _playerAoMesh = new Mesh
+                {
+                    name = "PlayerAoQuad",
+                    vertices = new[] { new Vector3(-0.5f, 0f, -0.5f), new Vector3(-0.5f, 0f, 0.5f), new Vector3(0.5f, 0f, 0.5f), new Vector3(0.5f, 0f, -0.5f) },
+                    uv = new[] { new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f) },
+                    colors = new[] { Color.white, Color.white, Color.white, Color.white },
+                    triangles = new[] { 0, 1, 2, 0, 2, 3 },
+                };
+                _playerAoMesh.RecalculateBounds();
+            }
+            if (_playerAoMat == null)
+            {
+                var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit");
+                _playerAoMat = new Material(shader) { name = "PlayerContactAOMat", mainTexture = _playerAoTex, color = new Color(0f, 0f, 0f, 0.40f) };
+                _playerAoMat.renderQueue = 3040;
+            }
+        }
+
+        private void AttachPlayerAoShadow(Transform playerRoot)
+        {
+            if (playerRoot == null || _playerAoMesh == null || _playerAoMat == null) return;
+            var go = new GameObject("ContactAO");
+            go.transform.SetParent(playerRoot, false);
+            go.transform.localPosition = new Vector3(0f, 0.054f, 0f);
+            go.transform.localScale = new Vector3(0.84f, 1f, 0.70f);
+            go.AddComponent<MeshFilter>().sharedMesh = _playerAoMesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = _playerAoMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
         }
 
         /// <summary>Fades a goal's net when the camera is close behind it (goal-area views), so it does not wall off play.</summary>

@@ -109,7 +109,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         public bool SurfaceAuto = true;
         public PitchSurface SurfaceOverride = PitchSurface.Normal;
 
-        public EaFcCameraPreset CameraPreset = EaFcCameraPreset.BroadcastTele;
+        public EaFcCameraPreset CameraPreset = EaFcCameraPreset.EaTele;
         public RenderQualityTier QualityTier = RenderQualityTier.High;
         public EaFcRadarMode RadarMode = EaFcRadarMode.Mode2D;
         public bool SubtitlesEnabled = true;
@@ -137,7 +137,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             SurfaceOverride = (PitchSurface)Mathf.Clamp(PlayerPrefs.GetInt(PrefSurf, (int)c.SurfaceOverride), 0, 3);
             if (!cliWeather && !SurfaceAuto) c.SurfaceOverride = SurfaceOverride;
 
-            CameraPreset = (EaFcCameraPreset)Mathf.Clamp(PlayerPrefs.GetInt(PrefCam, 0), 0, 4);
+            CameraPreset = (EaFcCameraPreset)Mathf.Clamp(PlayerPrefs.GetInt(PrefCam, (int)EaFcCameraPreset.EaTele), 0, 4);
             var defaultTier = Application.isMobilePlatform ? RenderQualityTier.Mobile : RenderQualityTier.High;
             QualityTier = cliQuality ? BroadcastLighting.Quality.Tier
                 : (RenderQualityTier)Mathf.Clamp(PlayerPrefs.GetInt(PrefQual, (int)defaultTier), 0, 1);
@@ -293,7 +293,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             }
 
             ApplyAudioSettings();
-            if (!_captureRun && Settings.CameraPreset != EaFcCameraPreset.BroadcastTele)
+            if (!_captureRun)
                 ApplyCameraPreset(Settings.CameraPreset);
         }
 
@@ -619,47 +619,9 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         public void ApplyCameraPreset(EaFcCameraPreset preset)
         {
             var cam = Controller.BroadcastCamera;
-            if (cam != null && !_captureRun)
+            if (cam != null)
             {
-                switch (preset)
-                {
-                    case EaFcCameraPreset.EaTele:
-                        cam.BroadcastRigHeight = 16.5f;
-                        cam.BroadcastRigFov = 30f;
-                        cam.BroadcastNearSetback = 11.5f;
-                        cam.BroadcastFarSetback = 22.5f;
-                        cam.LeadSeconds = 0.55f;
-                        break;
-                    case EaFcCameraPreset.CoOpWide:
-                        cam.BroadcastRigHeight = 24.0f;
-                        cam.BroadcastRigFov = 32f;
-                        cam.BroadcastNearSetback = 18.0f;
-                        cam.BroadcastFarSetback = 34.0f;
-                        cam.LeadSeconds = 0.7f;
-                        break;
-                    case EaFcCameraPreset.Dynamic:
-                        cam.BroadcastRigHeight = 13.0f;
-                        cam.BroadcastRigFov = 34f;
-                        cam.BroadcastNearSetback = 9.0f;
-                        cam.BroadcastFarSetback = 18.5f;
-                        cam.LeadSeconds = 0.42f;
-                        break;
-                    case EaFcCameraPreset.EndToEnd:
-                        cam.BroadcastRigHeight = 20.5f;
-                        cam.BroadcastRigFov = 31f;
-                        cam.BroadcastNearSetback = 16.0f;
-                        cam.BroadcastFarSetback = 29.0f;
-                        cam.MaxYawDegrees = 32f;
-                        break;
-                    default: // BroadcastTele
-                        cam.BroadcastRigHeight = BroadcastRig.DefaultHeight;
-                        cam.BroadcastRigFov = BroadcastRig.DefaultFov;
-                        cam.BroadcastNearSetback = BroadcastRig.DefaultNearSetback;
-                        cam.BroadcastFarSetback = BroadcastRig.DefaultFarSetback;
-                        cam.LeadSeconds = 0.5f;
-                        cam.MaxYawDegrees = 25f;
-                        break;
-                }
+                cam.SetBroadcastPreset((SinglePlayerCamera.BroadcastCameraPreset)(int)preset, savePreference: true);
                 cam.Snap();
             }
             OnCameraPresetChanged?.Invoke(preset);
@@ -706,6 +668,8 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
 
             ApplyControlsToSession();
             ApplyAudioSettings();
+            if (!_captureRun)
+                ApplyCameraPreset(Settings.CameraPreset);
 
             if (!_captureRun && (!_autoStartArg || _uiShowcase))
             {

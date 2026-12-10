@@ -58,6 +58,7 @@ namespace OpenFifa.Gameplay
 
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+        private static readonly int WetnessId = Shader.PropertyToID("_Wetness");
         private const float MaxRainLifetime = 3f, MaxSnowLifetime = 12f, RainGravityModifier = 1.5f, SnowGravityModifier = 0.1f;
 
         /// <summary>
@@ -634,8 +635,10 @@ namespace OpenFifa.Gameplay
 
             _pitchRenderer.GetPropertyBlock(_pitchPropertyBlock);
             var c = _pitchBaseColor;
+            float wet = Mathf.Clamp01(_logic.PitchCondition.Wetness);
             _pitchPropertyBlock.SetColor(BaseColorId, new Color(c.r * look.AlbedoScale, c.g * look.AlbedoScale, c.b * look.AlbedoScale, c.a));
             _pitchPropertyBlock.SetFloat(SmoothnessId, _pitchSmoothness * look.SmoothnessMultiplier);
+            _pitchPropertyBlock.SetFloat(WetnessId, wet);
             _pitchRenderer.SetPropertyBlock(_pitchPropertyBlock);
         }
 

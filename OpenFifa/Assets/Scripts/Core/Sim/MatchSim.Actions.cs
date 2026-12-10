@@ -370,6 +370,12 @@ namespace OpenFifa.Core
             {
                 SimVec3 transferred = outVel + _s.Ball.Velocity.Flat * ac.VolleyBallVelocityTransfer;
                 if (SimVec3.Dot(transferred.Flat, outVel.Flat) > 0f) outVel = transferred;
+                if (_s.Ball.Velocity.Y > 0.3f && h < 0.65f)
+                {
+                    SimVec3 flatDir = outVel.Flat.Normalized;
+                    if (flatDir.SqrMagnitude > 0.5f)
+                        k.Spin += SimVec3.Cross(SimVec3.Up, flatDir) * 8f;
+                }
             }
 
             if (grade != TimedFinishGrade.None)

@@ -15,6 +15,7 @@ namespace OpenFifa.Core
         /// <summary>Advances <paramref name="ball"/> by one substep of <paramref name="dt"/> seconds.</summary>
         public static BallStepFlags Step(ref SimBall ball, BallSimConfig cfg, PitchSpec pitch, float dt)
         {
+            if (dt <= 0f) return BallStepFlags.None;
             if (ball.InNet != 0)
             {
                 StepInNet(ref ball, cfg, pitch, dt);
@@ -23,39 +24,42 @@ namespace OpenFifa.Core
 
             BallStepFlags flags = BallStepFlags.None;
             SimVec3 p0 = ball.Position;
-            float m = cfg.Mass;
-            float r = cfg.Radius;
+            float m = SimMath.Max(1e-4f, cfg.Mass);
+            float r = SimMath.Max(1e-4f, cfg.Radius);
             SimVec3 v = ball.Velocity;
             SimVec3 w = ball.Spin;
-
-            // Aerodynamic forces: drag opposes velocity (more of it with spin in the air), Magnus lift along w x v,
-            // and the knuckle wobble of a fast ball with almost no spin.
-            float speed = v.Magnitude;
-            float cd = DragCoefficient(cfg, speed);
-            if (!ball.Grounded && speed > Epsilon) cd += cfg.DragSpinFactor * SimMath.Min(1f, cfg.Radius * w.Magnitude / speed);
-            SimVec3 drag = v * (-0.5f * cfg.AirDensity * cd * cfg.CrossSectionArea * speed);
-            SimVec3 force = drag;
+            SimVec3 p;
 
             if (ball.Grounded)
             {
                 // Ground contact: the normal force cancels gravity. Apply gentle ground swerve only when side spin
                 // and ground speed exceed the threshold so zero-spin ground rolls stay strictly straight.
-                force = new SimVec3(force.X, 0f, force.Z);
                 v = new SimVec3(v.X, 0f, v.Z);
-                if (cfg.GroundSwerveCoefficient > 0f && SimMath.Abs(w.Y) > 3f && v.Magnitude > 2f)
+                float speed = v.Magnitude;
+                float cd = DragCoefficient(cfg, speed);
+                SimVec3 drag = v * (-0.5f * cfg.AirDensity * cd * cfg.CrossSectionArea * speed);
+                SimVec3 force = new SimVec3(drag.X, 0f, drag.Z);
+                if (cfg.GroundSwerveCoefficient > 0f && SimMath.Abs(w.Y) > 3f && speed > 2f)
                     force += SimVec3.Cross(new SimVec3(0f, w.Y, 0f), v) * cfg.GroundSwerveCoefficient;
                 v += force * (dt / m);
                 ApplyGroundFriction(ref v, ref w, cfg, dt);
+                p = p0 + v * dt;
             }
             else
             {
-                force += MagnusForce(cfg, v, w, speed) + KnuckleForce(cfg, ball, v, w, speed);
-                v += force * (dt / m) + new SimVec3(0f, -cfg.Gravity * dt, 0f);
-                float spinDecay = SimMath.Decay(dt, cfg.AirSpinDecayTime);
-                w *= spinDecay;
+                // Airborne 2nd-order midpoint (RK2) step using air-relative velocity (ambient wind).
+                float airSpinDecay = SimMath.Decay(dt, cfg.AirSpinDecayTime);
+                float airSpinDecayHalf = SimMath.Decay(0.5f * dt, cfg.AirSpinDecayTime);
+                SimVec3 gravityVec = new SimVec3(0f, -cfg.Gravity, 0f);
+                SimVec3 a0 = AirAcceleration(cfg, in ball, v, w);
+                SimVec3 vMid = v + (a0 + gravityVec) * (0.5f * dt);
+                SimVec3 wMid = w * airSpinDecayHalf;
+                SimVec3 aMid = AirAcceleration(cfg, in ball, vMid, wMid);
+                SimVec3 vNext = v + (aMid + gravityVec) * dt;
+                w *= airSpinDecay;
+                p = p0 + (v + vNext) * (0.5f * dt);
+                v = vNext;
             }
-
-            SimVec3 p = ball.Position + v * dt;
 
             // Ground contact / bounce.
             if (p.Y < r)
@@ -158,6 +162,18 @@ namespace OpenFifa.Core
             return 0.5f * cfg.AirDensity * cfg.CrossSectionArea * LiftCoefficient(cfg, sp) * speed / spin;
         }
 
+        private static SimVec3 AirAcceleration(BallSimConfig cfg, in SimBall ball, SimVec3 v, SimVec3 w)
+        {
+            SimVec3 vAir = v - cfg.WindVelocity;
+            float airSpeed = vAir.Magnitude;
+            float sp = airSpeed > Epsilon ? cfg.Radius * w.Magnitude / airSpeed : 0f;
+            float cd = DragCoefficient(cfg, airSpeed, sp);
+            if (airSpeed > Epsilon) cd += cfg.DragSpinFactor * SimMath.Min(1f, sp);
+            SimVec3 drag = vAir * (-0.5f * cfg.AirDensity * cd * cfg.CrossSectionArea * airSpeed);
+            SimVec3 force = drag + MagnusForce(cfg, vAir, w, airSpeed) + KnuckleForce(cfg, in ball, vAir, w, airSpeed);
+            return force / SimMath.Max(1e-4f, cfg.Mass);
+        }
+
         /// <summary>
         /// Knuckleball force for a <see cref="KickStyle.Knuckle"/> strike (<see cref="SimBall.Knuckling"/>): side and
         /// vertical wobble for a fast ball with (almost) no spin. It is a smooth function of the flat distance flown
@@ -169,7 +185,7 @@ namespace OpenFifa.Core
         /// </summary>
         public static SimVec3 KnuckleForce(BallSimConfig cfg, in SimBall ball, SimVec3 v, SimVec3 w, float speed)
         {
-            if (!ball.Knuckling || cfg.KnuckleForceCoefficient <= 0f || speed <= cfg.KnuckleMinSpeed) return SimVec3.Zero;
+            if (!ball.Knuckling || cfg.KnuckleForceCoefficient <= 0f || speed <= cfg.KnuckleMinSpeed || speed < Epsilon) return SimVec3.Zero;
             float sp = cfg.Radius * w.Magnitude / speed;
             if (sp >= cfg.KnuckleMaxSpinParameter) return SimVec3.Zero;
             float weight = (1f - sp / cfg.KnuckleMaxSpinParameter)
@@ -186,16 +202,23 @@ namespace OpenFifa.Core
             float seed = ball.KnuckleSeed * SimMath.TwoPi;
             float s1 = SimMath.SinDeterministic(k * s + seed);
             float s2 = SimMath.SinDeterministic(0.77f * k * s + 2.7f * seed + 1.9f);
+            float s3 = SimMath.SinDeterministic(1.43f * k * s + 4.1f * seed + 0.7f);
             float q = 0.5f * cfg.AirDensity * cfg.CrossSectionArea * speed * speed * cfg.KnuckleForceCoefficient * weight;
-            return side * (q * s1) + up * (q * 0.6f * s2);
+            return side * (q * s1) + up * (q * (0.6f * s2 + 0.28f * s3));
         }
 
-        public static float DragCoefficient(BallSimConfig cfg, float speed)
+        public static float DragCoefficient(BallSimConfig cfg, float speed) => DragCoefficient(cfg, speed, 0f);
+
+        public static float DragCoefficient(BallSimConfig cfg, float speed, float spinParameter)
         {
-            if (speed <= cfg.DragCrisisStartSpeed) return cfg.DragCoefficientLowSpeed;
-            if (speed >= cfg.DragCrisisEndSpeed) return cfg.DragCoefficientHighSpeed;
-            float t = (speed - cfg.DragCrisisStartSpeed) / (cfg.DragCrisisEndSpeed - cfg.DragCrisisStartSpeed);
-            return SimMath.Lerp(cfg.DragCoefficientLowSpeed, cfg.DragCoefficientHighSpeed, t);
+            float shift = spinParameter > 0f ? cfg.SpinDragCrisisShift * SimMath.Min(spinParameter, 0.6f) : 0f;
+            float start = SimMath.Max(1f, cfg.DragCrisisStartSpeed - shift);
+            float end = SimMath.Max(1f, cfg.DragCrisisEndSpeed - shift);
+            if (speed <= start) return cfg.DragCoefficientLowSpeed;
+            if (speed >= end || end - start <= Epsilon) return cfg.DragCoefficientHighSpeed;
+            float u = SimMath.Clamp01((speed - start) / (end - start));
+            float s = u * u * u * (u * (u * 6f - 15f) + 10f);
+            return SimMath.Lerp(cfg.DragCoefficientLowSpeed, cfg.DragCoefficientHighSpeed, s);
         }
 
         /// <summary>Velocity of the contact point (bottom of the ball) relative to the ground.</summary>
@@ -208,16 +231,16 @@ namespace OpenFifa.Core
 
         private static void ApplyGroundFriction(ref SimVec3 v, ref SimVec3 w, BallSimConfig cfg, float dt)
         {
-            float m = cfg.Mass;
-            float r = cfg.Radius;
+            float m = SimMath.Max(1e-4f, cfg.Mass);
+            float r = SimMath.Max(1e-4f, cfg.Radius);
             SimVec3 slip = ContactSlip(v, w, r);
             float slipSpeed = slip.Magnitude;
-            float sideSpin = w.Y * SimMath.Decay(dt, 0.6f);
+            float sideSpin = w.Y * SimMath.Decay(dt, cfg.SideSpinGroundDecayTime);
 
             if (slipSpeed > 0.05f)
             {
                 // Kinetic friction at the contact point, capped at the impulse that would reach pure rolling.
-                float jToRoll = slipSpeed * m / (1f + m * r * r / cfg.MomentOfInertia);
+                float jToRoll = slipSpeed * m / (1f + m * r * r / SimMath.Max(1e-6f, cfg.MomentOfInertia));
                 float j = SimMath.Min(cfg.SlidingFriction * m * cfg.Gravity * dt, jToRoll);
                 ApplyContactImpulse(ref v, ref w, slip / slipSpeed * -j, cfg);
                 w = new SimVec3(w.X, sideSpin, w.Z);
@@ -237,28 +260,39 @@ namespace OpenFifa.Core
         }
 
         /// <summary>Applies an impulse J at the contact point (0, -r, 0): changes v and spin together.</summary>
-        private static void ApplyContactImpulse(ref SimVec3 v, ref SimVec3 w, SimVec3 impulse, BallSimConfig cfg)
+        private static void ApplyContactImpulse(ref SimVec3 v, ref SimVec3 w, SimVec3 impulse, BallSimConfig cfg) =>
+            ApplyContactImpulse(ref v, ref w, impulse, new SimVec3(0f, -cfg.Radius, 0f), cfg);
+
+        /// <summary>Applies an impulse J at <paramref name="contactArm"/> relative to the ball centre: changes v and spin together.</summary>
+        internal static void ApplyContactImpulse(ref SimVec3 v, ref SimVec3 w, SimVec3 impulse, SimVec3 contactArm, BallSimConfig cfg)
         {
-            v += impulse / cfg.Mass;
-            SimVec3 contactArm = new SimVec3(0f, -cfg.Radius, 0f);
-            w += SimVec3.Cross(contactArm, impulse) / cfg.MomentOfInertia;
+            float m = SimMath.Max(1e-4f, cfg.Mass);
+            float moi = SimMath.Max(1e-6f, cfg.MomentOfInertia);
+            v += impulse / m;
+            w += SimVec3.Cross(contactArm, impulse) / moi;
         }
 
         private static void Bounce(ref SimVec3 v, ref SimVec3 w, BallSimConfig cfg)
         {
-            float m = cfg.Mass;
+            float m = SimMath.Max(1e-4f, cfg.Mass);
+            float r = cfg.Radius;
             float impactSpeed = -v.Y;
+            float totalSpeed = v.Magnitude;
+            float sinTheta = totalSpeed > Epsilon ? SimMath.Clamp01(impactSpeed / totalSpeed) : 1f;
+            float oneMinus = 1f - sinTheta;
             float e = SimMath.Clamp(cfg.GroundRestitution - cfg.GroundRestitutionSpeedLoss * (impactSpeed / 20f), 0.2f, 0.95f);
-            float jn = m * (1f + e) * impactSpeed;
-            v = new SimVec3(v.X, e * impactSpeed, v.Z);
+            float eEff = SimMath.Clamp(e + cfg.GrazingBounceRestitutionBoost * oneMinus * oneMinus, 0.2f, 0.95f);
+            float jn = m * (1f + eEff) * impactSpeed;
+            v = new SimVec3(v.X, eEff * impactSpeed, v.Z);
 
-            // Tangential friction impulse (Cross's bouncing-ball model): topspin kicks on, backspin checks up.
-            SimVec3 slip = ContactSlip(v, w, cfg.Radius);
+            // Tangential friction impulse (Cross 2002 bouncing-ball model): topspin kicks on, backspin checks up.
+            SimVec3 slip = ContactSlip(v, w, r);
             float slipSpeed = slip.Magnitude;
-            if (slipSpeed > 1e-4f)
+            if (slipSpeed > Epsilon)
             {
-                float jToRoll = slipSpeed * m / (1f + m * cfg.Radius * cfg.Radius / cfg.MomentOfInertia);
-                float jt = SimMath.Min(cfg.BounceFriction * jn, jToRoll);
+                float jToRoll = slipSpeed * m / (1f + m * r * r / SimMath.Max(1e-6f, cfg.MomentOfInertia));
+                float jMax = (1f + cfg.GroundTangentialRestitution) * jToRoll;
+                float jt = SimMath.Min(cfg.BounceFriction * jn, jMax);
                 ApplyContactImpulse(ref v, ref w, slip / slipSpeed * -jt, cfg);
             }
         }
@@ -294,48 +328,86 @@ namespace OpenFifa.Core
             SimVec3 b = which == 0 ? leftTop : rightTop;
             // Overlapping from the start: resolve at the end position (as a static contact).
             SimVec3 pc = best > 0f ? p0 + (p - p0) * best : p;
-            if (!Reflect(ref pc, ref v, ref w, a, b, minDist, cfg.PostRestitution)) return BallStepFlags.None;
+            if (!Reflect(ref pc, ref v, ref w, a, b, minDist, cfg.PostRestitution, cfg)) return BallStepFlags.None;
             p = pc;
             return which == 2 ? BallStepFlags.HitCrossbar : BallStepFlags.HitPost;
         }
 
-        /// <summary>Pushes the ball out of the capsule [a, b] and reflects an approaching velocity. False if separating.</summary>
+        /// <summary>Pushes the ball out of the capsule [a, b] and reflects an approaching velocity with spin-coupled friction. False if separating.</summary>
         private static bool Reflect(ref SimVec3 p, ref SimVec3 v, ref SimVec3 w, SimVec3 a, SimVec3 b, float minDist,
-            float restitution)
+            float restitution, BallSimConfig cfg)
         {
             SimVec3 q = SimGeometry.ClosestOnSegment(p, a, b);
             SimVec3 d = p - q;
             float dist = d.Magnitude;
             SimVec3 n = dist > 1e-6f ? d / dist : -v.Normalized;
+            if (n.SqrMagnitude < 0.5f) return false;
             float vn = SimVec3.Dot(v, n);
             if (vn >= 0f) return false;
             p = q + n * minDist;
+
+            float m = SimMath.Max(1e-4f, cfg.Mass);
+            float r = cfg.Radius;
+            float jn = m * (1f + restitution) * (-vn);
             v -= n * ((1f + restitution) * vn);
-            w *= 0.6f;
+
+            SimVec3 contactArm = n * -r;
+            SimVec3 vContact = v + SimVec3.Cross(w, contactArm);
+            SimVec3 vt = vContact - n * SimVec3.Dot(vContact, n);
+            float vtSpeed = vt.Magnitude;
+            if (vtSpeed > Epsilon)
+            {
+                float jToZero = vtSpeed * m / (1f + m * r * r / SimMath.Max(1e-6f, cfg.MomentOfInertia));
+                float jMax = (1f + cfg.PostTangentialRestitution) * jToZero;
+                float jt = SimMath.Min(cfg.PostBounceFriction * jn, jMax);
+                ApplyContactImpulse(ref v, ref w, (vt / vtSpeed) * -jt, contactArm, cfg);
+            }
+
             return true;
         }
 
         private static void StepInNet(ref SimBall ball, BallSimConfig cfg, PitchSpec pitch, float dt)
         {
             float r = cfg.Radius;
+            float side = ball.InNet;
             SimVec3 v = ball.Velocity * SimMath.Decay(dt, cfg.NetDampingTime);
             v += new SimVec3(0f, -cfg.Gravity * dt, 0f);
-            SimVec3 p = ball.Position + v * dt;
 
-            float side = ball.InNet;
             float maxX = pitch.GoalWidth * 0.5f - r;
             float maxY = pitch.GoalHeight - r;
             float nearZ = pitch.HalfLength + r;
-            float farZ = pitch.HalfLength + cfg.NetDepth - r;
             float e = cfg.NetRestitution;
 
-            float x = p.X, y = p.Y, z = p.Z * side;
+            float x = ball.Position.X + v.X * dt;
+            float y = ball.Position.Y + v.Y * dt;
+            float z = (ball.Position.Z + v.Z * dt) * side;
             float vx = v.X, vy = v.Y, vz = v.Z * side;
-            if (x > maxX) { x = maxX; vx = -vx * e; }
-            if (x < -maxX) { x = -maxX; vx = -vx * e; }
-            if (y > maxY) { y = maxY; vy = -vy * e; }
+
+            if (x > maxX) { x = maxX; vx = vx > 0f ? -vx * e : vx; }
+            if (x < -maxX) { x = -maxX; vx = vx < 0f ? -vx * e : vx; }
+            if (y > maxY) { y = maxY; vy = vy > 0f ? -vy * e : vy; }
             if (y < r) { y = r; vy = vy < 0f ? -vy * e : vy; }
-            if (z > farZ) { z = farZ; vz = -vz * e; }
+
+            float tHeight = SimMath.Clamp01(y / SimMath.Max(0.1f, pitch.GoalHeight));
+            float netZ = pitch.HalfLength + SimMath.Lerp(cfg.NetDepth, cfg.NetTopDepth, tHeight);
+            float maxBackZ = SimMath.Max(nearZ, netZ - r);
+            float compliance = SimMath.Max(0f, cfg.NetPocketCompliance);
+            float hardMaxZ = maxBackZ + compliance;
+            if (z > maxBackZ)
+            {
+                float pen = z - maxBackZ;
+                float penRatio = compliance > 1e-4f ? SimMath.Clamp01(pen / compliance) : 1f;
+                // Progressive spring-damper deceleration inside the yielding net pocket.
+                float damp = 1f / (1f + (10f + 45f * penRatio + 1.5f * SimMath.Abs(vz)) * dt);
+                vz *= damp;
+                vz -= 160f * pen * dt;
+                z = ball.Position.Z * side + vz * dt;
+                if (z > hardMaxZ)
+                {
+                    z = hardMaxZ;
+                    if (vz > 0f) vz = -vz * e;
+                }
+            }
             if (z < nearZ) { z = nearZ; vz = vz < 0f ? -vz * e : vz; }
 
             ball.Position = new SimVec3(x, y, z * side);

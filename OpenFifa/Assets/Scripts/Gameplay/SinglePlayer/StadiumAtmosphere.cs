@@ -209,7 +209,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 }
                 else
                 {
-                    RenderSettings.fog = false;
+                    RenderSettings.fog = true;
+                    RenderSettings.fogMode = FogMode.ExponentialSquared;
+                    RenderSettings.fogDensity = 0.00085f;
+                    RenderSettings.fogColor = new Color(0.72f, 0.81f, 0.90f, 1f);
                 }
             }
 
@@ -455,25 +458,25 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 tone.mode.Override(TonemappingMode.ACES);
 
                 var col = profile.Add<ColorAdjustments>(true);
-                col.postExposure.Override(0.05f);
-                col.contrast.Override(10f);
-                col.saturation.Override(-15f);
+                col.postExposure.Override(0.08f);
+                col.contrast.Override(15f);
+                col.saturation.Override(8f);
 
                 var wb = profile.Add<WhiteBalance>(true);
-                wb.temperature.Override(12f);
+                wb.temperature.Override(8f);
 
                 var lgg = profile.Add<LiftGammaGain>(true);
                 lgg.lift.Override(new Vector4(1f, 0.995f, 0.98f, 0.02f));
                 lgg.gain.Override(new Vector4(1f, 0.995f, 0.985f, 0f));
 
                 var vig = profile.Add<Vignette>(true);
-                vig.intensity.Override(0.16f);
+                vig.intensity.Override(0.13f);
                 vig.smoothness.Override(0.45f);
 
                 var bloom = profile.Add<Bloom>(true);
-                bloom.threshold.Override(1.1f);
-                bloom.intensity.Override(0.35f);
-                bloom.scatter.Override(0.6f);
+                bloom.threshold.Override(1.05f);
+                bloom.intensity.Override(0.40f);
+                bloom.scatter.Override(0.62f);
 
                 _baseVolume.sharedProfile = profile;
             }
@@ -510,6 +513,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 _colorAdj.active = true;
                 _colorAdj.postExposure.Override(preset.ColorExposure);
                 _colorAdj.contrast.Override(preset.ColorContrast);
+                _colorAdj.saturation.Override(preset.ColorSaturation);
             }
             if (_whiteBal != null)
             {

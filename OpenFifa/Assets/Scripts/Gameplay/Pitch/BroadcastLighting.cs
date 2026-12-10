@@ -47,12 +47,12 @@ namespace OpenFifa.Gameplay
         public float BloomIntensity;
         public float ColorExposure;
         public float ColorContrast;
+        public float ColorSaturation;
     }
 
     /// <summary>
-    /// Daytime broadcast lighting for the match: a slightly warm sun with softer, lighter shadows (strength 0.8, URP
-    /// high soft-shadow filter), a trilight ambient fill so the shaded side of players is not black, and post AA.
-    /// Also provides <see cref="StadiumTimeOfDay"/> lighting &amp; sky presets (Daylight, Dusk, Night).
+    /// Broadcast lighting for the match: golden-hour directional sunlight with rich shadow contrast, cool sky shadow fill,
+    /// and crisp ACES post-grade. Also provides <see cref="StadiumTimeOfDay"/> lighting &amp; sky presets (Daylight, Dusk, Night).
     /// Called by SinglePlayerMatchController after it positions the sun and camera. Values are in one place to tune.
     /// <para>
     /// Quality tier (<see cref="RenderQualityTiers"/>): desktop and captures keep the high tier (SMAA High over MSAA 4x,
@@ -62,14 +62,14 @@ namespace OpenFifa.Gameplay
     /// </summary>
     public static class BroadcastLighting
     {
-        public const float SunIntensity = 1.2f;
-        public const float ShadowStrength = 0.8f;
-        public static readonly Color SunColour = new Color(1f, 0.965f, 0.91f);   // ~5200 K afternoon sun
+        public const float SunIntensity = 1.55f;
+        public const float ShadowStrength = 0.82f;
+        public static readonly Color SunColour = new Color(1f, 0.945f, 0.855f);   // golden late-afternoon stadium sun
 
-        // Ambient (linear). Up-facing grass gets ~0.35 of fill against the sun's ~0.77; player sides get ~0.3.
-        public static readonly Color AmbientSkyLinear = new Color(0.33f, 0.36f, 0.42f);
-        public static readonly Color AmbientEquatorLinear = new Color(0.31f, 0.30f, 0.28f);
-        public static readonly Color AmbientGroundLinear = new Color(0.10f, 0.095f, 0.075f);
+        // Ambient (linear). Cool sky shadow fill contrasting warm key light + natural turf bounce.
+        public static readonly Color AmbientSkyLinear = new Color(0.24f, 0.34f, 0.50f);
+        public static readonly Color AmbientEquatorLinear = new Color(0.28f, 0.30f, 0.31f);
+        public static readonly Color AmbientGroundLinear = new Color(0.09f, 0.12f, 0.07f);
 
         /// <summary>Returns the tuned broadcast lighting and sky dome preset for <paramref name="timeOfDay"/>.</summary>
         public static StadiumLightingPreset GetPreset(StadiumTimeOfDay timeOfDay)
@@ -80,79 +80,81 @@ namespace OpenFifa.Gameplay
                     return new StadiumLightingPreset
                     {
                         TimeOfDay = StadiumTimeOfDay.Dusk,
-                        SunEuler = new Vector3(18f, -58f, 0f),
-                        SunColor = new Color(1f, 0.68f, 0.36f),
-                        SunIntensity = 1.1f,
-                        ShadowStrength = 0.72f,
-                        AmbientSkyLinear = new Color(0.24f, 0.24f, 0.36f),
-                        AmbientEquatorLinear = new Color(0.36f, 0.27f, 0.26f),
-                        AmbientGroundLinear = new Color(0.11f, 0.10f, 0.12f),
-                        FloodlightStrength = 0.68f,
-                        VolumetricConeAlpha = 0.38f,
+                        SunEuler = new Vector3(15f, -52f, 0f),
+                        SunColor = new Color(1f, 0.64f, 0.32f),
+                        SunIntensity = 1.35f,
+                        ShadowStrength = 0.78f,
+                        AmbientSkyLinear = new Color(0.22f, 0.20f, 0.38f),
+                        AmbientEquatorLinear = new Color(0.34f, 0.25f, 0.28f),
+                        AmbientGroundLinear = new Color(0.10f, 0.09f, 0.12f),
+                        FloodlightStrength = 0.75f,
+                        VolumetricConeAlpha = 0.46f,
                         FloodlightBeamColor = new Color(1f, 0.92f, 0.76f, 1f),
-                        SkyZenithColor = new Color(0.085f, 0.125f, 0.29f),
-                        SkyMidColor = new Color(0.28f, 0.21f, 0.42f),
-                        SkyHorizonColor = new Color(0.92f, 0.50f, 0.26f),
+                        SkyZenithColor = new Color(0.075f, 0.11f, 0.28f),
+                        SkyMidColor = new Color(0.26f, 0.19f, 0.41f),
+                        SkyHorizonColor = new Color(0.94f, 0.48f, 0.24f),
                         SkyGroundColor = new Color(0.14f, 0.12f, 0.18f),
-                        SkySunColor = new Color(1.0f, 0.72f, 0.38f),
+                        SkySunColor = new Color(1.0f, 0.70f, 0.36f),
                         SkySunDiscThreshold = 0.9978f,
                         SkySunGlowPower = 18f,
-                        SkySunGlowIntensity = 0.85f,
+                        SkySunGlowIntensity = 0.90f,
                         SkyMoonMode = false,
-                        SkyCloudColor = new Color(0.98f, 0.76f, 0.56f),
-                        SkyCloudShadeColor = new Color(0.36f, 0.30f, 0.48f),
+                        SkyCloudColor = new Color(0.98f, 0.74f, 0.52f),
+                        SkyCloudShadeColor = new Color(0.34f, 0.28f, 0.46f),
                         SkyCloudCoverage = 0.46f,
                         SkyHorizonPower = 3.2f,
-                        SkyStarIntensity = 0.18f,
-                        SkyStadiumGlow = 0.22f,
+                        SkyStarIntensity = 0.20f,
+                        SkyStadiumGlow = 0.26f,
                         SkyStadiumGlowColor = new Color(0.95f, 0.82f, 0.62f),
-                        WhiteBalanceTemperature = 22f,
-                        BloomIntensity = 0.52f,
-                        ColorExposure = 0.08f,
-                        ColorContrast = 12f,
+                        WhiteBalanceTemperature = 16f,
+                        BloomIntensity = 0.54f,
+                        ColorExposure = 0.09f,
+                        ColorContrast = 14f,
+                        ColorSaturation = 10f,
                     };
 
                 case StadiumTimeOfDay.Night:
                     return new StadiumLightingPreset
                     {
                         TimeOfDay = StadiumTimeOfDay.Night,
-                        SunEuler = new Vector3(52f, -75f, 0f),
-                        SunColor = new Color(0.82f, 0.89f, 1.0f),
-                        SunIntensity = 0.85f,
-                        ShadowStrength = 0.68f,
-                        AmbientSkyLinear = new Color(0.18f, 0.23f, 0.34f),
-                        AmbientEquatorLinear = new Color(0.25f, 0.27f, 0.31f),
-                        AmbientGroundLinear = new Color(0.09f, 0.10f, 0.12f),
+                        SunEuler = new Vector3(50f, -72f, 0f),
+                        SunColor = new Color(0.86f, 0.93f, 1.0f),
+                        SunIntensity = 1.10f,
+                        ShadowStrength = 0.76f,
+                        AmbientSkyLinear = new Color(0.15f, 0.21f, 0.34f),
+                        AmbientEquatorLinear = new Color(0.22f, 0.25f, 0.30f),
+                        AmbientGroundLinear = new Color(0.08f, 0.10f, 0.11f),
                         FloodlightStrength = 1.0f,
-                        VolumetricConeAlpha = 0.82f,
+                        VolumetricConeAlpha = 0.86f,
                         FloodlightBeamColor = new Color(0.88f, 0.95f, 1.0f, 1f),
-                        SkyZenithColor = new Color(0.025f, 0.04f, 0.10f),
-                        SkyMidColor = new Color(0.06f, 0.105f, 0.22f),
-                        SkyHorizonColor = new Color(0.13f, 0.21f, 0.36f),
+                        SkyZenithColor = new Color(0.022f, 0.038f, 0.095f),
+                        SkyMidColor = new Color(0.055f, 0.10f, 0.21f),
+                        SkyHorizonColor = new Color(0.12f, 0.20f, 0.35f),
                         SkyGroundColor = new Color(0.05f, 0.07f, 0.11f),
                         SkySunColor = new Color(0.88f, 0.93f, 1.0f),
                         SkySunDiscThreshold = 0.9988f,
                         SkySunGlowPower = 48f,
-                        SkySunGlowIntensity = 0.32f,
+                        SkySunGlowIntensity = 0.34f,
                         SkyMoonMode = true,
                         SkyCloudColor = new Color(0.32f, 0.40f, 0.56f),
                         SkyCloudShadeColor = new Color(0.10f, 0.14f, 0.24f),
                         SkyCloudCoverage = 0.36f,
                         SkyHorizonPower = 4.2f,
                         SkyStarIntensity = 0.85f,
-                        SkyStadiumGlow = 0.42f,
+                        SkyStadiumGlow = 0.46f,
                         SkyStadiumGlowColor = new Color(0.68f, 0.84f, 1.0f),
-                        WhiteBalanceTemperature = -6f,
-                        BloomIntensity = 0.64f,
-                        ColorExposure = 0.12f,
-                        ColorContrast = 14f,
+                        WhiteBalanceTemperature = -5f,
+                        BloomIntensity = 0.62f,
+                        ColorExposure = 0.11f,
+                        ColorContrast = 15f,
+                        ColorSaturation = 6f,
                     };
 
                 default: // Daylight
                     return new StadiumLightingPreset
                     {
                         TimeOfDay = StadiumTimeOfDay.Daylight,
-                        SunEuler = new Vector3(40f, -75f, 0f),
+                        SunEuler = new Vector3(31f, -54f, 0f),
                         SunColor = SunColour,
                         SunIntensity = SunIntensity,
                         ShadowStrength = ShadowStrength,
@@ -162,26 +164,27 @@ namespace OpenFifa.Gameplay
                         FloodlightStrength = 0f,
                         VolumetricConeAlpha = 0f,
                         FloodlightBeamColor = new Color(1f, 0.98f, 0.92f, 0f),
-                        SkyZenithColor = new Color(0.17f, 0.41f, 0.74f),
-                        SkyMidColor = new Color(0.38f, 0.62f, 0.88f),
-                        SkyHorizonColor = new Color(0.75f, 0.86f, 0.95f),
-                        SkyGroundColor = new Color(0.22f, 0.27f, 0.24f),
-                        SkySunColor = new Color(1f, 0.96f, 0.88f),
+                        SkyZenithColor = new Color(0.13f, 0.36f, 0.72f),
+                        SkyMidColor = new Color(0.35f, 0.60f, 0.88f),
+                        SkyHorizonColor = new Color(0.76f, 0.85f, 0.93f),
+                        SkyGroundColor = new Color(0.20f, 0.25f, 0.22f),
+                        SkySunColor = new Color(1f, 0.95f, 0.84f),
                         SkySunDiscThreshold = 0.9985f,
-                        SkySunGlowPower = 26f,
-                        SkySunGlowIntensity = 0.60f,
+                        SkySunGlowPower = 24f,
+                        SkySunGlowIntensity = 0.68f,
                         SkyMoonMode = false,
-                        SkyCloudColor = new Color(1f, 0.99f, 0.97f),
-                        SkyCloudShadeColor = new Color(0.66f, 0.74f, 0.84f),
-                        SkyCloudCoverage = 0.40f,
+                        SkyCloudColor = new Color(1f, 0.99f, 0.96f),
+                        SkyCloudShadeColor = new Color(0.62f, 0.71f, 0.82f),
+                        SkyCloudCoverage = 0.38f,
                         SkyHorizonPower = 4.0f,
                         SkyStarIntensity = 0f,
                         SkyStadiumGlow = 0.06f,
                         SkyStadiumGlowColor = new Color(0.85f, 0.92f, 1.0f),
-                        WhiteBalanceTemperature = 12f,
-                        BloomIntensity = 0.35f,
-                        ColorExposure = 0.05f,
-                        ColorContrast = 10f,
+                        WhiteBalanceTemperature = 8f,
+                        BloomIntensity = 0.40f,
+                        ColorExposure = 0.08f,
+                        ColorContrast = 15f,
+                        ColorSaturation = 8f,
                     };
             }
         }

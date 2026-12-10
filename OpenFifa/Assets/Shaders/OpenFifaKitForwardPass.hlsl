@@ -218,14 +218,13 @@ void KitForwardFragment(
             half backScatter = pow(saturate(dot(V, -skinLight.direction + inputData.normalWS * 0.35)), 3.0) * saturate(0.25 + curv);
             color.rgb += surf.albedo * skinLight.color * skinLight.distanceAttenuation * half3(1.0, 0.34, 0.18) * (backScatter * 0.22 * surf.skinMask);
 
-            // Dynamic sweat micro-sheen lobe (energy-weighted GGX-like tight pore glints, only when _SkinSweat > 0).
-            if (_SkinSweat > 0.01)
-            {
-                half3 H = SafeNormalize(skinLight.direction + V);
-                half ndh = saturate(dot(inputData.normalWS, H));
-                half sweatSpec = pow(ndh, 64.0) * 0.25 * _SkinSweat * saturate(ndl * 4.0);
-                color.rgb += skinLight.color * skinLight.distanceAttenuation * skinLight.shadowAttenuation * sweatSpec * surf.skinMask;
-            }
+            // Baseline + dynamic sweat dermal sheen lobe (subtle natural cheekbone/brow/shoulder highlights under ACES).
+            float effSweat = max(_SkinSweat, 0.16);
+            half3 H = SafeNormalize(skinLight.direction + V);
+            half ndh = saturate(dot(inputData.normalWS, H));
+            half sweatSpec = pow(ndh, 64.0) * 0.24 * (half)effSweat * saturate(ndl * 4.0);
+            half softSkinLobe = pow(ndh, 18.0) * 0.025 * saturate(ndl * 3.0);
+            color.rgb += skinLight.color * skinLight.distanceAttenuation * skinLight.shadowAttenuation * (sweatSpec + softSkinLobe) * surf.skinMask;
         }
         else if (_SkinWrap > 0.001)
         {
@@ -250,7 +249,7 @@ void KitForwardFragment(
     half sheenAmount = _SheenStrength * surf.sheenMask;
     if (sheenAmount > 0.001)
     {
-        half3 sheenColor = _SheenColor.rgb * lerp(half3(1, 1, 1), surf.albedo, 0.5) * sheenAmount;
+        half3 sheenColor = _SheenColor.rgb * lerp(half3(1, 1, 1), surf.albedo, 0.42) * sheenAmount;
         half3 V = inputData.viewDirectionWS;
         half3 N = inputData.normalWS;
 
@@ -258,9 +257,11 @@ void KitForwardFragment(
         half3 mainColor = mainLight.color * (mainLight.distanceAttenuation * mainLight.shadowAttenuation);
         half3 sheen = KitSheenLobe(sheenColor, _SheenRoughness, N, V, mainLight.direction, mainColor);
 
-        // Ambient sheen: rim brightening from the sky / probes.
-        half fresnel = pow(1.0 - saturate(dot(N, V)), 4.0);
-        sheen += sheenColor * fresnel * inputData.bakedGI * surf.occlusion;
+        // Grazing Fresnel rim from directional key & ambient sky probes for cloth dimensionality.
+        half ndv = saturate(dot(N, V));
+        half fresnel = pow(1.0 - ndv, 3.4);
+        half keyWrap = saturate(dot(N, mainLight.direction) * 0.5 + 0.5);
+        sheen += sheenColor * fresnel * (inputData.bakedGI * 0.85 + mainColor * keyWrap * 0.24) * surf.occlusion;
 
         color.rgb += sheen;
     }

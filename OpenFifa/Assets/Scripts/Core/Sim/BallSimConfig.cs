@@ -30,6 +30,12 @@ namespace OpenFifa.Core
         public float DragCrisisStartSpeed = 10f;
         public float DragCrisisEndSpeed = 16f;
 
+        /// <summary>Downward shift of drag-crisis speeds per unit of spin parameter (capped at Sp = 0.6).</summary>
+        public float SpinDragCrisisShift = 2.5f;
+
+        /// <summary>Ambient wind velocity (m/s) applied to airborne aerodynamic forces.</summary>
+        public SimVec3 WindVelocity = SimVec3.Zero;
+
         /// <summary>
         /// Legacy linear Magnus factor S in F = S (omega x v), in kg. Only used when <see cref="UseSpinParameterLift"/>
         /// is false. 0.0020 bends a 25 m/s, 60 rad/s kick ~ 2-4 m over 25 m.
@@ -94,6 +100,15 @@ namespace OpenFifa.Core
         /// <summary>Tangential friction coefficient during a bounce (couples spin and velocity).</summary>
         public float BounceFriction = 0.80f;
 
+        /// <summary>Tangential restitution during ground bounce (Cross 2002 elastic turf grip).</summary>
+        public float GroundTangentialRestitution = 0.14f;
+
+        /// <summary>Extra vertical restitution for shallow grazing bounces ((1 - sinTheta)^2).</summary>
+        public float GrazingBounceRestitutionBoost = 0.08f;
+
+        /// <summary>Side-spin decay time constant (s) while the ball is on the turf.</summary>
+        public float SideSpinGroundDecayTime = 0.75f;
+
         /// <summary>
         /// Gentle lateral swerve factor for spinning ground passes (F = this * (w_side x v)). Applied only when
         /// |Spin.Y| &gt; 3 rad/s and flat speed &gt; 2 m/s, leaving zero-spin rolls unaffected.
@@ -127,8 +142,20 @@ namespace OpenFifa.Core
         /// <summary>Restitution against the goal frame.</summary>
         public float PostRestitution = 0.7f;
 
-        /// <summary>Depth of the net behind the goal line.</summary>
+        /// <summary>Tangential friction coefficient against the goal frame.</summary>
+        public float PostBounceFriction = 0.35f;
+
+        /// <summary>Tangential restitution against the goal frame.</summary>
+        public float PostTangentialRestitution = 0.12f;
+
+        /// <summary>Depth of the net behind the goal line at ground level.</summary>
         public float NetDepth = 2.0f;
+
+        /// <summary>Depth of the sloped net behind the crossbar at roof level.</summary>
+        public float NetTopDepth = 1.0f;
+
+        /// <summary>Maximum elastic pocket give (m) behind the sloped back-net boundary.</summary>
+        public float NetPocketCompliance = 0.24f;
 
         /// <summary>Velocity damping time constant (s) once the ball is in the net.</summary>
         public float NetDampingTime = 0.08f;
@@ -186,18 +213,24 @@ namespace OpenFifa.Core
                 case PitchSurface.Dry:
                     c.GroundRestitution *= 1.04f;
                     c.BounceFriction *= 1.1f;
+                    c.GroundTangentialRestitution *= 1.28f;
+                    c.SideSpinGroundDecayTime = 0.55f;
                     c.RollingResistance *= 0.85f;
                     break;
                 case PitchSurface.Wet:
                     c.GroundRestitution *= 0.85f;
                     c.BounceFriction *= 0.45f;
+                    c.GroundTangentialRestitution *= 0.14f;
+                    c.SideSpinGroundDecayTime = 1.15f;
                     c.SlidingFriction *= 0.55f;
                     c.RollingResistance *= 0.7f;
-                    c.RollingDragPerSpeed += 0.035f;
+                    c.RollingDragPerSpeed += 0.045f;
                     break;
                 case PitchSurface.Heavy:
                     c.GroundRestitution *= 0.8f;
                     c.BounceFriction *= 1.2f;
+                    c.GroundTangentialRestitution *= 0.43f;
+                    c.SideSpinGroundDecayTime = 0.45f;
                     c.SlidingFriction *= 1.25f;
                     c.RollingResistance *= 1.3f;
                     c.RollingDragPerSpeed += 0.02f;

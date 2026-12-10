@@ -46,7 +46,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
 
         private static Sprite s_roundedFill, s_roundedOutline;
         private static Sprite s_chamferFill, s_chamferOutline;
-        private static Sprite s_circle, s_ring, s_slash, s_star, s_gradV, s_gradH;
+        private static Sprite s_circle, s_ring, s_slash, s_star, s_gradV, s_gradH, s_sharpCard;
 
         /// <summary>Global UI sound sink wired by <see cref="EaFcUiDirector"/>.</summary>
         internal static Action<string> UiSoundHandler;
@@ -160,6 +160,15 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             {
                 if (s_gradH == null) s_gradH = CreateGradientSprite(true);
                 return s_gradH;
+            }
+        }
+
+        public static Sprite SharpCardSprite
+        {
+            get
+            {
+                if (s_sharpCard == null) s_sharpCard = CreateSharpCardSprite(64, 96);
+                return s_sharpCard;
             }
         }
 
@@ -779,6 +788,57 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             tex.SetPixels32(px);
             tex.Apply(false, true);
             return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        private static Sprite CreateSharpCardSprite(int width, int height)
+        {
+            var px = new Color32[width * height];
+            float halfW = width * 0.5f;
+            float halfH = height * 0.5f;
+            const float radius = 5f;
+            // 1px transparent outer margin prevents bilinear clamp bleed when rotated.
+            float extX = halfW - 1f - radius;
+            float extY = halfH - 1f - radius;
+
+            for (int y = 0; y < height; y++)
+            {
+                float v = (y + 0.5f) / height;
+                for (int x = 0; x < width; x++)
+                {
+                    float u = (x + 0.5f) / width;
+                    float dx = Mathf.Abs((x + 0.5f) - halfW) - extX;
+                    float dy = Mathf.Abs((y + 0.5f) - halfH) - extY;
+                    float ox = Mathf.Max(dx, 0f);
+                    float oy = Mathf.Max(dy, 0f);
+                    float dist = Mathf.Sqrt(ox * ox + oy * oy) + Mathf.Min(Mathf.Max(dx, dy), 0f) - radius;
+
+                    float outerAlpha = Mathf.Clamp01(0.5f - dist);
+                    float sheenBand = Mathf.Exp(-Mathf.Pow((u * 0.8f + v * 0.5f - 0.82f) / 0.16f, 2f));
+                    float sheen = Mathf.Clamp01(sheenBand * 0.85f + (v - 0.3f) * 0.25f);
+                    float shade = Mathf.Lerp(0.92f, 1.0f, sheen);
+
+                    // Clean 1.5px slightly darker beveled inner border.
+                    float borderMask = Mathf.Clamp01((dist + 1.5f) * 1.25f);
+                    float rimShade = Mathf.Lerp(0.84f, 0.72f, 1f - v);
+                    shade = Mathf.Lerp(shade, rimShade, borderMask * 0.85f);
+
+                    byte c = (byte)Mathf.RoundToInt(shade * 255f);
+                    byte a = (byte)Mathf.RoundToInt(outerAlpha * 255f);
+                    px[y * width + x] = new Color32(c, c, c, a);
+                }
+            }
+
+            var tex = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "UiSharpCard",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.DontSave,
+            };
+            tex.SetPixels32(px);
+            tex.Apply(false, true);
+            return Sprite.Create(tex, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), 100f, 0,
+                SpriteMeshType.FullRect, Vector4.zero);
         }
     }
 
