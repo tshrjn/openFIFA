@@ -92,6 +92,15 @@ Shader "OpenFifa/Kit"
         _Sweat("Sweat", Range(0, 1)) = 0
         _Dirt("Dirt", Range(0, 1)) = 0
         _DirtColor("Dirt Colour", Color) = (0.24, 0.2, 0.12, 1)
+
+        [Header(NeDO Cloth Garment)]
+        [ToggleUI] _HasGarmentMesh("Has 3D Garment Mesh", Float) = 0
+        [NoScaleOffset][Normal] _ClothNormalMap("NeDO Cloth Normal", 2D) = "bump" {}
+        [ToggleUI] _HasClothNormalMap("Has Cloth Normal Map", Float) = 0
+        _ClothNormalScale("Cloth Normal Scale", Range(0, 2)) = 0.85
+        [NoScaleOffset] _ClothAOMap("NeDO Cloth AO", 2D) = "white" {}
+        [ToggleUI] _HasClothAOMap("Has Cloth AO Map", Float) = 0
+        _ClothAOStrength("Cloth AO Strength", Range(0, 1)) = 0.65
     }
 
     SubShader
@@ -140,6 +149,7 @@ Shader "OpenFifa/Kit"
 
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
 
             #include "OpenFifaKitForwardPass.hlsl"
             ENDHLSL
@@ -163,6 +173,7 @@ Shader "OpenFifa/Kit"
             #pragma multi_compile_instancing
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
 
             #include "OpenFifaKitDepthPasses.hlsl"
             ENDHLSL
@@ -184,6 +195,7 @@ Shader "OpenFifa/Kit"
 
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
 
             #include "OpenFifaKitDepthPasses.hlsl"
             ENDHLSL
@@ -205,6 +217,7 @@ Shader "OpenFifa/Kit"
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
             #pragma multi_compile_instancing
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
 
             #include "OpenFifaKitDepthPasses.hlsl"
             ENDHLSL

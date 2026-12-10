@@ -16,7 +16,13 @@ namespace OpenFifa.Gameplay
         /// </summary>
         public const float GaitScale = 1.05f;
 
+        public const string ClothNormalResourcePath = "Cloth/AthleteCloth_Normal";
+        public const string ClothAOResourcePath = "Cloth/AthleteCloth_AO";
+
         private static readonly int HeadParamsId = Shader.PropertyToID("_HeadParams");
+        private static Texture2D _cachedClothNormal;
+        private static Texture2D _cachedClothAO;
+        private static bool _clothMapsLoaded;
 
         /// <summary>True when any skinned renderer under the model is an athlete body LOD.</summary>
         public static bool IsAthlete(GameObject model)
@@ -27,6 +33,35 @@ namespace OpenFifa.Gameplay
             return false;
         }
 
+        /// <summary>
+        /// True when the athlete model carries 3D NeDO garment meshes encoded via Vertex Color G
+        /// (0 = body, 0.5 = shorts, 1.0 = jersey; produced by tools/blender/athlete_cloth.py).
+        /// </summary>
+        public static bool HasGarmentMesh(GameObject model)
+        {
+            if (model == null) return false;
+            foreach (var smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var mesh = smr.sharedMesh;
+                if (mesh == null || !mesh.name.StartsWith(AthleteHeadSpace.MeshPrefix)) continue;
+                if (!mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color)) continue;
+                if (!mesh.isReadable) return true; // baked with vertex color attribute from athlete_cloth.py
+                var colors = mesh.colors32;
+                if (colors != null && colors.Length > 0)
+                {
+                    bool hasBody = false, hasCloth = false;
+                    for (int i = 0; i < colors.Length; i++)
+                    {
+                        byte g = colors[i].g;
+                        if (g < 40) hasBody = true;
+                        else if (g > 180) hasCloth = true;
+                        if (hasBody && hasCloth) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         /// <summary>Kit shader head parameters (centre y, centre z, half width, half depth) for the athlete head.</summary>
         public static Vector4 HeadParams =>
             new Vector4(AthleteHeadSpace.CentreKitY, AthleteHeadSpace.CentreKitZ, AthleteHeadSpace.HalfWidth, AthleteHeadSpace.HalfDepth);
@@ -34,6 +69,31 @@ namespace OpenFifa.Gameplay
         public static void ApplyHeadParams(Material material)
         {
             if (material != null && material.HasProperty(HeadParamsId)) material.SetVector(HeadParamsId, HeadParams);
+        }
+
+        /// <summary>Enables 3D NeDO garment shading and binds the baked cloth Normal/AO maps when present.</summary>
+        public static void ApplyGarmentMaps(Material material, bool hasGarment)
+        {
+            if (material == null || !material.HasProperty(KitShaderIds.HasGarmentMesh)) return;
+            material.SetFloat(KitShaderIds.HasGarmentMesh, hasGarment ? 1f : 0f);
+            if (!hasGarment) return;
+
+            if (!_clothMapsLoaded)
+            {
+                _clothMapsLoaded = true;
+                _cachedClothNormal = Resources.Load<Texture2D>(ClothNormalResourcePath);
+                _cachedClothAO = Resources.Load<Texture2D>(ClothAOResourcePath);
+            }
+            if (_cachedClothNormal != null)
+            {
+                material.SetTexture(KitShaderIds.ClothNormalMap, _cachedClothNormal);
+                material.SetFloat(KitShaderIds.HasClothNormalMap, 1f);
+            }
+            if (_cachedClothAO != null)
+            {
+                material.SetTexture(KitShaderIds.ClothAOMap, _cachedClothAO);
+                material.SetFloat(KitShaderIds.HasClothAOMap, 1f);
+            }
         }
 
         /// <summary>

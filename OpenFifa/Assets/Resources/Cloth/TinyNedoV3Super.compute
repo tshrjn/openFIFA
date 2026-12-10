@@ -1,0 +1,106 @@
+// Tiny-NeDO v3 — Unity HLSL Compute Shader: Level-2 Ultra-Coarse Super-Cluster V-Cycle
+// Slots cleanly between `nedo_coarse1` and `nedo_coarse2` using offsets 11272..13383
+// of `tiny_nedo_v3_w32.f16.bin` (+4.2 KB FP16 -> 26.8 KB total).
+#pragma kernel SuperClear
+#pragma kernel SuperRestrict
+#pragma kernel SuperHop1
+#pragma kernel SuperHop2
+#pragma kernel SuperProlong
+
+static const uint W = 32u;
+static const float POOL_SCALE = 4096.0;
+static const uint OFF_WS1_W = 11272u;
+static const uint OFF_WS2_W = 12328u;
+
+cbuffer SuperParams {
+    uint num_clusters;
+    uint num_supers;
+    uint _p0;
+    uint _p1;
+};
+
+StructuredBuffer<uint> weights_u32;
+StructuredBuffer<uint> super_id;
+StructuredBuffer<float> super_inv_size;
+StructuredBuffer<uint> super_row_ptr;
+StructuredBuffer<uint> super_neighbors;
+
+RWStructuredBuffer<float> coarse_h;
+RWStructuredBuffer<int> super_acc;
+RWStructuredBuffer<float> super_h;
+RWStructuredBuffer<float> super_out;
+
+float ReadF16(uint idx) {
+    uint packed = weights_u32[idx >> 1u];
+    uint bits = ((idx & 1u) == 0u) ? (packed & 0xffffu) : (packed >> 16u);
+    return f16tof32(bits);
+}
+
+float SiLU(float x) { return x / (1.0 + exp(-clamp(x, -20.0, 20.0))); }
+
+[numthreads(64, 1, 1)]
+void SuperClear(uint3 gid : SV_DispatchThreadID) {
+    if (gid.x < num_supers * W) super_acc[gid.x] = 0;
+}
+
+[numthreads(64, 1, 1)]
+void SuperRestrict(uint3 gid : SV_DispatchThreadID) {
+    uint c = gid.x;
+    if (c >= num_clusters) return;
+    uint cb = c * W, sb = super_id[c] * W;
+    for (uint o = 0u; o < W; ++o) {
+        InterlockedAdd(super_acc[sb + o], (int)round(coarse_h[cb + o] * POOL_SCALE));
+    }
+}
+
+[numthreads(64, 1, 1)]
+void SuperHop1(uint3 gid : SV_DispatchThreadID) {
+    uint s = gid.x;
+    if (s >= num_supers) return;
+    uint st = super_row_ptr[s], en = super_row_ptr[s + 1u];
+    float inv_d = 1.0 / (float)max(en - st, 1u);
+    float sm[32];
+    [unroll] for (uint o = 0u; o < W; ++o) sm[o] = 0.0;
+    for (uint e = st; e < en; ++e) {
+        uint nb = super_neighbors[e];
+        float sc = super_inv_size[nb] / POOL_SCALE;
+        uint nbb = nb * W;
+        for (uint o = 0u; o < W; ++o) sm[o] += (float)super_acc[nbb + o] * sc;
+    }
+    for (uint o = 0u; o < W; ++o) sm[o] *= inv_d;
+    uint ob = s * W;
+    for (uint o = 0u; o < W; ++o) {
+        float acc = ReadF16(OFF_WS1_W + 1024u + o);
+        for (uint k = 0u; k < W; ++k) acc += sm[k] * ReadF16(OFF_WS1_W + k * W + o);
+        super_h[ob + o] = SiLU(acc);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void SuperHop2(uint3 gid : SV_DispatchThreadID) {
+    uint s = gid.x;
+    if (s >= num_supers) return;
+    uint st = super_row_ptr[s], en = super_row_ptr[s + 1u];
+    float inv_d = 1.0 / (float)max(en - st, 1u);
+    float sm[32];
+    [unroll] for (uint o = 0u; o < W; ++o) sm[o] = 0.0;
+    for (uint e = st; e < en; ++e) {
+        uint nbb = super_neighbors[e] * W;
+        for (uint o = 0u; o < W; ++o) sm[o] += super_h[nbb + o];
+    }
+    for (uint o = 0u; o < W; ++o) sm[o] *= inv_d;
+    uint ob = s * W;
+    for (uint o = 0u; o < W; ++o) {
+        float acc = ReadF16(OFF_WS2_W + 1024u + o);
+        for (uint k = 0u; k < W; ++k) acc += sm[k] * ReadF16(OFF_WS2_W + k * W + o);
+        super_out[ob + o] = acc;
+    }
+}
+
+[numthreads(64, 1, 1)]
+void SuperProlong(uint3 gid : SV_DispatchThreadID) {
+    uint c = gid.x;
+    if (c >= num_clusters) return;
+    uint cb = c * W, sb = super_id[c] * W;
+    for (uint o = 0u; o < W; ++o) coarse_h[cb + o] += super_out[sb + o];
+}

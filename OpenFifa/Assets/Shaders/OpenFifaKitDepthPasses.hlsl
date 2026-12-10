@@ -15,6 +15,7 @@ struct KitDepthAttributes
 {
     float4 positionOS : POSITION;
     float3 normalOS   : NORMAL;
+    uint   vertexID   : SV_VertexID;
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -38,6 +39,15 @@ KitDepthVaryings KitShadowPassVertex(KitDepthAttributes input)
 
     float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
     float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
+#if defined(_TINY_NEDO_CLOTH)
+    float4 nedoPos = _TinyNedoPositions[input.vertexID];
+    if (nedoPos.w > 0.5)
+    {
+        positionWS = nedoPos.xyz;
+        float4 nedoNrm = _TinyNedoNormals[input.vertexID];
+        if (dot(nedoNrm.xyz, nedoNrm.xyz) > 1e-6) normalWS = normalize(nedoNrm.xyz);
+    }
+#endif
 
 #if _CASTING_PUNCTUAL_LIGHT_SHADOW
     float3 lightDirectionWS = normalize(_LightPosition - positionWS);
@@ -68,8 +78,19 @@ KitDepthVaryings KitDepthVertex(KitDepthAttributes input)
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
-    output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
-    output.normalWS = TransformObjectToWorldNormal(input.normalOS);
+    float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+    float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
+#if defined(_TINY_NEDO_CLOTH)
+    float4 nedoPos = _TinyNedoPositions[input.vertexID];
+    if (nedoPos.w > 0.5)
+    {
+        positionWS = nedoPos.xyz;
+        float4 nedoNrm = _TinyNedoNormals[input.vertexID];
+        if (dot(nedoNrm.xyz, nedoNrm.xyz) > 1e-6) normalWS = normalize(nedoNrm.xyz);
+    }
+#endif
+    output.positionCS = TransformWorldToHClip(positionWS);
+    output.normalWS = normalWS;
     return output;
 }
 

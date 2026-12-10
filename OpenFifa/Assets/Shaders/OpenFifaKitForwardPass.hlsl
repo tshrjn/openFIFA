@@ -19,6 +19,8 @@ struct KitAttributes
     float2 texcoord   : TEXCOORD0;
     float4 bodyMap0   : TEXCOORD2;   // skinned body map: armT, legT, armWeight, legWeight
     float4 bodyMap1   : TEXCOORD3;   // skinned body map: rest-pose kit-space position, w = baked
+    half4  color      : COLOR;       // 3D NeDO garment channels: R=pin, G=garmentID, B=AO, A=exterior
+    uint   vertexID   : SV_VertexID;
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -44,6 +46,7 @@ struct KitVaryings
 #endif
     float4 bodyMap0          : TEXCOORD10;
     float4 bodyMap1          : TEXCOORD11;
+    half4  color             : COLOR;
     float4 positionCS        : SV_POSITION;
     UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
@@ -59,6 +62,21 @@ KitVaryings KitForwardVertex(KitAttributes input)
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.positionOS.xyz);
     VertexNormalInputs normalInput = GetVertexNormalInputs(input.normalOS, input.tangentOS);
 
+#if defined(_TINY_NEDO_CLOTH)
+    float4 nedoPos = _TinyNedoPositions[input.vertexID];
+    if (nedoPos.w > 0.5)
+    {
+        vertexInput.positionWS = nedoPos.xyz;
+        vertexInput.positionVS = TransformWorldToView(nedoPos.xyz);
+        vertexInput.positionCS = TransformWorldToHClip(nedoPos.xyz);
+        float4 nedoNrm = _TinyNedoNormals[input.vertexID];
+        if (dot(nedoNrm.xyz, nedoNrm.xyz) > 1e-6)
+        {
+            normalInput.normalWS = normalize(nedoNrm.xyz);
+        }
+    }
+#endif
+
     half fogFactor = 0;
 #if !defined(_FOG_FRAGMENT)
     fogFactor = ComputeFogFactor(vertexInput.positionCS.z);
@@ -73,6 +91,7 @@ KitVaryings KitForwardVertex(KitAttributes input)
     output.normalOS = input.normalOS;
     output.bodyMap0 = input.bodyMap0;
     output.bodyMap1 = input.bodyMap1;
+    output.color = input.color;
 
     OUTPUT_SH4(vertexInput.positionWS, output.normalWS.xyz, GetWorldSpaceNormalizeViewDir(vertexInput.positionWS), output.vertexSH, output.probeOcclusion);
 
@@ -121,10 +140,10 @@ void KitForwardFragment(
 #endif
 
     float3 normalOS = normalize(input.normalOS);
-    KitSpace kit = KitComputeSpace(input.positionOS, normalOS, input.uv, input.bodyMap0, input.bodyMap1);
+    KitSpace kit = KitComputeSpace(input.positionOS, normalOS, input.uv, input.bodyMap0, input.bodyMap1, input.color);
     KitSurface surf = KitBuildSurface(kit);
 
-    // --- Normal: geometric -> knit / licensed detail -> heat-press bevel --------------------
+    // --- Normal: geometric -> knit / NeDO cloth / licensed detail -> heat-press bevel -------
     float3 geomNormalWS = normalize(input.normalWS);
     float3 tangentWS;
     float3 bitangentWS;
@@ -134,7 +153,7 @@ void KitForwardFragment(
         tangentWS = normalize(tangentWS - geomNormalWS * dot(geomNormalWS, tangentWS));
         bitangentWS = cross(geomNormalWS, tangentWS);
     }
-    else if (kit.isSkinned > 0.5)
+    else if (kit.isSkinned > 0.5 && kit.isGarment < 0.5)
     {
         // Knit runs around the body: horizontal tangent from the world normal (no reliance on mesh UVs).
         float3 t = cross(float3(0.0, 1.0, 0.0), geomNormalWS);
@@ -143,8 +162,19 @@ void KitForwardFragment(
     }
     else
     {
-        tangentWS = normalize(input.tangentWS.xyz);
-        bitangentWS = input.tangentWS.w * cross(geomNormalWS, tangentWS);
+        float3 rawT = input.tangentWS.xyz;
+        float tLen2 = dot(rawT, rawT);
+        if (tLen2 > 1e-6)
+        {
+            tangentWS = normalize(rawT - geomNormalWS * dot(geomNormalWS, rawT));
+            bitangentWS = input.tangentWS.w * cross(geomNormalWS, tangentWS);
+        }
+        else
+        {
+            float3 t = cross(float3(0.0, 1.0, 0.0), geomNormalWS);
+            tangentWS = dot(t, t) > 1e-6 ? normalize(t) : float3(1.0, 0.0, 0.0);
+            bitangentWS = cross(geomNormalWS, tangentWS);
+        }
     }
     half3x3 tangentToWorld = half3x3(tangentWS, bitangentWS, geomNormalWS);
     float3 normalWS = TransformTangentToWorld(surf.normalTS, tangentToWorld);

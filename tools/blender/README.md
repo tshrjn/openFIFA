@@ -11,6 +11,12 @@ curl -LO https://download.blender.org/release/Blender5.2/blender-5.2.4-linux-x64
 tar -xf blender-5.2.4-linux-x64.tar.xz -C ~/Blender && ln -sfn ~/Blender/blender-5.2.4-linux-x64/blender ~/.local/bin/blender
 # MPFB 2.0.18 (MakeHuman for Blender) from extensions.blender.org
 blender -b --factory-startup --command extension install-file -r user_default --enable add-on-mpfb-v2.0.18.zip
+# NeDO Neural Physics add-on for Blender (Ni-zav/nedo-blender v1.6.0, powered by NVIDIA/DUT zhojyu/nedo)
+blender -b --factory-startup --command extension install-file -r user_default --enable nedo_sim-1.6.0-linux-x64.zip
+# Optional on older glibc Linux boxes: compile the native C99 AVX2/FMA accelerator locally
+cc -O3 -march=native -ffast-math -shared -fPIC \
+    ~/.config/blender/5.2/extensions/user_default/nedo_sim/core/native/nedo_core.c \
+    -o ~/.config/blender/5.2/extensions/user_default/nedo_sim/core/native/libnedo_core_x86_64.so -lm -lpthread
 ```
 
 Scripts enable MPFB themselves. Don't pass `--addons` on the command line: MPFB fails to register before its
@@ -52,6 +58,30 @@ The script takes about 7 s and is deterministic. It runs these steps:
 - The capture scene uses the athlete unless `OPENFIFA_PLAYER_MODEL=mannequin` is set at build time (for A/B renders).
 - Check an import with
   `Unity -batchmode -projectPath OpenFifa -executeMethod OpenFifa.Editor.AthleteImportReport.Run`.
+
+## athlete_cloth.py: NeDO neural cloth jersey & shorts (asset 5)
+
+```bash
+blender -b --factory-startup --python tools/blender/athlete_cloth.py -- \
+    [--out OpenFifa/Assets/Art/Characters/Athlete/Athlete.fbx] \
+    [--normal-out OpenFifa/Assets/Art/Characters/Athlete/AthleteCloth_Normal.png] \
+    [--ao-out OpenFifa/Assets/Art/Characters/Athlete/AthleteCloth_AO.png] \
+    [--preview-dir /tmp/cloth_preview] [--report out.json]
+```
+
+Builds tailored 3D football jersey (ribbed crew collar, athletic short sleeves, overhanging cylindrical hem) and
+shorts (elastic waistband, separated athletic thigh cuffs) meshes around the MPFB2 athlete body, runs a coupled
+2-layer **NVIDIA NeDO** cloth simulation (`nedo_sim` native C99 AVX2/FMA solver with BVH body collider, self-collision,
+and DAT contact truncation), bakes high-res tangent-space Normal (`1024x1024`) and smoothed AO (`512x512`) maps onto a
+standardized Kit UV0 atlas (front/back torso, left/right sleeves, shorts), transfers smooth `game_engine` skeleton
+weights with strict collar-yoke and per-leg shorts separation, encodes Vertex Color channels (`R=Tiny-NeDO pin`,
+`G=garment ID 0/0.65/1.0`, `B=AO`, `A=exterior`), prunes deep hidden interior torso faces, and exports skinned
+`Athlete_LOD0/1/2` (~22.8k / 8.6k / 3.4k tris) within iPad budgets.
+
+Copy the baked `AthleteCloth_Normal.png` and `AthleteCloth_AO.png` into `OpenFifa/Assets/Resources/Cloth/` so
+`AthleteBody.ApplyGarmentMaps` binds them automatically in player builds. Runtime GPU cloth (`TinyNedoJerseyCloth`)
+uses the compressed Apache-2.0 `tiny_nedo_v2_w32.f16.bytes` (`22.5 KB`) / `tiny_nedo_v3_w32.f16.bytes` (`26.8 KB`)
+weights and compute shaders in `OpenFifa/Assets/Resources/Cloth/`.
 
 ## Conventions for further assets
 

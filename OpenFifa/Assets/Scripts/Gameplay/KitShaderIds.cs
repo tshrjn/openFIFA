@@ -55,5 +55,15 @@ namespace OpenFifa.Gameplay
 
         public static readonly int Sweat = Shader.PropertyToID("_Sweat");
         public static readonly int Dirt = Shader.PropertyToID("_Dirt");
+
+        public static readonly int HasGarmentMesh = Shader.PropertyToID("_HasGarmentMesh");
+        public static readonly int ClothNormalMap = Shader.PropertyToID("_ClothNormalMap");
+        public static readonly int HasClothNormalMap = Shader.PropertyToID("_HasClothNormalMap");
+        public static readonly int ClothNormalScale = Shader.PropertyToID("_ClothNormalScale");
+        public static readonly int ClothAOMap = Shader.PropertyToID("_ClothAOMap");
+        public static readonly int HasClothAOMap = Shader.PropertyToID("_HasClothAOMap");
+        public static readonly int ClothAOStrength = Shader.PropertyToID("_ClothAOStrength");
+        public static readonly int TinyNedoPositions = Shader.PropertyToID("_TinyNedoPositions");
+        public static readonly int TinyNedoNormals = Shader.PropertyToID("_TinyNedoNormals");
     }
 }

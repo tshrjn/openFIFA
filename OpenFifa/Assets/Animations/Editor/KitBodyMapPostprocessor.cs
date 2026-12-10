@@ -16,7 +16,7 @@ namespace OpenFifa.Editor
     /// </summary>
     public sealed class KitBodyMapPostprocessor : AssetPostprocessor
     {
-        public const uint Version = 22;
+        public const uint Version = 23;
 
         /// <summary>Mesh UV channel holding (armT, legT, armWeight, legWeight).</summary>
         public const int LimbChannel = 2;
@@ -41,6 +41,25 @@ namespace OpenFifa.Editor
         public override int GetPostprocessOrder() => 50;
 
         private bool IsOurs => QuaterniusImportPostprocessor.IsCharacterModel(assetPath);
+
+        private void OnPreprocessTexture()
+        {
+            if (assetPath.EndsWith("AthleteCloth_Normal.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.NormalMap;
+                ti.mipmapEnabled = true;
+                ti.maxTextureSize = 1024;
+            }
+            else if (assetPath.EndsWith("AthleteCloth_AO.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;
+                ti.mipmapEnabled = true;
+                ti.maxTextureSize = 512;
+            }
+        }
 
         private void OnPostprocessModel(GameObject root)
         {
@@ -192,8 +211,25 @@ namespace OpenFifa.Editor
             mesh.SetUVs(BodyChannel, uv3);
 
             // Smooth shading across the mannequin's segment and joint-ring seams (hard lines on sleeves/arms).
+            // Skip welding on meshes carrying 3D NeDO garment layers (Vertex Color G distinguishes body/shorts/jersey):
+            // welding within 1.8 cm would smear collar, sleeve cuff, and hem normals onto the underlying skin.
+            bool hasGarmentLayers = false;
+            if (mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color))
+            {
+                var cols = mesh.colors32;
+                if (cols != null && cols.Length == verts.Length)
+                {
+                    bool hasBody = false, hasCloth = false;
+                    for (int v = 0; v < cols.Length; v++)
+                    {
+                        if (cols[v].g < 40) hasBody = true;
+                        else if (cols[v].g > 180) hasCloth = true;
+                        if (hasBody && hasCloth) { hasGarmentLayers = true; break; }
+                    }
+                }
+            }
             var meshNormals = mesh.normals;
-            if (meshNormals != null && meshNormals.Length == verts.Length)
+            if (!hasGarmentLayers && meshNormals != null && meshNormals.Length == verts.Length)
             {
                 var flat = new float[verts.Length * 3];
                 for (int v = 0; v < verts.Length; v++)

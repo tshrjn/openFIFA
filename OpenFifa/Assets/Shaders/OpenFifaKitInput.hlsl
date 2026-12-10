@@ -70,6 +70,13 @@ CBUFFER_START(UnityPerMaterial)
     half _Sweat;
     half _Dirt;
     half4 _DirtColor;
+
+    // 3D NeDO garment meshes (Vertex Color: R=pin, G=garmentID 0/0.5/1, B=AO, A=exterior)
+    float _HasGarmentMesh;
+    float _HasClothNormalMap;
+    float _HasClothAOMap;
+    half _ClothNormalScale;
+    half _ClothAOStrength;
 CBUFFER_END
 
 TEXTURE2D(_NameNumberTex);  SAMPLER(sampler_NameNumberTex);
@@ -78,5 +85,12 @@ TEXTURE2D(_SponsorTex);     SAMPLER(sampler_SponsorTex);
 TEXTURE2D(_KitAlbedo);      SAMPLER(sampler_KitAlbedo);
 TEXTURE2D(_KitNormal);      SAMPLER(sampler_KitNormal);
 TEXTURE2D(_KitMask);        SAMPLER(sampler_KitMask);
+TEXTURE2D(_ClothNormalMap); SAMPLER(sampler_ClothNormalMap);
+TEXTURE2D(_ClothAOMap);     SAMPLER(sampler_ClothAOMap);
+
+#if defined(_TINY_NEDO_CLOTH)
+StructuredBuffer<float4> _TinyNedoPositions;
+StructuredBuffer<float4> _TinyNedoNormals;
+#endif
 
 #endif // OPENFIFA_KIT_INPUT_INCLUDED

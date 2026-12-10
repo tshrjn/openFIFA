@@ -69,6 +69,12 @@ namespace OpenFifa.Gameplay
             {
                 HairCapBuilder.Attach(model, look.Hair, ToColor(look.HairColour));
                 EarBuilder.Attach(model, ToColor(look.Skin));
+                if (AthleteBody.HasGarmentMesh(model))
+                {
+                    var cloth = model.GetComponent<TinyNedoJerseyCloth>();
+                    if (cloth == null) cloth = model.AddComponent<TinyNedoJerseyCloth>();
+                    cloth.Initialize(jersey.KitMaterial);
+                }
             }
             return jersey;
         }

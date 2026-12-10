@@ -55,6 +55,12 @@ struct KitSpace
     float2 limb;         // skinned: (armT, legT) joint-chain parameters
     float  height;       // skinned: metres above the soles
     half   torsoW;       // skinned: 1 on the torso
+    half   isGarment;    // 3D cloth mesh (jersey or shorts) when _HasGarmentMesh > 0.5
+    half   isGarmentJersey;
+    half   isGarmentShorts;
+    half   garmentAO;    // baked vertex crease/structural AO
+    half   garmentExt;   // 1 = exterior cloth face, 0 = hem/cuff interior lip
+    float2 clothUV;      // standardized Kit UV0 atlas on 3D garment meshes
 };
 
 float3 KitObjectScale()
@@ -125,10 +131,14 @@ half4 KitOneHotRegion(float region)
 
 // Skinned body map (mode 2). body0 = (armT, legT, armWeight, legWeight), body1 = rest-pose kit-space
 // position (metres; origin on the torso axis at the neck base, +X right, +Y up, +Z front), w = 1 when baked.
-void KitComputeSkinnedSpace(inout KitSpace k, float4 body0, float4 body1)
+// When _HasGarmentMesh > 0.5, vertexColor carries (R=pin, G=garmentID 0/0.5/1, B=AO, A=exterior).
+void KitComputeSkinnedSpace(inout KitSpace k, float2 meshUV, float4 body0, float4 body1, half4 vertexColor)
 {
     k.isSkinned = 1.0;
     k.bodySpace = 1.0;
+    k.clothUV = meshUV;
+    k.garmentAO = _HasGarmentMesh > 0.5 ? vertexColor.b : 1.0;
+    k.garmentExt = _HasGarmentMesh > 0.5 ? vertexColor.a : 1.0;
     float3 kp = body1.xyz;
     k.kitPos = kp;
     float2 rad = max(_BodyTorsoLines.zw, 0.02);
@@ -164,20 +174,42 @@ void KitComputeSkinnedSpace(inout KitSpace k, float4 body0, float4 body1)
     half socks = KitSoftStep(_BodyLimbLimits.w, legT, soft) * (1.0 - boots);
 
     // Torso: crew neckline at the base of the neck (dipping slightly at the front), shirt, shorts below the waist.
-    // The rig's neck joint sits at the top of the sternum, so the crew line is ~2 cm above it. The neck is a column
-    // |x| < 6 cm: outside it the line climbs steeply, so the tops of the shoulders (which sit
-    // at neck-base height on this rig) stay shirt and only the neck itself is bare.
     float collarY = 0.022 - 0.012 * saturate(kp.z / rad.y) + 2.0 * max(abs(kp.x) - 0.06, 0.0);
     half neckSkin = KitSoftStep(collarY, kp.y, soft * 0.5);
     half torsoShorts = (1.0 - KitSoftStep(hem, kp.y, soft)) * (1.0 - neckSkin);
     half torsoShirt = (1.0 - neckSkin) * (1.0 - torsoShorts);
     k.neckY = collarY;
 
-    k.regionW = half4(torso * torsoShirt + arm * sleeve,
-                      torso * torsoShorts + leg * legShorts,
-                      leg * socks,
-                      leg * boots);
-    k.gloveW = arm * glove;
+    if (_HasGarmentMesh > 0.5)
+    {
+        // Crisp geometric region assignment from the 3D NeDO garment meshes!
+        // Note: Unity converts vertex COLOR from sRGB to Linear in the input assembler (sRGB 0.65 -> Linear ~0.38).
+        // Thresholds 0.12 and 0.72 cleanly separate Body (0.0), Shorts (0.38 linear / 0.65 sRGB), and Jersey (1.0).
+        half isJerseyMesh = step(0.72, vertexColor.g);
+        half isShortsMesh = step(0.12, vertexColor.g) * (1.0 - isJerseyMesh);
+        half isBodyMesh = 1.0 - isJerseyMesh - isShortsMesh;
+        k.isGarmentJersey = isJerseyMesh;
+        k.isGarmentShorts = isShortsMesh;
+        k.isGarment = saturate(isJerseyMesh + isShortsMesh);
+
+        // Long-sleeve goalkeeper undersleeve on forearms (when _BodyLimbLimits.x > 1.0), else bare skin on body arms.
+        half longSleeveMode = step(1.0, _BodyLimbLimits.x);
+        half bodySleeve = longSleeveMode * arm * sleeve * KitSoftStep(0.45, armT, soft);
+
+        k.regionW = half4(isJerseyMesh + isBodyMesh * bodySleeve,
+                          isShortsMesh,
+                          isBodyMesh * leg * socks,
+                          isBodyMesh * leg * boots);
+        k.gloveW = isBodyMesh * arm * glove;
+    }
+    else
+    {
+        k.regionW = half4(torso * torsoShirt + arm * sleeve,
+                          torso * torsoShorts + leg * legShorts,
+                          leg * socks,
+                          leg * boots);
+        k.gloveW = arm * glove;
+    }
 
     half4 w = k.regionW;
     half skinW = saturate(1.0 - dot(w, 1.0) - k.gloveW);
@@ -188,8 +220,10 @@ void KitComputeSkinnedSpace(inout KitSpace k, float4 body0, float4 body1)
     if (w.z > best) { best = w.z; k.region = KIT_REGION_SOCKS; }
     if (w.w > best) { best = w.w; k.region = KIT_REGION_BOOTS; }
 
-    // Planar prints on the torso only (not the sleeves). Back panel seen from behind: viewer's right = +X.
-    half printable = torso * torsoShirt;
+    // Planar prints on the torso only (not the sleeves or interior hem lips).
+    half printable = (_HasGarmentMesh > 0.5)
+        ? (k.isGarmentJersey * torso * k.garmentExt)
+        : (torso * torsoShirt);
     k.backUV = float2((kp.x - _BackPrintRect.x) / _BackPrintRect.z + 0.5,
                       (kp.y - _BackPrintRect.y) / _BackPrintRect.w + 0.5);
     k.frontUV = float2((-kp.x - _FrontPrintRect.x) / _FrontPrintRect.z + 0.5,
@@ -198,16 +232,17 @@ void KitComputeSkinnedSpace(inout KitSpace k, float4 body0, float4 body1)
     k.backMask = KitInside01(k.backUV) * saturate((-depth - 0.1) * 5.0) * printable;
     k.frontMask = KitInside01(k.frontUV) * saturate((depth - 0.1) * 5.0) * printable;
 
-    k.licensedUV = k.uv;
+    // On 3D garment meshes, licensed kit textures drop straight onto the standardized Kit UV0 atlas!
+    k.licensedUV = (_HasGarmentMesh > 0.5 && k.isGarment > 0.5) ? meshUV : k.uv;
 }
 
-KitSpace KitComputeSpace(float3 positionOS, float3 normalOS, float2 meshUV, float4 body0, float4 body1)
+KitSpace KitComputeSpace(float3 positionOS, float3 normalOS, float2 meshUV, float4 body0, float4 body1, half4 vertexColor)
 {
     KitSpace k = (KitSpace)0;
 
     if (_MappingMode > 1.5)
     {
-        KitComputeSkinnedSpace(k, body0, body1);
+        KitComputeSkinnedSpace(k, meshUV, body0, body1, vertexColor);
     }
     else if (_MappingMode < 0.5)
     {
@@ -641,9 +676,11 @@ KitSurface KitBuildSurface(KitSpace k)
     if (k.isSkinned > 0.5)
     {
         // Skinned body: trim on the shorts hem, a band near the sock top and a cuff on the sleeve.
-        shortsStripe = KitBand(k.limb.y - (_BodyLimbLimits.z - 0.035), 0.016);
+        float shortsHemRef = (_HasGarmentMesh > 0.5) ? 0.65 : _BodyLimbLimits.z;
+        float sleeveRef = (_HasGarmentMesh > 0.5) ? 0.49 : _BodyLimbLimits.x;
+        shortsStripe = KitBand(k.limb.y - (shortsHemRef - 0.032), 0.016);
         socksBand = KitBand(k.limb.y - (_BodyLimbLimits.w + 0.065), 0.022);
-        sleeveCuff = KitBand(k.limb.x - (_BodyLimbLimits.x - 0.04), 0.024) * k.armW;
+        sleeveCuff = KitBand(k.limb.x - (sleeveRef - 0.032), 0.024) * k.armW;
     }
     shirt = lerp(shirt, _TertiaryColor.rgb, sleeveCuff);
 
@@ -667,6 +704,12 @@ KitSurface KitBuildSurface(KitSpace k)
         float d = (k.limb.y - 2.45) + (k.height - 0.045) * 6.0;
         half stripe = KitBand(d, 0.07) * step(0.03, k.height) * step(2.15, k.limb.y);
         bootCol = lerp(bootCol, _BootAccentColor.rgb, saturate(sole + stripe));
+    }
+
+    // On 3D garment meshes, never paint faux skin onto the physical collar geometry.
+    if (_HasGarmentMesh > 0.5 && k.isGarmentJersey > 0.5)
+    {
+        collarSkinW = 0.0;
     }
 
     // Region blend (weights are one-hot in object/UV modes, soft-edged in skinned mode).
@@ -768,13 +811,41 @@ KitSurface KitBuildSurface(KitSpace k)
         hairCover = KitPaintHead(k, skin, albedo);
         o.smoothness = lerp(o.smoothness, 0.45, hairCover);
     }
+
+    // --- NeDO 3D garment AO, interior rim darkening, and baked cloth normal ------------------
+    half3 clothNormal = half3(0, 0, 1);
+    if (_HasGarmentMesh > 0.5)
+    {
+        half texAO = (_HasClothAOMap > 0.5 && k.isGarment > 0.5)
+            ? SAMPLE_TEXTURE2D(_ClothAOMap, sampler_ClothAOMap, k.clothUV).r
+            : 1.0;
+        // Blend baked Cycles AO with vertex crease/under-hem AO cleanly (never crush to pure black).
+        half combinedAO = lerp(k.garmentAO, min(k.garmentAO, texAO), 0.55 * k.isGarment);
+        o.occlusion *= lerp(1.0, saturate(combinedAO), _ClothAOStrength);
+
+        // Darken inward-turned cuff/hem interior lips so open cuffs & hem overhang show real shadow.
+        half interiorShade = lerp(0.32, 1.0, k.garmentExt);
+        albedo *= lerp(1.0, interiorShade, k.isGarment);
+        o.sheenMask *= lerp(1.0, k.garmentExt, k.isGarment);
+
+        if (_HasClothNormalMap > 0.5 && k.isGarment > 0.5)
+        {
+            clothNormal = UnpackNormalScale(
+                SAMPLE_TEXTURE2D(_ClothNormalMap, sampler_ClothNormalMap, k.clothUV),
+                _ClothNormalScale * k.garmentExt
+            );
+        }
+    }
+
     o.albedo = albedo;
     o.skinMask = skin * (1.0 - hairCover);
 
     // --- Micro normal ------------------------------------------------------------------------
-    half3 knit = KitKnitNormalTS(k.knitCoord, knitStrength, fabric);
-    // Whiteout blend of licensed normal and knit detail.
-    o.normalTS = normalize(half3(licensedNormal.xy + knit.xy, licensedNormal.z * knit.z));
+    // Reduce fake sine-wave wrinkle normal on 3D NeDO cloth since real geometry + baked NeDO normals drive folds.
+    half procWrinkleFabric = fabric * lerp(1.0, 0.20, k.isGarment);
+    half3 knit = KitKnitNormalTS(k.knitCoord, knitStrength, procWrinkleFabric);
+    half3 detailNormal = normalize(half3(licensedNormal.xy + clothNormal.xy, licensedNormal.z * clothNormal.z));
+    o.normalTS = normalize(half3(detailNormal.xy + knit.xy, detailNormal.z * knit.z));
 
     return o;
 }
