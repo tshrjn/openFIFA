@@ -23,9 +23,12 @@ namespace OpenFifa.Gameplay
         /// <summary>Sim facing at contact, in RADIANS like the sim (0 = +Z, positive toward +X). The driver converts.</summary>
         public readonly float YawAtContact;
         public readonly bool HasRootAtContact;
+        /// <summary>Specific skill move when <see cref="Kind"/> is <see cref="AnimActionKind.SkillMove"/>.</summary>
+        public readonly SkillMoveKind Skill;
 
         public PlayerAnimAction(int id, AnimActionKind kind, ActionSide side, float contactTime, Vector3 ballAtContact,
-            Vector3 direction, Vector3 rootAtContact = default, float yawAtContact = 0f, bool hasRootAtContact = false)
+            Vector3 direction, Vector3 rootAtContact = default, float yawAtContact = 0f, bool hasRootAtContact = false,
+            SkillMoveKind skill = SkillMoveKind.None)
         {
             Id = id;
             Kind = kind;
@@ -36,6 +39,7 @@ namespace OpenFifa.Gameplay
             RootAtContact = rootAtContact;
             YawAtContact = yawAtContact;
             HasRootAtContact = hasRootAtContact;
+            Skill = skill;
         }
 
         public static PlayerAnimAction None => default;

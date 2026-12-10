@@ -16,6 +16,8 @@ namespace OpenFifa.Core
         /// <summary>Facing at contact, radians (0 = +Z, positive toward +X), like the sim.</summary>
         public float YawAtContact;
         public bool HasRootAtContact;
+        /// <summary>Specific skill move when <see cref="Kind"/> is <see cref="AnimActionKind.SkillMove"/>.</summary>
+        public SkillMoveKind Skill;
 
         /// <summary>
         /// A dribble touch (Kind is <see cref="AnimActionKind.FirstTouch"/>): presentation should play it as a running
@@ -51,6 +53,7 @@ namespace OpenFifa.Core
     public sealed class SimAnimActionTracker
     {
         public const float HeaderHeight = 1.25f;
+        public const float VolleyHeight = 0.55f;
         /// <summary>How long after its contact an action is still reported (s).</summary>
         public const float HoldAfterContact = 0.6f;
         /// <summary>Celebrations and falls last longer.</summary>
@@ -89,8 +92,40 @@ namespace OpenFifa.Core
             return SimTime > a.ContactTime + HoldOf(a) ? default : a;
         }
 
-        private static float HoldOf(in SimAnimAction a) =>
-            a.Kind == AnimActionKind.Celebrate || a.Kind == AnimActionKind.Fall ? LongHold : HoldAfterContact;
+        private static float HoldOf(in SimAnimAction a)
+        {
+            switch (a.Kind)
+            {
+                case AnimActionKind.Celebrate:
+                case AnimActionKind.CelebrateSlide:
+                case AnimActionKind.CelebrateJump:
+                case AnimActionKind.Fall:
+                    return LongHold;
+                default:
+                    return HoldAfterContact;
+            }
+        }
+
+        /// <summary>Animator state name for a specific <see cref="SkillMoveKind"/>.</summary>
+        public static string SkillStateFor(SkillMoveKind skill)
+        {
+            switch (skill)
+            {
+                case SkillMoveKind.BodyFeint: return "Skill_BodyFeint";
+                case SkillMoveKind.Stepover: return "Skill_Stepover";
+                case SkillMoveKind.BallRoll: return "Skill_BallRoll";
+                case SkillMoveKind.DragBack: return "Skill_DragBack";
+                case SkillMoveKind.HeelChop: return "Skill_HeelChop";
+                case SkillMoveKind.Roulette: return "Skill_Roulette";
+                case SkillMoveKind.FakeShot: return "Skill_FakeShot";
+                case SkillMoveKind.LaCroqueta: return "Skill_LaCroqueta";
+                case SkillMoveKind.Elastico: return "Skill_Elastico";
+                case SkillMoveKind.BerbaSpin: return "Skill_BerbaSpin";
+                case SkillMoveKind.HeelToHeel: return "Skill_HeelToHeel";
+                case SkillMoveKind.RainbowFlick: return "Skill_RainbowFlick";
+                default: return AnimStateNames.SkillMove;
+            }
+        }
 
         public void Update(MatchSim sim, System.Collections.Generic.IReadOnlyList<MatchEvent> events)
         {
@@ -103,12 +138,30 @@ namespace OpenFifa.Core
                 switch (e.Type)
                 {
                     case MatchEventType.KickWindup:
-                        if (e.PlayerId >= 0) StartKick(sim, e.PlayerId, e.Action, e.Detail);
+                        if (e.PlayerId >= 0) StartKick(sim, e.PlayerId, e.Action, e.Detail, e.Style);
                         break;
                     case MatchEventType.Save:
                         if (e.PlayerId >= 0)
-                            Resolve(sim, e.PlayerId, AnimActionKind.GoalkeeperDive, false, e.Tick, e.Position,
+                        {
+                            AnimActionKind saveKind = e.Detail == 1
+                                ? AnimActionKind.GkCatch
+                                : (e.Position.Y >= 1.10f ? AnimActionKind.GkDiveHigh : AnimActionKind.GkDiveLow);
+                            Resolve(sim, e.PlayerId, saveKind, false, e.Tick, e.Position,
                                 e.Position - s.Players[e.PlayerId].Position);
+                        }
+                        break;
+                    case MatchEventType.RestartTaken:
+                        if (e.PlayerId >= 0)
+                        {
+                            var rt = (RestartType)e.Detail;
+                            if (rt == RestartType.ThrowIn && _actions[e.PlayerId].Kind != AnimActionKind.ThrowIn)
+                                StartNow(sim, e.PlayerId, AnimActionKind.ThrowIn, s.Ball.Position, s.Players[e.PlayerId].FacingDir);
+                            else if (rt == RestartType.GoalKick && _actions[e.PlayerId].Kind != AnimActionKind.GoalkeeperThrow)
+                                StartNow(sim, e.PlayerId, AnimActionKind.GoalkeeperThrow, s.Ball.Position, s.Players[e.PlayerId].FacingDir);
+                        }
+                        break;
+                    case MatchEventType.SkillMove:
+                        if (e.PlayerId >= 0) StartSkillMove(sim, e.PlayerId, (SkillMoveKind)e.Detail);
                         break;
                     case MatchEventType.FirstTouch:
                         if (e.PlayerId >= 0) Resolve(sim, e.PlayerId, AnimActionKind.FirstTouch, false, e.Tick, s.Ball.Position, s.Ball.Velocity);
@@ -120,36 +173,48 @@ namespace OpenFifa.Core
                         if (e.OtherPlayerId >= 0) StartNow(sim, e.OtherPlayerId, AnimActionKind.Fall, s.Ball.Position, SimVec3.Zero);
                         break;
                     case MatchEventType.BodyContact:
-                        // Knocked down by a body check or a clean tackle (fouls are handled above).
+                        // Knocked down (2) or stumbled (1) by a body check or a clean tackle (fouls are handled above).
                         if (e.PlayerId >= 0 && e.Detail == 2) StartNow(sim, e.PlayerId, AnimActionKind.Fall, s.Ball.Position, SimVec3.Zero);
+                        else if (e.PlayerId >= 0 && e.Detail == 1) StartNow(sim, e.PlayerId, AnimActionKind.Stumble, s.Ball.Position, s.Players[e.PlayerId].FacingDir);
                         break;
                     case MatchEventType.Goal:
-                        if (e.PlayerId >= 0 && e.Detail == 0) StartNow(sim, e.PlayerId, AnimActionKind.Celebrate, s.Ball.Position, SimVec3.Zero);
+                        if (e.Detail == 0) TriggerTeamCelebration(sim, e.PlayerId, e.Team, e.Tick);
                         break;
                 }
             }
 
+            UpdateShielding(sim);
             Predict(sim);
         }
 
-        public static AnimActionKind KindOf(IntentAction a, float ballHeight)
+        public static AnimActionKind KindOf(IntentAction a, float ballHeight) =>
+            KindOf(a, ballHeight, KickStyle.Default);
+
+        public static AnimActionKind KindOf(IntentAction a, float ballHeight, KickStyle style)
         {
             switch (a)
             {
                 case IntentAction.Tackle: return AnimActionKind.StandingTackle;
                 case IntentAction.SlideTackle: return AnimActionKind.SlideTackle;
-                case IntentAction.Cross: return ballHeight > HeaderHeight ? AnimActionKind.Header : AnimActionKind.Cross;
+                case IntentAction.Cross:
+                    if (ballHeight > HeaderHeight) return AnimActionKind.Header;
+                    return ballHeight > VolleyHeight ? AnimActionKind.Volley : AnimActionKind.Cross;
                 case IntentAction.Shoot:
                 case IntentAction.FinesseShot:
-                case IntentAction.DrivenShot: return ballHeight > HeaderHeight ? AnimActionKind.Header : AnimActionKind.Shot;
+                case IntentAction.DrivenShot:
+                    if (ballHeight > HeaderHeight) return AnimActionKind.Header;
+                    if (ballHeight > VolleyHeight) return AnimActionKind.Volley;
+                    return style == KickStyle.PowerShot ? AnimActionKind.PowerShot : AnimActionKind.Shot;
                 case IntentAction.Pass:
                 case IntentAction.ThroughPass:
-                case IntentAction.Lob: return ballHeight > HeaderHeight ? AnimActionKind.Header : AnimActionKind.Pass;
+                case IntentAction.Lob:
+                    if (ballHeight > HeaderHeight) return AnimActionKind.Header;
+                    return ballHeight > VolleyHeight ? AnimActionKind.Volley : AnimActionKind.Pass;
                 default: return AnimActionKind.None;
             }
         }
 
-        private void StartKick(MatchSim sim, int id, IntentAction act, int contactTick)
+        private void StartKick(MatchSim sim, int id, IntentAction act, int contactTick, KickStyle style)
         {
             var s = sim.State;
             ref readonly var p = ref s.Players[id];
@@ -164,12 +229,23 @@ namespace OpenFifa.Core
             if (s.Owner == id) ball = new SimVec3(root.X, sim.Config.Ball.Radius, root.Z) + p.FacingDir * 0.45f;
             else ball = sim.PredictBall(lead).Position;
 
+            bool restartTaker = s.Phase == SimMatchPhase.AwaitingRestart && id == s.RestartTakerId;
+            AnimActionKind kind;
+            if (restartTaker && s.PendingRestart == RestartType.ThrowIn)
+                kind = AnimActionKind.ThrowIn;
+            else if (restartTaker && s.PendingRestart == RestartType.GoalKick)
+                kind = AnimActionKind.GoalkeeperThrow;
+            else if (s.Owner == id && s.KeeperHolding)
+                kind = AnimActionKind.GoalkeeperThrow;
+            else
+                kind = KindOf(act, ball.Y, style);
+
             SimVec3 dir = p.PendingAim.Flat.SqrMagnitude > 1e-6f ? p.PendingAim.Flat.Normalized : p.FacingDir;
             var a = sim.AttributesOf(id);
             var action = new SimAnimAction
             {
                 Id = _nextId++,
-                Kind = KindOf(act, ball.Y),
+                Kind = kind,
                 Side = a.PreferredFoot == SimFoot.Left ? ActionSide.Left : ActionSide.Right,
                 ContactTick = contactTick,
                 ContactTime = contactTick * dt,
@@ -183,21 +259,128 @@ namespace OpenFifa.Core
             _predicted[id] = false;
         }
 
+        private void StartSkillMove(MatchSim sim, int id, SkillMoveKind skill)
+        {
+            var s = sim.State;
+            ref readonly var p = ref s.Players[id];
+            float contactLead = ActionClipLibrary.Default(AnimActionKind.SkillMove).ContactTime;
+            int contactTick = s.Tick + sim.Config.SecondsToTicks(contactLead);
+            float relYaw = SimMath.DeltaAngle(p.SkillEntryYaw, p.SkillExitYaw);
+            ActionSide side = System.Math.Abs(relYaw) > 1e-3f
+                ? (relYaw < 0f ? ActionSide.Left : ActionSide.Right)
+                : (sim.AttributesOf(id).PreferredFoot == SimFoot.Left ? ActionSide.Left : ActionSide.Right);
+            _actions[id] = new SimAnimAction
+            {
+                Id = _nextId++,
+                Kind = AnimActionKind.SkillMove,
+                Skill = skill,
+                Side = side,
+                ContactTick = contactTick,
+                ContactTime = contactTick * sim.Dt,
+                BallAtContact = s.Ball.Position,
+                Direction = p.FacingDir,
+                RootAtContact = p.Position.Flat,
+                YawAtContact = p.Facing,
+                HasRootAtContact = true,
+            };
+            _predicted[id] = false;
+        }
+
+        private void TriggerTeamCelebration(MatchSim sim, int scorerId, SimTeam scoringTeam, int tick)
+        {
+            var s = sim.State;
+            if (scoringTeam == SimTeam.None && scorerId >= 0) scoringTeam = MatchSim.TeamOf(scorerId);
+            if (scorerId >= 0 && scorerId < MatchSimState.PlayerCount)
+            {
+                AnimActionKind scorerKind = s.Players[scorerId].Speed > 2.0f || (tick & 1) == 0
+                    ? AnimActionKind.CelebrateSlide
+                    : AnimActionKind.CelebrateJump;
+                StartNow(sim, scorerId, scorerKind, s.Ball.Position, s.Players[scorerId].FacingDir);
+            }
+            if (scoringTeam == SimTeam.None) return;
+
+            // Up to 4 nearest teammates join the celebration.
+            SimVec3 anchor = scorerId >= 0 ? s.Players[scorerId].Position : s.Ball.Position;
+            int first = MatchSim.FirstId(scoringTeam);
+            const int maxMates = 4;
+            int[] bestIds = { -1, -1, -1, -1 };
+            float[] bestDist2 = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+            for (int i = first; i < first + MatchSetup.PlayersPerTeam; i++)
+            {
+                if (i == scorerId || s.Players[i].SentOff) continue;
+                float d2 = (s.Players[i].Position - anchor).Flat.SqrMagnitude;
+                for (int slot = 0; slot < maxMates; slot++)
+                {
+                    if (d2 >= bestDist2[slot]) continue;
+                    for (int shift = maxMates - 1; shift > slot; shift--)
+                    {
+                        bestIds[shift] = bestIds[shift - 1];
+                        bestDist2[shift] = bestDist2[shift - 1];
+                    }
+                    bestIds[slot] = i;
+                    bestDist2[slot] = d2;
+                    break;
+                }
+            }
+            for (int slot = 0; slot < maxMates; slot++)
+            {
+                int mateId = bestIds[slot];
+                if (mateId < 0) break;
+                AnimActionKind mateKind = (slot & 1) == 0 ? AnimActionKind.CelebrateJump : AnimActionKind.Celebrate;
+                StartNow(sim, mateId, mateKind, s.Ball.Position, (anchor - s.Players[mateId].Position).Flat);
+            }
+        }
+
+        private void UpdateShielding(MatchSim sim)
+        {
+            var s = sim.State;
+            for (int i = 0; i < MatchSimState.PlayerCount; i++)
+            {
+                ref readonly var p = ref s.Players[i];
+                if (s.Phase == SimMatchPhase.InPlay && !p.SentOff && p.Shielding)
+                {
+                    if (_actions[i].Kind == AnimActionKind.Shield)
+                    {
+                        _actions[i].Direction = p.FacingDir;
+                        if (SimTime >= _actions[i].ContactTime + 0.50f)
+                        {
+                            _actions[i].ContactTick = s.Tick;
+                            _actions[i].ContactTime = SimTime;
+                        }
+                    }
+                    else if (!Busy(i))
+                    {
+                        StartNow(sim, i, AnimActionKind.Shield, s.Ball.Position, p.FacingDir);
+                    }
+                }
+                else if (_actions[i].Kind == AnimActionKind.Shield)
+                {
+                    _actions[i] = default;
+                }
+            }
+        }
+
         /// <summary>The sim resolved a contact: snap the matching prediction to it (same id), or start it now.</summary>
         private void Resolve(MatchSim sim, int id, AnimActionKind kind, bool dribble, int tick, SimVec3 ball, SimVec3 dir)
         {
             ref SimAnimAction a = ref _actions[id];
-            if (_predicted[id] && a.Kind == kind && a.IsDribbleTouch == dribble)
+            bool isKeeperSave = kind == AnimActionKind.GoalkeeperDive || kind == AnimActionKind.GkCatch
+                                || kind == AnimActionKind.GkDiveHigh || kind == AnimActionKind.GkDiveLow;
+            bool matches = _predicted[id] && (
+                (a.Kind == kind && a.IsDribbleTouch == dribble)
+                || (isKeeperSave && a.Kind == AnimActionKind.GoalkeeperDive && !dribble));
+            if (matches)
             {
                 ref readonly var p = ref sim.State.Players[id];
                 SimVec3 flat = dir.Flat;
+                a.Kind = kind;
                 a.ContactTick = tick;
                 a.ContactTime = tick * sim.Dt;
                 a.BallAtContact = ball;
                 if (flat.SqrMagnitude > 1e-6f) a.Direction = flat.Normalized;
                 a.RootAtContact = p.Position.Flat;
                 a.YawAtContact = p.Facing;
-                if (kind == AnimActionKind.GoalkeeperDive) a.Side = DiveSide(p, ball);
+                if (isKeeperSave) a.Side = DiveSide(p, ball);
                 _predicted[id] = false;
                 return;
             }
@@ -220,7 +403,9 @@ namespace OpenFifa.Core
             var s = sim.State;
             ref readonly var p = ref s.Players[id];
             SimVec3 flat = dir.Flat;
-            ActionSide side = kind == AnimActionKind.GoalkeeperDive ? DiveSide(p, ball) : ActionSide.Right;
+            bool isDive = kind == AnimActionKind.GoalkeeperDive || kind == AnimActionKind.GkCatch
+                          || kind == AnimActionKind.GkDiveHigh || kind == AnimActionKind.GkDiveLow;
+            ActionSide side = isDive ? DiveSide(p, ball) : ActionSide.Right;
             _actions[id] = new SimAnimAction
             {
                 Id = _nextId++,
