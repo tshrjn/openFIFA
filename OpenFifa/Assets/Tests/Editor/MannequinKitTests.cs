@@ -68,11 +68,22 @@ namespace OpenFifa.Tests.Editor
             Assert.IsNotNull(jersey);
             Assert.AreEqual(KitMappingMode.SkinnedBody, jersey.MappingMode);
             Assert.IsNotNull(jersey.EyeMaterial);
-            Assert.AreEqual(1f, jersey.KitMaterial.GetFloat(KitShaderIds.UseFaceMaps), 1e-4f);
-            Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.FaceAOData));
-            Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.FaceNormalMap));
-            Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.SkinSSSLut));
-            Assert.AreEqual((float)FacialHair.Stubble, jersey.KitMaterial.GetFloat(KitShaderIds.FacialHairStyle), 1e-4f);
+            if (AthleteBody.HasGarmentMesh(_model))
+            {
+                Assert.AreEqual(1f, jersey.KitMaterial.GetFloat(KitShaderIds.HasFaceDetailNormal), 1e-4f);
+                Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.FaceDetailNormal));
+                Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.FaceDetailMask));
+                Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.FaceIrisBrowTex));
+                Assert.AreEqual((float)FacialHair.Stubble, jersey.KitMaterial.GetVector(KitShaderIds.HeadStyle).y, 1e-4f);
+            }
+            else
+            {
+                Assert.AreEqual(1f, jersey.KitMaterial.GetFloat(KitShaderIds.UseFaceMaps), 1e-4f);
+                Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.FaceAOData));
+                Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.FaceNormalMap));
+                Assert.IsNotNull(jersey.KitMaterial.GetTexture(KitShaderIds.SkinSSSLut));
+                Assert.AreEqual((float)FacialHair.Stubble, jersey.KitMaterial.GetFloat(KitShaderIds.FacialHairStyle), 1e-4f);
+            }
 
             // Height scaling on model transform (198 / 183)
             Assert.AreEqual(198f / 183f, _model.transform.localScale.y, 1e-4f);

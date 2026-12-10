@@ -1,4 +1,4 @@
-{"format": "openfootball-commentary-audio", "schemaVersion": 1, "language": "en", "sampleRate": 24000, "engine": "kokoro-82m v1.0 (Apache-2.0), stock voice blends", "clipsRelease": null, "voices": {
+{"format": "openfootball-commentary-audio", "schemaVersion": 1, "language": "en", "sampleRate": 24000, "engine": "kokoro-82m v1.0 (Apache-2.0), stock voice blends", "clipsRelease": "commentary-audio-v3", "voices": {
   "lead": {
     "line.build_up.dribble.01": [1.073, "7dc0f79c827a", "bbf83697f9ed7124343542faebb58b64ce854022db5e6b7801ade44855080256"],
     "line.build_up.dribble.02": [1.564, "6ae86c22b64c", "60459052f8ca802473a08e1801af26d6776d53e2135922d9f5916b4f600e016a"],

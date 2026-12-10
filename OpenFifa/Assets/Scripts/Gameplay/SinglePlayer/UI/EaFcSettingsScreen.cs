@@ -226,7 +226,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         private void BuildCameraTab(RectTransform page)
         {
             float y = -22f;
-            string[] camLbls = { "BROADCAST TELE", "EA TELE", "CO-OP WIDE", "DYNAMIC", "END-TO-END" };
+            string[] camLbls = { "CLASSIC TELE", "TELE BROADCAST", "CO-OP WIDE", "DYNAMIC", "END-TO-END" };
             MakeOptionRow(page, "BROADCAST CAMERA PRESET", y, camLbls, _camBtns, _camBars, idx =>
             {
                 _dir.Settings.CameraPreset = (EaFcCameraPreset)idx;

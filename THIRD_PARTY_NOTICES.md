@@ -41,4 +41,5 @@ Apache-2.0) via the community Blender extension [Ni-zav/nedo-blender](https://gi
 Runtime GPU cloth simulation (`OpenFifa/Assets/Scripts/Gameplay/Cloth/` and `OpenFifa/Assets/Resources/Cloth/`)
 integrates the compressed FP16 Tiny-NeDO v2/v3 neural cloth shaders and weights (`22.5 KB` / `26.8 KB` FP16) from
 [wrong-nebula/tinyNeDO](https://github.com/wrong-nebula/tinyNeDO), licensed under the Apache License, Version 2.0.
+Copyright 2026 wrong-nebula. Adapted and modified for Unity HLSL / ComputeShader execution in OpenFootball.
 You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0.

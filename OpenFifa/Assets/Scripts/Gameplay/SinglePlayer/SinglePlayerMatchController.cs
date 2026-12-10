@@ -123,6 +123,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public bool PinCameraYaw { get; set; }
         private readonly Transform[] _players = new Transform[MatchSimState.PlayerCount];
         private readonly PlayerAnimationDriver[] _drivers = new PlayerAnimationDriver[MatchSimState.PlayerCount];
+        private readonly Transform[] _officials = new Transform[3];
+        private readonly Animator[] _officialAnimators = new Animator[3];
+        private readonly Vector3[] _officialVel = new Vector3[3];
+        private static readonly int OfficialSpeedHash = Animator.StringToHash(AnimStateNames.ParamSpeed);
+        private static readonly int OfficialForwardHash = Animator.StringToHash(AnimStateNames.ParamForward);
         private Transform _ball;
         private Transform _marker;
         private Transform _pitchRoot;
@@ -1443,8 +1448,189 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     Tint(nose.gameObject, Color.black);
                 }
             }
+            SpawnMatchOfficials(prefab, root);
             SyncVisuals();
+            UpdateMatchOfficials(0f);
             UpdateControlledMarker();
+        }
+
+        private void SpawnMatchOfficials(GameObject prefab, Transform root)
+        {
+            if (prefab == null || root == null) return;
+            var pitch = PitchSpec.Standard;
+            var refKitData = new KitDefinitionData
+            {
+                Id = "match-official-ref",
+                TeamId = "officials",
+                Variant = KitVariant.Home.ToString(),
+                Pattern = JerseyPattern.Solid.ToString(),
+                Collar = CollarStyle.Round.ToString(),
+                PrimaryColor = "#1A1D24",
+                SecondaryColor = "#E8F028",
+                TertiaryColor = "#E8F028",
+                ShortsColor = "#14161B",
+                SocksColor = "#14161B",
+                NumberColor = "#E8F028",
+                NumberOutlineColor = "#14161B",
+            };
+            var refKit = KitDefinition.CreateRuntime(refKitData);
+            string[] names = { "MatchReferee", "AssistantRefereeFar", "AssistantRefereeNear" };
+            string[] ids = { "official-ref-main", "official-ar-far", "official-ar-near" };
+            Vector3[] startPos =
+            {
+                new Vector3(-7.5f, 0f, -6.5f),
+                new Vector3(-(pitch.HalfWidth + 1.35f), 0f, 18f),
+                new Vector3(pitch.HalfWidth + 1.35f, 0f, -18f),
+            };
+            float[] startYaw = { 35f, 90f, -90f };
+
+            for (int i = 0; i < 3; i++)
+            {
+                var go = new GameObject(names[i]);
+                go.transform.SetParent(root, false);
+                go.transform.position = startPos[i];
+                go.transform.rotation = Quaternion.Euler(0f, startYaw[i], 0f);
+                _officials[i] = go.transform;
+                AttachPlayerAoShadow(go.transform);
+
+                var visual = new GameObject("Visual").transform;
+                visual.SetParent(go.transform, false);
+                var model = Instantiate(prefab, visual);
+                model.name = "Model";
+                var anim = model.GetComponentInChildren<Animator>();
+                if (anim == null) anim = model.AddComponent<Animator>();
+                if (AnimatorController != null) anim.runtimeAnimatorController = AnimatorController;
+                anim.applyRootMotion = false;
+                _officialAnimators[i] = anim;
+
+                var look = PlayerLook.ForPlayer(ids[i], null);
+                var jr = model.GetComponent<JerseyRenderer>() ?? model.AddComponent<JerseyRenderer>();
+                jr.SetSkinTone(new Color(look.Skin.R, look.Skin.G, look.Skin.B, 1f));
+                jr.SetBootColours(new Color(0.08f, 0.08f, 0.10f), new Color(0.85f, 0.88f, 0.16f));
+                jr.SetHead(look.Hair, look.Facial, new Color(look.HairColour.R, look.HairColour.G, look.HairColour.B, 1f), look.EyeTone);
+                jr.SetFaceMorph(JerseyRenderer.ComputeFaceMorph(ids[i]));
+                jr.ApplyKit(refKit, "", 0, "REF");
+                if (jr.IsApplied && jr.MappingMode == KitMappingMode.SkinnedBody)
+                {
+                    HairCapBuilder.Attach(model, look.Hair, new Color(look.HairColour.R, look.HairColour.G, look.HairColour.B, 1f));
+                    EarBuilder.Attach(model, new Color(look.Skin.R, look.Skin.G, look.Skin.B, 1f));
+                }
+
+                // Give both assistant referees a crisp checkered touchline flag in their right hand.
+                if (i > 0 && anim != null && anim.isHuman)
+                {
+                    var hand = anim.GetBoneTransform(HumanBodyBones.RightHand);
+                    if (hand != null) AttachLinesmanFlag(hand);
+                }
+            }
+        }
+
+        private static void AttachLinesmanFlag(Transform hand)
+        {
+            var flagRoot = new GameObject("LinesmanFlag").transform;
+            flagRoot.SetParent(hand, false);
+            flagRoot.localPosition = new Vector3(0f, 0.04f, 0.03f);
+            flagRoot.localRotation = Quaternion.Euler(20f, 0f, 0f);
+
+            var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pole.name = "Pole";
+            Destroy(pole.GetComponent<Collider>());
+            pole.transform.SetParent(flagRoot, false);
+            pole.transform.localPosition = new Vector3(0f, 0.24f, 0f);
+            pole.transform.localScale = new Vector3(0.016f, 0.26f, 0.016f);
+            var poleMr = pole.GetComponent<MeshRenderer>();
+            if (poleMr != null)
+            {
+                poleMr.sharedMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default")) { color = new Color(0.92f, 0.92f, 0.94f) };
+                poleMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            var cloth = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cloth.name = "Cloth";
+            Destroy(cloth.GetComponent<Collider>());
+            cloth.transform.SetParent(flagRoot, false);
+            cloth.transform.localPosition = new Vector3(0f, 0.40f, 0.14f);
+            cloth.transform.localScale = new Vector3(0.008f, 0.22f, 0.28f);
+            var clothMr = cloth.GetComponent<MeshRenderer>();
+            if (clothMr != null)
+            {
+                clothMr.sharedMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default")) { color = new Color(1f, 0.78f, 0.05f) };
+                clothMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+        }
+
+        private void UpdateMatchOfficials(float dt)
+        {
+            if (Session == null) return;
+            var s = Session.Sim.State;
+            var pitch = PitchSpec.Standard;
+            var ballPos = new Vector3(s.Ball.Position.X, 0f, s.Ball.Position.Z);
+
+            // Compute offside-line Z in each half from the second-last defender / ball.
+            float farArZ = Mathf.Clamp(ballPos.z, 0f, pitch.HalfLength - 1f);
+            float nearArZ = Mathf.Clamp(ballPos.z, -(pitch.HalfLength - 1f), 0f);
+            for (int id = 0; id < MatchSimState.PlayerCount; id++)
+            {
+                float pz = s.Players[id].Position.Z;
+                if (id < MatchSetup.PlayersPerTeam && pz > 0f && pz < farArZ + 12f)
+                    farArZ = Mathf.Max(farArZ, Mathf.Min(pz, pitch.HalfLength - 1f));
+                else if (id >= MatchSetup.PlayersPerTeam && pz < 0f && pz > nearArZ - 12f)
+                    nearArZ = Mathf.Min(nearArZ, Mathf.Max(pz, -(pitch.HalfLength - 1f)));
+            }
+
+            Vector3 refTarget = new Vector3(
+                Mathf.Clamp(ballPos.x - 7.0f, -(pitch.HalfWidth - 4f), pitch.HalfWidth - 4f),
+                0f,
+                Mathf.Clamp(ballPos.z - 6.5f, -(pitch.HalfLength - 5f), pitch.HalfLength - 5f));
+            Vector3 toRef = refTarget - ballPos;
+            if (toRef.sqrMagnitude < 25f)
+                refTarget = ballPos + (toRef.sqrMagnitude > 0.01f ? toRef.normalized : new Vector3(-0.7f, 0f, -0.7f)) * 5.5f;
+
+            Vector3[] targets =
+            {
+                refTarget,
+                new Vector3(-(pitch.HalfWidth + 1.35f), 0f, farArZ),
+                new Vector3(pitch.HalfWidth + 1.35f, 0f, nearArZ),
+            };
+            float[] maxSpeeds = { 5.8f, 6.2f, 6.2f };
+
+            for (int i = 0; i < 3; i++)
+            {
+                var t = _officials[i];
+                if (t == null) continue;
+                Vector3 pos = t.position;
+                Vector3 delta = targets[i] - pos;
+                delta.y = 0f;
+                float dist = delta.magnitude;
+                float speed = 0f;
+                if (dt > 1e-4f && dist > 0.25f)
+                {
+                    speed = Mathf.Min(maxSpeeds[i], dist * 1.8f);
+                    pos += (delta / dist) * (speed * dt);
+                    t.position = pos;
+                }
+                else if (dt <= 0f)
+                {
+                    t.position = targets[i];
+                }
+
+                // Face play (main ref faces ball; assistant refs face inward toward pitch / ball).
+                Vector3 lookDir = i == 0 ? (ballPos - t.position) : (i == 1 ? Vector3.right : Vector3.left);
+                lookDir.y = 0f;
+                if (lookDir.sqrMagnitude > 0.01f)
+                {
+                    Quaternion desired = Quaternion.LookRotation(lookDir.normalized, Vector3.up);
+                    t.rotation = dt > 1e-4f ? Quaternion.Slerp(t.rotation, desired, Mathf.Clamp01(dt * 8f)) : desired;
+                }
+
+                var anim = _officialAnimators[i];
+                if (anim != null && anim.runtimeAnimatorController != null)
+                {
+                    float normSpeed = Mathf.Clamp01(speed / 6.5f);
+                    anim.SetFloat(OfficialSpeedHash, normSpeed);
+                    anim.SetFloat(OfficialForwardHash, normSpeed);
+                }
+            }
         }
 
         /// <summary>
@@ -1587,6 +1773,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     _drivers[id].FreezePose = freezePose;
                 }
                 SyncVisuals();
+                UpdateMatchOfficials(advancing ? Time.deltaTime : 0f);
                 UpdateBallScale(Time.unscaledDeltaTime);
                 RotateBall(advancing ? Time.deltaTime : 0f);
             }

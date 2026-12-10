@@ -515,10 +515,11 @@ namespace OpenFifa.Gameplay
             {
                 if (_lineMaterial == null)
                 {
-                    var chalk = new Color(241f / 255f, 243f / 255f, 236f / 255f, 1f);
+                    var chalk = new Color(245f / 255f, 247f / 255f, 242f / 255f, 1f);
                     _lineMaterial = CreateColorMaterial(chalk);
                     _lineMaterial.name = "PitchLines";
-                    ConfigureChalkMaterial(_lineMaterial, ref _lineTexture, featherEdges: true);
+                    // Keep opaque URP/Lit so standalone player builds never strip a transparent variant and drop pitch lines.
+                    ConfigureChalkMaterial(_lineMaterial, ref _lineTexture, featherEdges: false);
                 }
                 return _lineMaterial;
             }

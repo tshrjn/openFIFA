@@ -315,7 +315,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
 
             EaFcTheme.EnsureEventSystem();
 
-            InteractiveCanvas = EaFcTheme.CreateOverlayCanvas(transform, "EA FC UI Canvas", 30, true, out var iSafe);
+            InteractiveCanvas = EaFcTheme.CreateOverlayCanvas(transform, "OpenFootball UI Canvas", 30, true, out var iSafe);
             InteractiveSafeArea = iSafe;
 
             OverlayCanvas = EaFcTheme.CreateOverlayCanvas(transform, "EA FC Broadcast Overlays", 15, false, out var oSafe);

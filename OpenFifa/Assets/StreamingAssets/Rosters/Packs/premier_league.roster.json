@@ -23,7 +23,7 @@
       "colours": {
         "primary": "#DA291C",
         "secondary": "#111111",
-        "away": "#FFFFFF"
+        "away": "#5B2C86"
       },
       "stadium": {
         "name": "Vitality Stadium",
@@ -1619,18 +1619,16 @@
             "bootColor": "#D4F04B"
           }
         }
-      ],
-      "primaryColor": "#DA291C",
-      "secondaryColor": "#111111"
+      ]
     },
     {
       "id": "arsenal",
       "name": "Arsenal",
       "shortName": "ARS",
       "colours": {
-        "primary": "#EF0107",
+        "primary": "#E60012",
         "secondary": "#FFFFFF",
-        "away": "#F2E6C9"
+        "away": "#0D1F44"
       },
       "stadium": {
         "name": "Emirates Stadium",
@@ -3244,9 +3242,7 @@
             "bootColor": "#111111"
           }
         }
-      ],
-      "primaryColor": "#E60012",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "aston-villa",
@@ -3254,8 +3250,8 @@
       "shortName": "AVL",
       "colours": {
         "primary": "#670E36",
-        "secondary": "#FFFFFF",
-        "away": "#FFFFFF"
+        "secondary": "#95BFE5",
+        "away": "#141418"
       },
       "stadium": {
         "name": "Villa Park",
@@ -4797,9 +4793,7 @@
             "bootColor": "#0B1F3A"
           }
         }
-      ],
-      "primaryColor": "#670E36",
-      "secondaryColor": "#95BFE5"
+      ]
     },
     {
       "id": "brentford",
@@ -4807,8 +4801,8 @@
       "shortName": "BRE",
       "colours": {
         "primary": "#E30613",
-        "secondary": "#111111",
-        "away": "#111111"
+        "secondary": "#FFFFFF",
+        "away": "#151519"
       },
       "stadium": {
         "name": "Gtech Community Stadium",
@@ -6278,9 +6272,7 @@
             "bootColor": "#111111"
           }
         }
-      ],
-      "primaryColor": "#E30613",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "brighton",
@@ -6288,8 +6280,8 @@
       "shortName": "BHA",
       "colours": {
         "primary": "#0057B8",
-        "secondary": "#0057B8",
-        "away": "#FFCD00"
+        "secondary": "#FFFFFF",
+        "away": "#20395C"
       },
       "stadium": {
         "name": "Amex Stadium",
@@ -7950,9 +7942,7 @@
             "bootColor": "#C0C0C0"
           }
         }
-      ],
-      "primaryColor": "#0057B8",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "chelsea",
@@ -7960,8 +7950,8 @@
       "shortName": "CHE",
       "colours": {
         "primary": "#034694",
-        "secondary": "#034694",
-        "away": "#F5F0E1"
+        "secondary": "#F5C71A",
+        "away": "#0C1930"
       },
       "stadium": {
         "name": "Stamford Bridge",
@@ -9619,18 +9609,16 @@
             "bootColor": "#0B1F3A"
           }
         }
-      ],
-      "primaryColor": "#034694",
-      "secondaryColor": "#F5C71A"
+      ]
     },
     {
       "id": "coventry",
       "name": "Coventry City",
       "shortName": "COV",
       "colours": {
-        "primary": "#73B7E8",
-        "secondary": "#73B7E8",
-        "away": "#E2231A"
+        "primary": "#68B5E8",
+        "secondary": "#FFFFFF",
+        "away": "#D81E28"
       },
       "stadium": {
         "name": "Coventry Building Society Arena",
@@ -11283,18 +11271,16 @@
             "bootColor": "#FF3EA5"
           }
         }
-      ],
-      "primaryColor": "#68B5E8",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "crystal-palace",
       "name": "Crystal Palace",
       "shortName": "CRY",
       "colours": {
-        "primary": "#1B458F",
-        "secondary": "#1B458F",
-        "away": "#FFFFFF"
+        "primary": "#FFFFFF",
+        "secondary": "#C4122E",
+        "away": "#14161D"
       },
       "stadium": {
         "name": "Selhurst Park",
@@ -12834,9 +12820,7 @@
             "bootColor": "#111111"
           }
         }
-      ],
-      "primaryColor": "#FFFFFF",
-      "secondaryColor": "#C4122E"
+      ]
     },
     {
       "id": "everton",
@@ -12845,7 +12829,7 @@
       "colours": {
         "primary": "#003399",
         "secondary": "#FFFFFF",
-        "away": "#F2E14C"
+        "away": "#F4F1E8"
       },
       "stadium": {
         "name": "Hill Dickinson Stadium",
@@ -14136,9 +14120,7 @@
             "bootColor": "#111111"
           }
         }
-      ],
-      "primaryColor": "#003399",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "fulham",
@@ -14147,7 +14129,7 @@
       "colours": {
         "primary": "#FFFFFF",
         "secondary": "#111111",
-        "away": "#111111"
+        "away": "#181A20"
       },
       "stadium": {
         "name": "Craven Cottage",
@@ -15743,9 +15725,7 @@
             "bootColor": "#7A2E8E"
           }
         }
-      ],
-      "primaryColor": "#FFFFFF",
-      "secondaryColor": "#111111"
+      ]
     },
     {
       "id": "hull",
@@ -17409,18 +17389,16 @@
             "bootColor": "#111111"
           }
         }
-      ],
-      "primaryColor": "#F5A12D",
-      "secondaryColor": "#111111"
+      ]
     },
     {
       "id": "ipswich",
       "name": "Ipswich Town",
       "shortName": "IPS",
       "colours": {
-        "primary": "#3A64A3",
+        "primary": "#2E5FA8",
         "secondary": "#FFFFFF",
-        "away": "#DE2323"
+        "away": "#C41E2E"
       },
       "stadium": {
         "name": "Portman Road",
@@ -19135,9 +19113,7 @@
             "bootColor": "#E30613"
           }
         }
-      ],
-      "primaryColor": "#2E5FA8",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "leeds",
@@ -19145,7 +19121,7 @@
       "shortName": "LEE",
       "colours": {
         "primary": "#FFFFFF",
-        "secondary": "#FFFFFF",
+        "secondary": "#1D428A",
         "away": "#1D428A"
       },
       "stadium": {
@@ -20558,9 +20534,7 @@
             "bootColor": "#E30613"
           }
         }
-      ],
-      "primaryColor": "#FFFFFF",
-      "secondaryColor": "#1D428A"
+      ]
     },
     {
       "id": "liverpool",
@@ -20568,8 +20542,8 @@
       "shortName": "LIV",
       "colours": {
         "primary": "#C8102E",
-        "secondary": "#C8102E",
-        "away": "#FFFFFF"
+        "secondary": "#FFFFFF",
+        "away": "#F2EDE1"
       },
       "stadium": {
         "name": "Anfield",
@@ -22045,9 +22019,7 @@
             "bootColor": "#FFFFFF"
           }
         }
-      ],
-      "primaryColor": "#C8102E",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "man-city",
@@ -22056,7 +22028,7 @@
       "colours": {
         "primary": "#6CABDD",
         "secondary": "#FFFFFF",
-        "away": "#1C2C5B"
+        "away": "#13203E"
       },
       "stadium": {
         "name": "Etihad Stadium",
@@ -23538,9 +23510,7 @@
             "bootColor": "#E30613"
           }
         }
-      ],
-      "primaryColor": "#6CABDD",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "man-united",
@@ -23549,7 +23519,7 @@
       "colours": {
         "primary": "#DA291C",
         "secondary": "#FFFFFF",
-        "away": "#FFFFFF"
+        "away": "#1B4596"
       },
       "stadium": {
         "name": "Old Trafford",
@@ -25209,9 +25179,7 @@
             "bootColor": "#111111"
           }
         }
-      ],
-      "primaryColor": "#DA291C",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "newcastle",
@@ -25219,8 +25187,8 @@
       "shortName": "NEW",
       "colours": {
         "primary": "#111111",
-        "secondary": "#111111",
-        "away": "#3A6F4E"
+        "secondary": "#FFFFFF",
+        "away": "#1E563B"
       },
       "stadium": {
         "name": "St James' Park",
@@ -26757,9 +26725,7 @@
             "bootColor": "#E30613"
           }
         }
-      ],
-      "primaryColor": "#111111",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "nottingham-forest",
@@ -26768,7 +26734,7 @@
       "colours": {
         "primary": "#DD0000",
         "secondary": "#FFFFFF",
-        "away": "#FFFFFF"
+        "away": "#0D1B36"
       },
       "stadium": {
         "name": "City Ground",
@@ -28182,9 +28148,7 @@
             "bootColor": "#F5E50A"
           }
         }
-      ],
-      "primaryColor": "#DD0000",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "sunderland",
@@ -28192,8 +28156,8 @@
       "shortName": "SUN",
       "colours": {
         "primary": "#EB172B",
-        "secondary": "#111111",
-        "away": "#111111"
+        "secondary": "#FFFFFF",
+        "away": "#141418"
       },
       "stadium": {
         "name": "Stadium of Light",
@@ -29724,9 +29688,7 @@
             "bootColor": "#C0C0C0"
           }
         }
-      ],
-      "primaryColor": "#EB172B",
-      "secondaryColor": "#FFFFFF"
+      ]
     },
     {
       "id": "tottenham",
@@ -29735,7 +29697,7 @@
       "colours": {
         "primary": "#FFFFFF",
         "secondary": "#132257",
-        "away": "#132257"
+        "away": "#0D152B"
       },
       "stadium": {
         "name": "Tottenham Hotspur Stadium",
@@ -31523,9 +31485,7 @@
             "bootColor": "#F5E50A"
           }
         }
-      ],
-      "primaryColor": "#FFFFFF",
-      "secondaryColor": "#132257"
+      ]
     }
   ]
 }

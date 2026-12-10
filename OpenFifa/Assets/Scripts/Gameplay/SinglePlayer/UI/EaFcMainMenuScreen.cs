@@ -204,7 +204,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             brandTxt.rectTransform.offsetMax = new Vector2(-54f, 0f);
             var edBadge = EaFcTheme.AddRectImage(brand, "EdBadge", new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
                 new Vector2(1f, 0.5f), new Vector2(-4f, 0f), new Vector2(46f, 20f), EaFcTheme.AccentCyan, EaFcTheme.ChamferFillSprite);
-            EaFcTheme.AddText(edBadge.rectTransform, "Ed", "FC 27", 9.5f, FontStyles.Bold, EaFcTheme.TextDark, TextAlignmentOptions.Center);
+            EaFcTheme.AddText(edBadge.rectTransform, "Ed", "26/27", 9.5f, FontStyles.Bold, EaFcTheme.TextDark, TextAlignmentOptions.Center);
 
             // Nav Tabs
             float tx = 228f;

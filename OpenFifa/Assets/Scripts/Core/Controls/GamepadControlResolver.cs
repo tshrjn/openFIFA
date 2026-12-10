@@ -238,7 +238,6 @@ namespace OpenFifa.Core
                 {
                     intent.Held |= ControlHeld.SprintJockey;
                     intent.SprintJockey = true;
-                    intent.SuperCancel = true;
                 }
                 if ((held & GamepadButton.North) != 0)
                 {
