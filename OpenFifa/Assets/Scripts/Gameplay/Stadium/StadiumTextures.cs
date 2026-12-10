@@ -70,11 +70,11 @@ namespace OpenFifa.Gameplay
             cells[(int)StadiumCell.Fascia] = Shade(home, 0.85f);
             cells[(int)StadiumCell.FasciaAway] = Shade(away, 0.85f);
             cells[(int)StadiumCell.Steel] = new Color(0.38f, 0.4f, 0.43f);
-            cells[(int)StadiumCell.Glass] = new Color(0.55f, 0.62f, 0.68f);
-            cells[(int)StadiumCell.Tunnel] = new Color(0.03f, 0.03f, 0.035f);
+            cells[(int)StadiumCell.Glass] = new Color(0.64f, 0.72f, 0.78f);
+            cells[(int)StadiumCell.Tunnel] = new Color(0.06f, 0.065f, 0.08f);
             cells[(int)StadiumCell.Apron] = new Color(0.16f, 0.27f, 0.15f);
             cells[(int)StadiumCell.BoardBack] = new Color(0.16f, 0.17f, 0.19f);
-            cells[(int)StadiumCell.Bench] = Shade(home, 0.6f);
+            cells[(int)StadiumCell.Bench] = Color.Lerp(Shade(home, 0.72f), new Color(0.28f, 0.30f, 0.34f), 0.32f);
             cells[(int)StadiumCell.White] = new Color(0.9f, 0.9f, 0.9f);
             cells[(int)StadiumCell.Wall] = new Color(0.2f, 0.21f, 0.24f);
             cells[(int)StadiumCell.LampFrame] = new Color(0.12f, 0.12f, 0.13f);
@@ -151,43 +151,91 @@ namespace OpenFifa.Gameplay
                         r2 = StadiumCrowd.Unit(StadiumCrowd.Hash(hsh + 2)), r3 = StadiumCrowd.Unit(StadiumCrowd.Hash(hsh + 3)),
                         r4 = StadiumCrowd.Unit(StadiumCrowd.Hash(hsh + 4)), r5 = StadiumCrowd.Unit(StadiumCrowd.Hash(hsh + 5));
                     int cx = s * CrowdSeatPx + CrowdSeatPx / 2;
-                    // Seat back (shows on empty seats and between spectators).
-                    FillRect(px, w, h, cx - 13, y0 + 8, cx + 13, y0 + 30, seat * 0.85f, seat, 2f);
+                    // Seat back with bevelled rim (shows on empty seats and between spectators).
+                    FillRect(px, w, h, cx - 13, y0 + 8, cx + 13, y0 + 31, seat * 0.72f, seat * 1.05f, 3f);
+                    FillRect(px, w, h, cx - 11, y0 + 28, cx + 11, y0 + 31, seat * 1.15f, seat * 1.25f, 1f);
                     int kind = StadiumCrowd.SeatKind(band, s, vs);
                     if (kind < 0) continue;
 
-                    Color shirt = kind == 0 ? home : kind == 1 ? away : NeutralShirts[(int)(r0 * NeutralShirts.Length) % NeutralShirts.Length];
+                    Color baseClub = kind == 0 ? home : away;
+                    Color shirt = kind < 2 ? baseClub : NeutralShirts[(int)(r0 * NeutralShirts.Length) % NeutralShirts.Length];
                     shirt = Shade(shirt, 0.85f + 0.3f * r1);
+                    Color accent = shirt.grayscale > 0.6f ? new Color(0.14f, 0.16f, 0.2f) : new Color(0.95f, 0.95f, 0.96f);
                     int jx = cx + (int)((r2 - 0.5f) * 4f);
                     int halfW = 11 + (int)(r3 * 3f);
                     int shoulder = y0 + CrowdVariation.ShoulderBasePx + Mathf.Min(CrowdVariation.ShoulderJitterPx, (int)(r4 * 4f));
                     int headR = CrowdVariation.HeadRadiusMaxPx - 1 + (r5 > 0.6f ? 1 : 0);
                     int headY = shoulder + headR + 1;
+                    int armTop = y0 + CrowdBandPx - CrowdVariation.CardTopPadPx - 1; // strictly inside top pad
                     var skin = SkinTones[(int)(r1 * 97f) % SkinTones.Length];
                     var hair = HairTones[(int)(r0 * 53f) % HairTones.Length];
 
-                    // Raised arms on a few spectators (kept below the top pad, CrowdVariation.CardTopPadPx).
-                    if (r5 < 0.08f)
+                    // Raised arms or held scarf on enthusiastic supporters (kept strictly below top pad).
+                    if (r5 < 0.11f)
                     {
-                        int armTop = y0 + CrowdBandPx - CrowdVariation.CardTopPadPx;
-                        FillRect(px, w, h, jx - halfW - 2, shoulder - 6, jx - halfW + 3, armTop, shirt * 0.9f, shirt, 0f);
-                        FillRect(px, w, h, jx + halfW - 3, shoulder - 6, jx + halfW + 2, armTop, shirt * 0.9f, shirt, 0f);
+                        FillRect(px, w, h, jx - halfW - 2, shoulder - 5, jx - halfW + 3, armTop, shirt * 0.85f, shirt, 1f);
+                        FillRect(px, w, h, jx + halfW - 3, shoulder - 5, jx + halfW + 2, armTop, shirt * 0.85f, shirt, 1f);
+                        if (kind < 2 && r2 > 0.45f)
+                        {
+                            // Overhead club scarf stretched between raised hands
+                            FillRect(px, w, h, jx - halfW - 1, armTop - 4, jx + halfW + 1, armTop, baseClub, accent, 0f);
+                        }
                     }
-                    // Torso: one strong colour block with rounded shoulders.
-                    FillRect(px, w, h, jx - halfW, y0 + 6, jx + halfW, shoulder, shirt * 0.82f, shirt, 5f);
-                    // Scarf or shirt stripe on some home/away fans.
-                    if (kind < 2 && r4 > 0.7f)
-                        FillRect(px, w, h, jx - halfW + 2, shoulder - 6, jx + halfW - 2, shoulder - 2, Color.white * 0.88f, Color.white * 0.92f, 0f);
-                    // Neck and head, hair on top.
-                    FillRect(px, w, h, jx - 3, shoulder - 1, jx + 3, shoulder + 2, skin * 0.8f, skin * 0.8f, 0f);
+
+                    // Torso: shaded jersey with club pattern variety (stripes, sash, hoop, jacket over shirt)
+                    FillRect(px, w, h, jx - halfW, y0 + 6, jx + halfW, shoulder, shirt * 0.72f, shirt * 1.04f, 5f);
+                    if (kind < 2)
+                    {
+                        int style = (int)(r3 * 5f);
+                        if (style == 0)
+                        {
+                            // Vertical kit stripes
+                            FillRect(px, w, h, jx - 6, y0 + 8, jx - 2, shoulder - 1, accent * 0.78f, accent * 0.92f, 0f);
+                            FillRect(px, w, h, jx + 2, y0 + 8, jx + 6, shoulder - 1, accent * 0.78f, accent * 0.92f, 0f);
+                        }
+                        else if (style == 1)
+                        {
+                            // Chest band / hoop
+                            FillRect(px, w, h, jx - halfW + 1, shoulder - 12, jx + halfW - 1, shoulder - 6, accent * 0.82f, accent * 0.95f, 0f);
+                        }
+                        else if (style == 2)
+                        {
+                            // Dark jacket worn open over team shirt
+                            Color jacket = new Color(0.14f, 0.16f, 0.2f);
+                            FillRect(px, w, h, jx - halfW, y0 + 6, jx - 4, shoulder, jacket * 0.8f, jacket * 1.1f, 3f);
+                            FillRect(px, w, h, jx + 4, y0 + 6, jx + halfW, shoulder, jacket * 0.8f, jacket * 1.1f, 3f);
+                        }
+                        else if (style == 3)
+                        {
+                            // Club scarf around neck & chest
+                            FillRect(px, w, h, jx - 6, shoulder - 5, jx + 6, shoulder - 1, accent * 0.85f, accent * 0.95f, 1f);
+                            FillRect(px, w, h, jx - 4, shoulder - 13, jx - 1, shoulder - 4, baseClub * 0.9f, accent * 0.9f, 0f);
+                        }
+                    }
+                    else if (r4 > 0.55f)
+                    {
+                        // Subtle collar/zipper detail on neutral fans
+                        FillRect(px, w, h, jx - 2, shoulder - 8, jx + 2, shoulder - 1, shirt * 1.18f, shirt * 1.25f, 0f);
+                    }
+
+                    // Subtle side shading for shoulder separation
+                    FillRect(px, w, h, jx - halfW, y0 + 6, jx - halfW + 2, shoulder - 4, shirt * 0.55f, shirt * 0.65f, 0f);
+                    FillRect(px, w, h, jx + halfW - 2, y0 + 6, jx + halfW, shoulder - 4, shirt * 0.55f, shirt * 0.65f, 0f);
+
+                    // Neck, shaded head, and occasional club cap/beanie
+                    FillRect(px, w, h, jx - 3, shoulder - 1, jx + 3, shoulder + 2, skin * 0.76f, skin * 0.82f, 0f);
                     FillCircle(px, w, h, jx, headY, headR, skin, hair, r3 > 0.25f ? 0.2f : 1.1f);
+                    if (kind < 2 && r1 > 0.82f && headY + headR <= armTop)
+                    {
+                        FillRect(px, w, h, jx - headR + 1, headY + 2, jx + headR - 1, headY + headR, baseClub * 0.85f, accent * 0.9f, 2f);
+                    }
                 }
             }
             return px;
         }
 
         /// <summary>One ad cell is LedAdPx x LedRowPx; the texture holds the ad row (top) and the goal row (bottom).</summary>
-        public const int LedAdPx = 256, LedRowPx = 48;
+        public const int LedAdPx = 384, LedRowPx = 72;
 
         public static Texture2D NewLed()
         {
@@ -196,8 +244,8 @@ namespace OpenFifa.Gameplay
                 name = "StadiumLedBoards",
                 filterMode = FilterMode.Trilinear,
                 wrapMode = TextureWrapMode.Repeat,
-                anisoLevel = 4,
-                mipMapBias = -0.3f,
+                anisoLevel = 8,
+                mipMapBias = -0.45f,
             };
         }
 
@@ -212,25 +260,46 @@ namespace OpenFifa.Gameplay
         /// and the goal graphic ("GOAL!" on alternating club colours) in the bottom row.
         /// </summary>
         public static void FillLed(Texture2D tex, Color home, Color away)
+            => FillLed(tex, home, away, null, null);
+
+        /// <summary>Populates the LED strip with Home/Away club colours and optional Home/Away club nameplates.</summary>
+        public static void FillLed(Texture2D tex, Color home, Color away, string homeName, string awayName)
         {
-            tex.SetPixels(LedPixels(tex.width, tex.height, home, away));
+            tex.SetPixels(LedPixels(tex.width, tex.height, home, away, homeName, awayName));
             tex.Apply(true, false);
         }
 
         /// <summary>Pixels for <see cref="FillLed"/> (row-major, y = 0 at the bottom).</summary>
-        public static Color[] LedPixels(int w, int h, Color home, Color away)
+        public static Color[] LedPixels(int w, int h, Color home, Color away, string homeName = null, string awayName = null)
         {
             var px = new Color[w * h];
+            Color homeDark = Shade(home, 0.42f);
+            Color awayDark = Shade(away, 0.42f);
+            Color homeAccent = home.grayscale > 0.65f ? new Color(0.06f, 0.08f, 0.12f) : Color.white;
+            Color awayAccent = away.grayscale > 0.65f ? new Color(0.06f, 0.08f, 0.12f) : Color.white;
+
             Color[] bgs =
             {
-                Shade(home, 0.8f), new Color(0.02f, 0.03f, 0.08f), new Color(0.93f, 0.93f, 0.93f), Shade(away, 0.75f),
-                new Color(0.02f, 0.28f, 0.32f), new Color(0.03f, 0.03f, 0.05f), new Color(0.96f, 0.76f, 0.06f), Shade(home, 0.45f),
+                Shade(home, 0.82f), new Color(0.02f, 0.03f, 0.08f), new Color(0.93f, 0.93f, 0.94f), Shade(away, 0.78f),
+                new Color(0.02f, 0.25f, 0.30f), new Color(0.03f, 0.03f, 0.05f), new Color(0.96f, 0.76f, 0.06f), homeDark,
             };
             Color[] fgs =
             {
-                Color.white, new Color(0.15f, 0.85f, 1f), Shade(home, 0.9f), Color.white,
-                new Color(0.96f, 0.96f, 0.96f), new Color(1f, 0.58f, 0.12f), new Color(0.05f, 0.05f, 0.08f), new Color(1f, 0.9f, 0.35f),
+                homeAccent, new Color(0.20f, 0.88f, 1f), Shade(home, 0.88f), awayAccent,
+                new Color(0.97f, 0.97f, 0.97f), new Color(1f, 0.58f, 0.14f), new Color(0.05f, 0.05f, 0.08f), new Color(1f, 0.9f, 0.35f),
             };
+
+            string homeWord = SanitizeLedWord(homeName);
+            string awayWord = SanitizeLedWord(awayName);
+            string[] words = (string[])LedWords.Clone();
+            if (!string.IsNullOrEmpty(homeWord)) words[0] = homeWord;
+            if (!string.IsNullOrEmpty(awayWord)) words[3] = awayWord;
+            if (!string.IsNullOrEmpty(homeWord) && !string.IsNullOrEmpty(awayWord))
+            {
+                string matchTitle = ShortToken(homeWord) + " V " + ShortToken(awayWord);
+                if (matchTitle.Length <= 15) words[7] = matchTitle;
+            }
+
             int row = LedRowPx;
             for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
@@ -243,11 +312,12 @@ namespace OpenFifa.Gameplay
                 Color c;
                 if (goalRow)
                 {
-                    // Goal row: GOAL! centred in each cell, alternating home / away backgrounds, with chevrons.
                     bool homeCell = (ad & 1) == 0;
-                    var gb = homeCell ? Shade(home, 0.85f) : Shade(away, 0.85f);
-                    var gf = Color.white;
-                    bool ink = TextInk("GOAL!", lx, ly, LedAdPx, row, 4) || Mathf.Abs(Mathf.Repeat(u * 10f - Mathf.Abs(v - 0.5f) * 2f, 1f) - 0.5f) < 0.07f && (u < 0.18f || u > 0.82f);
+                    var gb = Color.Lerp(homeCell ? Shade(home, 0.88f) : Shade(away, 0.88f), homeCell ? homeDark : awayDark, Mathf.Abs(v - 0.5f) * 0.7f);
+                    var gf = homeCell ? homeAccent : awayAccent;
+                    bool chevrons = Mathf.Abs(Mathf.Repeat(u * 11f - Mathf.Abs(v - 0.5f) * 2.2f, 1f) - 0.5f) < 0.08f && (u < 0.22f || u > 0.78f);
+                    bool trim = v < 0.09f || v > 0.91f;
+                    bool ink = TextInk("GOAL!", lx, ly, LedAdPx, row, 6) || chevrons || trim;
                     c = ink ? gf : gb;
                 }
                 else
@@ -255,23 +325,47 @@ namespace OpenFifa.Gameplay
                     bool fg;
                     switch (ad % 4)
                     {
-                        case 0: fg = u < 0.09f && v > 0.25f && v < 0.75f && ((int)(u * 60) & 1) == 0; break;                       // ticks
-                        case 1: fg = u < 0.1f && Mathf.Abs(Mathf.Repeat(u * 18f - Mathf.Abs(v - 0.5f) * 1.6f, 1f) - 0.5f) < 0.18f; break; // chevrons
-                        case 2: { float dx = (u - 0.055f) * LedAdPx / row, dy = v - 0.5f; float r = Mathf.Sqrt(dx * dx + dy * dy); fg = r > 0.16f && r < 0.27f; break; } // ring
-                        default: fg = u < 0.1f && Mathf.Repeat(u * 30f + v * 1.5f, 1f) < 0.45f && v > 0.15f && v < 0.85f; break; // stripes
+                        case 0: fg = u < 0.11f && v > 0.20f && v < 0.80f && ((int)(u * 54) & 1) == 0; break;
+                        case 1: fg = u < 0.11f && Mathf.Abs(Mathf.Repeat(u * 18f - Mathf.Abs(v - 0.5f) * 1.6f, 1f) - 0.5f) < 0.18f; break;
+                        case 2: { float dx = (u - 0.055f) * LedAdPx / row, dy = v - 0.5f; float r = Mathf.Sqrt(dx * dx + dy * dy); fg = r > 0.16f && r < 0.29f; break; }
+                        default: fg = u < 0.11f && Mathf.Repeat(u * 28f + v * 1.5f, 1f) < 0.45f && v > 0.14f && v < 0.86f; break;
                     }
-                    // Wordmark in the rest of the cell, clear of the graphic.
-                    int tx = (int)(LedAdPx * 0.11f);
-                    fg |= TextInk(LedWords[ad % LedWords.Length], lx - tx, ly, LedAdPx - tx, row, 3);
-                    c = fg ? fgs[ad] : bgs[ad];
+                    // Subtle top/bottom club accent rail on club-themed slots
+                    if ((ad == 0 || ad == 3 || ad == 7) && (v < 0.08f || v > 0.92f)) fg = true;
+
+                    int tx = (int)(LedAdPx * 0.12f);
+                    fg |= TextInk(words[ad % words.Length], lx - tx, ly, LedAdPx - tx, row, 5);
+                    Color bgGrad = Color.Lerp(bgs[ad], bgs[ad] * 0.82f, Mathf.Abs(v - 0.5f) * 1.4f);
+                    c = fg ? fgs[ad] : bgGrad;
                 }
-                // Dark seam between cells, slight scanlines.
-                if (lx == 0 || ly == 0 || ly == row - 1) c = new Color(0.01f, 0.01f, 0.01f);
-                if ((y & 1) == 1) c *= 0.94f;
+                // Crisp dark pixel border + subtle LED pitch matrix scanline
+                if (lx <= 1 || ly == 0 || ly == row - 1) c = new Color(0.01f, 0.01f, 0.015f);
+                if ((y & 1) == 1) c *= 0.95f;
                 c.a = 1f;
                 px[y * w + x] = c;
             }
             return px;
+        }
+
+        private static string SanitizeLedWord(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string upper = raw.Trim().ToUpperInvariant();
+            var sb = new System.Text.StringBuilder(16);
+            for (int i = 0; i < upper.Length && sb.Length < 15; i++)
+            {
+                char ch = upper[i];
+                if (PixelFont.Supports(ch)) sb.Append(ch);
+            }
+            string s = sb.ToString().Trim();
+            return s.Length >= 2 ? s : null;
+        }
+
+        private static string ShortToken(string cleanUpper)
+        {
+            int sp = cleanUpper.IndexOf(' ');
+            string first = sp > 0 ? cleanUpper.Substring(0, sp) : cleanUpper;
+            return first.Length > 6 ? first.Substring(0, 6) : first;
         }
 
         /// <summary>Pixel-font text centred in a cellW x cellH cell at an integer scale (shrunk to fit). y = 0 is the bottom row.</summary>
@@ -311,6 +405,114 @@ namespace OpenFifa.Gameplay
             tex.SetPixels(px);
             tex.Apply(true, true);
             return tex;
+        }
+
+        /// <summary>Soft-edged longitudinal &amp; radial beam texture for volumetric floodlight cones (additive).</summary>
+        public static Texture2D NewLightBeam()
+        {
+            const int N = 64;
+            var tex = new Texture2D(N, N, TextureFormat.RGBA32, true)
+            {
+                name = "FloodlightBeam",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            var px = new Color[N * N];
+            for (int y = 0; y < N; y++)
+            {
+                float v = (y + 0.5f) / N; // 0 near lamp, 1 far end
+                float nearFade = Mathf.SmoothStep(0f, 0.10f, v);
+                float farFade = Mathf.Pow(1f - v, 2.0f);
+                float longitudinal = nearFade * farFade;
+                for (int x = 0; x < N; x++)
+                {
+                    float u = (x + 0.5f) / N;
+                    float lateral = Mathf.Pow(Mathf.Sin(Mathf.PI * u), 2.1f);
+                    float intensity = Mathf.Clamp01(longitudinal * lateral);
+                    px[y * N + x] = new Color(intensity, intensity, intensity, intensity);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(true, true);
+            return tex;
+        }
+
+        /// <summary>4-point crisp star flare texture for stadium crowd camera flashbulbs (additive).</summary>
+        public static Texture2D NewFlash()
+        {
+            const int N = 64;
+            var tex = new Texture2D(N, N, TextureFormat.RGBA32, true)
+            {
+                name = "CrowdFlashStar",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            var px = new Color[N * N];
+            for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                float dx = (x + 0.5f) / N * 2f - 1f;
+                float dy = (y + 0.5f) / N * 2f - 1f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float core = Mathf.Exp(-r * r * 14f) * Mathf.Clamp01(1f - r);
+                float spikeX = Mathf.Exp(-Mathf.Abs(dy) * 18f) * Mathf.Clamp01(1f - Mathf.Abs(dx));
+                float spikeY = Mathf.Exp(-Mathf.Abs(dx) * 18f) * Mathf.Clamp01(1f - Mathf.Abs(dy));
+                float a = Mathf.Clamp01(core + 0.65f * (spikeX + spikeY) * Mathf.Clamp01(1f - r));
+                px[y * N + x] = new Color(a * 0.92f, a * 0.96f, a, a);
+            }
+            tex.SetPixels(px);
+            tex.Apply(true, true);
+            return tex;
+        }
+
+        public static Texture2D NewCrowdFlagsAtlas()
+        {
+            return new Texture2D(64, 32, TextureFormat.RGBA32, true)
+            {
+                name = "CrowdFlagsAtlas",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+        }
+
+        /// <summary>4 supporter flag patterns: Home stripe, Away stripe, Home checker, Away hoist.</summary>
+        public static void FillCrowdFlagsAtlas(Texture2D tex, Color home, Color away)
+        {
+            const int w = 64, h = 32;
+            var px = new Color[w * h];
+            Color homeAcc = home.grayscale > 0.65f ? new Color(0.12f, 0.14f, 0.18f) : Color.white;
+            Color awayAcc = away.grayscale > 0.65f ? new Color(0.12f, 0.14f, 0.18f) : Color.white;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y / 16;
+                float v = (y % 16) / 15f;
+                for (int x = 0; x < w; x++)
+                {
+                    int col = x / 32;
+                    float u = (x % 32) / 31f;
+                    int cell = row * 2 + col;
+                    Color c;
+                    switch (cell)
+                    {
+                        case 0: // Home horizontal triband
+                            c = (v > 0.34f && v < 0.66f) ? homeAcc : home;
+                            break;
+                        case 1: // Away horizontal triband
+                            c = (v > 0.34f && v < 0.66f) ? awayAcc : away;
+                            break;
+                        case 2: // Home diagonal cross / quartered
+                            c = (((x / 8) + (y / 8)) & 1) == 0 ? home : homeAcc;
+                            break;
+                        default: // Away vertical split
+                            c = u < 0.45f ? awayAcc : away;
+                            break;
+                    }
+                    c.a = 1f;
+                    px[y * w + x] = c;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(true, false);
         }
 
         private static Color Shade(Color c, float k) => new Color(Mathf.Clamp01(c.r * k), Mathf.Clamp01(c.g * k), Mathf.Clamp01(c.b * k), 1f);
