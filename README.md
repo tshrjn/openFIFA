@@ -1,69 +1,97 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-6%20LTS-000000?style=for-the-badge&logo=unity&logoColor=white" alt="Unity 6 LTS"/>
   <img src="https://img.shields.io/badge/C%23-239120?style=for-the-badge&logo=csharp&logoColor=white" alt="C#"/>
-  <img src="https://img.shields.io/badge/macOS-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS"/>
-  <a href="#license"><img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=for-the-badge" alt="AGPL-3.0-or-later License"/></a>
-  <img src="https://img.shields.io/github/stars/tshrjn/openfifa?style=for-the-badge&color=yellow" alt="Stars"/>
+  <img src="https://img.shields.io/badge/macOS%20%7C%20iPadOS%20%7C%20Linux-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS, iPadOS, Linux"/>
+  <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=for-the-badge" alt="AGPL-3.0-or-later"/>
+  <img src="https://img.shields.io/github/stars/tshrjn/openFIFA?style=for-the-badge&color=yellow" alt="Stars"/>
 </p>
 
 <h1 align="center">OpenFootball</h1>
 
 <p align="center">
-  <strong>The open-source AAA arcade soccer game for macOS</strong><br/>
-  5v5 fast-paced matches. Premium gameplay. Console-style football controls. Built with Unity. Powered by AI agents.
+  <strong>Open-source next-gen football — built for hyperrealism inspired by GTA VI.</strong><br/>
+  Full 11v11 broadcast matches &bull; Hyper-realistic ball physics &bull; Real-time 3D NeDO cloth &amp; 2K faces &bull; 2026–27 kits &amp; crests.<br/>
+  Playable today on <strong>Mac, iPad &amp; Linux</strong> — with <strong>Live Multiplayer on iPad, Mac &amp; Web</strong> coming soon.
 </p>
 
 <p align="center">
+  <a href="#official-gameplay-trailer">Trailer</a> &bull;
+  <a href="#play-it-on-your-devices">Devices</a> &bull;
+  <a href="#features">Features</a> &bull;
+  <a href="#roadmap--gta-vi-inspired-hyperrealism">Roadmap</a> &bull;
   <a href="#getting-started">Getting Started</a> &bull;
-  <a href="#gameplay">Gameplay</a> &bull;
-  <a href="#contributing">Contributing</a> &bull;
-  <a href="#request-for-art">Art Wanted</a> &bull;
-  <a href="#roadmap">Roadmap</a>
+  <a href="#controls">Controls</a> &bull;
+  <a href="#license">License</a>
+</p>
+
+---
+
+## Official Gameplay Trailer
+
+<p align="center">
+  <a href="docs/media/openfootball_trailer.mp4">
+    <img src="docs/media/openfootball_trailer.gif" alt="OpenFootball Official Gameplay Trailer" width="760"/>
+  </a>
+  <br/>
+  <strong><a href="docs/media/openfootball_trailer.mp4">&#9654; Watch the Full 720p HD Trailer with British TV Commentary, 120 BPM Score &amp; Stadium Crowd Audio (MP4)</a></strong>
+  <br/>
+  <em>100% live in-engine footage across Daylight, Golden-Hour Dusk &amp; Night Heavy Rain — zero pre-rendered cutscenes.</em>
 </p>
 
 ---
 
 ## What is OpenFootball?
 
-OpenFootball is an **open-source, AAA arcade-style 5v5 soccer game** for macOS. Think modern console football meets Sensible Soccer — fast matches, premium-quality gameplay, standard console-style controls (keyboard/mouse + Xbox-like gamepad), and pure fun.
+OpenFootball is an **open-source, broadcast-grade 11v11 football game** built from scratch in **Unity 6 LTS (URP)** — with a singular visual and simulation ambition: **push open-source sports gaming toward GTA VI–inspired hyperrealism**.
 
-Built from scratch using **Unity 6 LTS** with a unique twist: the entire codebase is being developed through **AI-assisted long-horizon task automation** — every feature starts as a test, every component is independently verifiable, and the entire development process is documented in real-time.
+Every layer of the match is engineered from first principles in pure, deterministic C# (`OpenFifa.Core`, 2,400+ automated tests) paired with custom HLSL shaders and neural GPU cloth/hair simulation:
 
-> **This is not just a game. It's an experiment in building complex software with AI coding agents.**
-
-<p align="center">
-  <img src="screenshots/gameplay_hero.png" alt="OpenFootball Gameplay - Night Stadium" width="720"/>
-  <br/>
-  <em>Rush mode: 4v4 night match with broadcast HUD, stadium floodlights, and FIFA-style controls</em>
-</p>
+- **Hyper-realistic ball physics** — RK2 midpoint integration, wind vectors, smooth C² spin-shifted Reynolds drag crisis, Magnus curve/dip, Cross (2002) tangential turf elasticity, spin-coupled woodwork rebounds, and sloped elastic goal-net capture.
+- **Real-time 3D NeDO cloth &amp; 2K facial realism** — Draped 3D jersey &amp; shorts meshes driven by Tiny-NeDO FP16 GPU compute shaders, Cosserat elastic rod hair dynamics, 2K dermal micro-pore normal/SSS maps, and per-player GPU craniofacial bone morphs.
+- **Authentic matchday atmosphere** — Custom `OpenFifa/Turf` PBR grass shader with wet puddle reflections, FIFA pitch markings, on-pitch Main Referee &amp; touchline Assistant Referees, 2026–27 Premier League kits &amp; club crests, 4,255 voiced commentary &amp; stadium PA clips, and 54 layered match SFX/crowd tracks.
 
 ---
 
-## News & Updates
+## Play It On Your Devices
 
-| Date | Update |
-|------|--------|
-| **2026-03-02** | Rush mode playable! Night stadium, broadcast HUD, 3D goal nets, minimap radar. 680+ tests pass. |
-| **2026-02-27** | Project scaffolding complete. 50 user stories defined. Development begins. |
-
-<!-- Add new entries at the top of this table -->
+| Platform | Status | Input &amp; Display |
+|----------|--------|-------------------|
+| **macOS** (Apple Silicon &amp; Intel, macOS 14+) | **Playable Now** | Keyboard/Mouse, Xbox / PlayStation / MFi Bluetooth &amp; USB gamepads, 60 fps |
+| **iPadOS** (iPad / iPad Pro) | **Playable Now** | Native touch controls, Bluetooth gamepad, **External TV / HDMI Display** support |
+| **Linux** (x86_64) | **Playable Now** | Keyboard/Mouse &amp; gamepad; headless capture &amp; benchmark runner |
+| **Web** (Browser / WebGPU) | **Coming Soon** | Instant play in browser + cross-platform live multiplayer |
 
 ---
 
 ## Features
 
-| Feature | Status |
-|---------|--------|
-| 5v5 arcade matches (4v4 Rush mode) | **Done** |
-| AI opponents with FSM behavior | **Done** |
-| Console-style keyboard/mouse controls | **Done** |
-| Broadcast-style camera | **Done** |
-| Match flow (kickoff, halftime, fulltime) | **Done** |
-| Goal celebrations + replays | Planned |
-| Team selection + formations | Planned |
-| Sound effects + crowd audio | Planned |
-| AAA gameplay optimized for macOS (60fps, <200MB, controller rumble) | In Progress |
-| Local multiplayer (same device) | Planned |
+| Pillar | What's Live on `main` |
+|--------|------------------------|
+| **11v11 Match Simulation &amp; Tactics** | Full 11v11 (plus 4v4 Rush &amp; Local 2P), 7 difficulty tiers (Beginner → Ultimate), 8 formations, live tactical styles, 5-star skill moves, `TriggerRun` / `CallShort` / `PassAndGo`, `KeeperRush`, 7-tier `AcceleRATE` kinematics, 7-man bench substitutions |
+| **Hyper-Realistic Ball Physics** | RK2 midpoint integrator, wind vectors, Reynolds drag crisis, Magnus swerve/knuckleball, timed finishing &amp; charge meter, Cross tangential turf bounce, spin-coupled posts &amp; crossbar, deformable 3D goal nets |
+| **3D Cloth, Hair &amp; 2K Faces** | Offline NeDO draped 3D jerseys/shorts + runtime Tiny-NeDO FP16 GPU cloth, Tiny-NeDO hair rods + Kajiya-Kay/Marschner hair shader, 2K facial pore/SSS maps, GPU craniofacial morphs, crisp `1024×512` back prints |
+| **2026–27 Kits, Crests &amp; Officials** | All 20 Premier League 2026–27 home/away/third/GK kits, club-specific metallic Roundel / Classic Shield / Modern crests, custom roster pack loader, skinned **Main Referee &amp; 2 Assistant Referees** with flags, full FIFA chalk markings |
+| **HDR Stadium, Weather &amp; Broadcast Camera** | Tele Broadcast camera framing, procedural `OpenFifa/Turf` PBR grass with wet rain puddles, Daylight / Golden-Hour Dusk / Night Floodlights + Heavy Rain, multi-angle instant replays |
+| **Commentary, PA &amp; Stadium Audio** | 85 commentary categories (1,103 lines, 4,255 voiced lead/analyst/PA `.ogg` clips via `commentary-audio-v3`), 54 layered match SFX/crowd/ambient WAVs, live ducking |
+| **Menus &amp; Broadcast HUD** | Kick Off hub, Squad &amp; Tactics editor, Settings, Matchday Intro, dynamic Scorebug, Minimap Radar, Goal/Card/Replay broadcast overlays, Pause / Half-Time / Full-Time flow |
+
+---
+
+## Roadmap — GTA VI–Inspired Hyperrealism
+
+Our roadmap is focused on two flagship frontiers: **cross-platform live multiplayer** and **GTA VI–caliber real-time hyperrealism**.
+
+- [ ] **Live Multiplayer — iPad, Mac &amp; Web (Coming Soon)**
+  - Real-time online 1v1 and co-op matches across **iPad, Mac, and Web browsers**
+  - Rollback / deterministic lockstep networking built directly on our pure C# `OpenFifa.Core` simulation
+  - Lobby matchmaking, friend invites, and cross-device spectator mode
+- [ ] **GTA VI–Inspired Hyperrealism**
+  - Next-gen photogrammetry-grade facial skin shading, expressive eye wetness, micro-sweat beads, and muscle/tendon deformation
+  - Volumetric stadium god-rays, dynamic cloud shadows, atmospheric haze, and rain-soaked kit darkening
+  - Full-body motion matching &amp; physics-blended collisions, shirt-pulling, and turf divot/slide-mark persistence
+  - Dense animated 3D stadium crowds with scarves, flags, and reactive seat-wave choreography
+- [ ] **Career, Tournaments &amp; Community Roster Hub**
+  - Full season tables, cup competitions, transfer window, and one-tap community roster pack sharing
 
 ---
 
@@ -71,270 +99,85 @@ Built from scratch using **Unity 6 LTS** with a unique twist: the entire codebas
 
 ### Prerequisites
 
-- **Unity 6 LTS** (6000.x) with macOS Build Support
-- **macOS 14+ Sonoma**
-- Git
+- **Unity 6 LTS** (`6000.3.10f1` or newer 6000.x) with macOS / iOS / Linux Build Support
+- **Git** (and Python 3 for optional commentary/capture tools)
 
-### Installation
+### 1. Clone &amp; Fetch Voiced Commentary Clips
 
 ```bash
-git clone https://github.com/tshrjn/openfifa.git
-cd openfifa
+git clone https://github.com/tshrjn/openFIFA.git
+cd openFIFA
+
+# Download the 4,255 voiced commentary & stadium PA clips (commentary-audio-v3, 34.6 MB)
+./tools/commentary/fetch_clips.sh
 ```
 
-Open in Unity Hub → **Add project from disk** → select `openfifa/OpenFifa` → ensure Unity 6 LTS is the editor version → **Open**.
+### 2. Play in Unity Editor
 
----
+1. Open Unity Hub → **Add project from disk** → select `openFIFA/OpenFifa`.
+2. Open `Assets/Scenes/SinglePlayerMatch.unity` and press **Play**.
+3. Pick your clubs, kits, time of day, weather, and difficulty in the Kick Off hub, then hit **PLAY KICK OFF**.
 
-## How to Start & Play
-
-> The game is playable with 680+ automated tests passing.
-
-### Quick Start (Unity Editor)
-
-1. **Open the project** in Unity Hub (see Installation above)
-2. **Wait for import** — first open takes a few minutes while Unity compiles scripts
-3. **Open `Assets/Scenes/Match.unity`** and press **Play**
-   - The `MatchOrchestrator` auto-bootstraps everything: pitch, players, ball, goals, camera, HUD
-   - Move with **WASD**, sprint with **Shift**, pass with **Space**, shoot with **F**
-   - Switch players with **Q**, tackle with **E**
-4. **Full game flow**: Kickoff → First half (3 min) → Halftime → Second half → Fulltime
-
-### Build & Run from Terminal
+### 3. Build for Mac, iPad, or Linux
 
 ```bash
-# Set your Unity path
+# macOS (Apple Silicon / Intel)
 UNITY=/Applications/Unity/Hub/Editor/6000.3.10f1/Unity.app/Contents/MacOS/Unity
-
-# Build the macOS app
-$UNITY -batchmode -nographics -quit \
+"$UNITY" -batchmode -nographics -quit \
   -projectPath ./OpenFifa \
   -executeMethod OpenFifa.Editor.BuildScript.BuildMacOSDev
-
-# Launch
 open OpenFifa/build/macOS/OpenFifa.app
+
+# Fast zero-Unity C# verification (compiles all 11 assemblies & runs pure C# tests)
+bash tools/csbuild/compile_all.sh
+bash tools/csbuild/run_pure_tests.sh
 ```
 
-### Run Tests
-
-```bash
-# Fast logic tests (580+ tests, <1s)
-$UNITY -runTests -batchmode -nographics \
-  -projectPath ./OpenFifa \
-  -testPlatform EditMode \
-  -testResults ./test-results/editmode.xml
-
-# Physics & gameplay tests (100+ tests, ~3min)
-$UNITY -runTests -batchmode \
-  -projectPath ./OpenFifa \
-  -testPlatform PlayMode \
-  -testResults ./test-results/playmode.xml
-```
-
-### Capture Screenshots
-
-```bash
-$UNITY -batchmode \
-  -projectPath ./OpenFifa \
-  -executeMethod OpenFifa.Editor.ScreenshotCapture.CaptureAll \
-  -logFile ./screenshots/unity_log.txt
-# → screenshots/01_broadcast_view.png ... 05_birds_eye.png
-```
-
-### Match Flow
-
-1. **Main Menu** → Play, Settings, or Credits
-2. **Team Select** → Choose your team (4+ teams)
-3. **Match** → 3-minute halves, 5v5, no offsides
-   - Kickoff → First half → Halftime → Second half → Fulltime
-   - Goals trigger celebration + replay camera
-4. **Results** → Final score, match stats, play again
+See [`docs/ROSTER_FORMAT.md`](docs/ROSTER_FORMAT.md) for custom roster packs on Mac &amp; iPad, and [`docs/CONTROLS.md`](docs/CONTROLS.md) for full control details.
 
 ---
 
-## Gameplay
+## Controls
 
-OpenFootball is designed for quick, fun matches:
-
-- **5v5 format** — faster pace than 11v11, easier to follow
-- **3-minute halves** — complete matches in ~7 minutes
-- **Simplified rules** — no offsides, no VAR, just play
-- **Keyboard/mouse + Xbox gamepad** — standard console-style football controls
-- **AI opponents** — difficulty scales from casual to challenging
-
-### Controls (console-style)
-
-| Action | Keyboard / Mouse | Xbox Gamepad |
-|--------|-----------------|--------------|
-| Move | WASD / Arrow keys | Left Stick |
-| Pass | Space | A button |
-| Through ball | W | Y button |
-| Shoot | D / Left Click | B button |
-| Tackle / Slide | S | X button |
-| Sprint | Left Shift (hold) | RT (hold) |
-| Switch player | Q | LB |
-| Lob pass | E | RB |
-| Pause | Escape | Start / Menu |
-
----
-
-## Contributing
-
-We welcome contributions from everyone! OpenFootball is built by the community, for the community.
-
-### Ways to Contribute
-
-- **Code** — Pick a user story from [`prd.json`](prd.json), write tests, implement the feature
-- **Art & Assets** — See [Request for Art](#request-for-art) below
-- **Testing** — Run the game, report bugs, write test cases
-- **Documentation** — Improve docs, tutorials, code comments
-- **Game Design** — Suggest mechanics, balance tweaks, game feel improvements
-
-### Development Workflow
-
-1. Check [`prd.json`](prd.json) for available user stories
-2. Read [`docs/IMPLEMENT.md`](docs/IMPLEMENT.md) for coding conventions
-3. Write tests first (TDD) — see [`docs/TESTING.md`](docs/TESTING.md)
-4. Implement the feature
-5. Run the full test suite
-6. Submit a PR with the story ID in the title (e.g., `US-003: Ball physics`)
-
-### Code Standards
-
-- **Namespace**: `OpenFifa.*`
-- **Testing**: NUnit 3, `[Category("USXXX")]` tags, tolerance-based assertions
-- **Architecture**: Pure C# logic separated from MonoBehaviour, ScriptableObjects for tuning
-- **Style**: `[SerializeField] private` fields, no public fields on MonoBehaviours
-
-See [`CLAUDE.md`](CLAUDE.md) for the complete coding guide.
-
-### Contributor License Agreement
-
-Every contribution needs the openFIFA [Contributor License Agreement](CLA.md): you keep your copyright and grant a
-license that also lets the project offer commercial licenses. Agree by ticking the box in the pull request template.
-See [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
----
-
-## Request for Art
-
-**We need artists!** OpenFootball currently uses placeholder assets (Unity primitives with solid colors). We're looking for contributors to help with:
-
-### Characters
-- High-fidelity humanoid character models (15-30K triangles per character)
-- Team jersey textures with player numbers, names, and team crests (10+ teams with distinct colors)
-- Goalkeeper-specific model variant with unique gear
-- LOD variants: LOD0 (30K tri), LOD1 (5K tri), LOD2 (1K tri)
-
-### Animations
-- Motion-capture quality: dribbling, first touch, ball control, headers, bicycle kicks
-- Celebrations: 5+ unique goal celebrations with cinematic flair
-- Goalkeeper: diving saves, punching, distributing, catching
-- Animation blending for smooth 60fps transitions
-
-### Environment
-- Full stadium models (8 crowd sections, floodlight towers, player tunnels, advertising boards)
-- Pitch details (4K grass texture with mowed bands, corner flags, nets)
-- Scoreboard, dugouts, and broadcast camera positions
-
-### Lighting
-- Dynamic stadium floodlights, volumetric effects, time-of-day presets (Day, Dusk, Night)
-
-### Audio
-- Crowd chants and reactions (10+ variations for different game situations)
-- Spatial 3D audio positioning on the pitch
-- Dynamic crowd volume reactive to game events
-- Commentary clips (optional, stretch goal)
-- Menu music
-
-### Art Style Guide
-
-We're targeting **AAA visual quality inspired by EA FC / FIFA / PES** — photorealistic characters, detailed stadiums, and broadcast-camera clarity. We're targeting photorealistic quality with broadcast-camera clarity -- think EA FC 25 / eFootball visual fidelity.
-
-**Accepted formats**: FBX, glTF/GLB (models), PNG (textures, up to 4K), WAV (audio), TTF/OTF (fonts)
-
-**License requirement**: Assets committed to this repository must be redistributable in source form and must allow commercial use and relicensing as part of openFIFA, for example **CC0, CC-BY, or MIT**. Licenses with ShareAlike or NonCommercial terms, and assets that may only be shipped inside a built game (Mixamo, Unity Asset Store EULA content, most TurboSquid/CGTrader licenses), cannot be committed. See [`CONTRIBUTING.md`](CONTRIBUTING.md#third-party-assets-and-code).
-
-See [`docs/ASSETS.md`](docs/ASSETS.md) for the full asset pipeline guide and list of sources we're using.
-
----
-
-## Roadmap
-
-Development is organized into 7 phases with 56 user stories:
-
-```
-Phase 1: Foundation        [US-001 — US-008]  ██████████  100%
-Phase 2: Core Gameplay     [US-009 — US-018]  ██████████  100%
-Phase 3: Game Feel         [US-019 — US-027]  ██████████  100%
-Phase 4: UI & Menus        [US-028 — US-035]  ██████████  100%
-Phase 5: Polish & Platform  [US-036 — US-043]  ██████████  100%
-Phase 6: Asset Integration [US-044 — US-050]  ██████████  100%
-Phase 7: AAA Polish        [US-051 — US-056]  ░░░░░░░░░░  0%
-```
-
-See [`docs/PLAN.md`](docs/PLAN.md) for detailed milestones and [`prd.json`](prd.json) for all user stories.
+| Action | Keyboard / Mouse | Gamepad (Xbox / DualSense) |
+|--------|------------------|----------------------------|
+| Move | `WASD` / Arrow keys | Left Stick |
+| Sprint | `Left Shift` (hold) | `RT` / `R2` |
+| Pass / Switch Player | `Space` / `Q` | `A` / `Cross` &bull; `LB` / `L1` |
+| Through Ball | `W` | `Y` / `Triangle` |
+| Shoot / Timed Finish | `D` / Left Click | `B` / `Circle` |
+| Lob / Cross | `E` | `X` / `Square` |
+| Skill Moves | Right-stick / flick | Right Stick |
+| Jockey / Sprint Jockey | `Ctrl` | `LT` / `L2` (+ `RT` / `R2`) |
+| Tackle / Slide Tackle | `S` | `B` / `X` |
+| Pause | `Escape` | `Start` / `Options` |
 
 ---
 
 ## Architecture
 
-OpenFootball follows a **test-driven, agent-friendly architecture**:
-
+```text
+openFIFA/
+├── OpenFifa/
+│   └── Assets/
+│       ├── Scripts/
+│       │   ├── Core/          # Pure C# simulation, physics, AI, tactics, rosters (zero UnityEngine deps)
+│       │   ├── Gameplay/      # Unity presentation, Cloth (Tiny-NeDO), Pitch, Stadium, SinglePlayer UI
+│       │   ├── AI/            # Legacy & adapter AI components
+│       │   └── Audio/         # Match audio planner & controller
+│       ├── Shaders/           # OpenFifa/Kit, OpenFifa/Hair, OpenFifa/Turf, OpenFifa/SkyDome, OpenFifa/Eye
+│       ├── Resources/         # Tiny-NeDO compute shaders & FP16 weights, 2K Face/Hair maps, 54 Audio WAVs
+│       ├── StreamingAssets/   # 2026-27 Premier League & fictional rosters, Commentary bank & audio index
+│       └── Tests/             # 2,400+ pure C# & Unity EditMode tests
+├── tools/                     # Blender cloth/face/hair pipelines, commentary TTS/mux, csbuild, perfbench
+└── docs/                      # Media, controls, roster format, architecture & session logs
 ```
-OpenFifa/
-├── Assets/
-│   ├── Scripts/
-│   │   ├── Core/          # Pure C# game logic (EditMode testable)
-│   │   ├── Gameplay/      # MonoBehaviour controllers
-│   │   ├── AI/            # Player AI, formations, goalkeeper
-│   │   ├── UI/            # HUD, menus, transitions
-│   │   └── Audio/         # Sound management
-│   ├── ScriptableObjects/ # All tunable parameters
-│   ├── Scenes/            # MainMenu, TeamSelect, Match, Results
-│   ├── Prefabs/           # Player, Ball, Pitch, Goal, UI elements
-│   └── Tests/
-│       ├── Editor/        # EditMode tests (fast, pure logic)
-│       └── Runtime/       # PlayMode tests (physics, integration)
-├── docs/                  # Long-horizon task docs
-└── prd.json               # User stories & task graph
-```
-
-Key principle: **Pure C# logic is separated from MonoBehaviour** so core game logic (scoring, match state, formations, AI decisions) can be tested in EditMode (milliseconds) without starting the Unity engine.
 
 ---
 
-## Tech Stack
+## Contributing
 
-| Component | Technology |
-|-----------|-----------|
-| Engine | Unity 6 LTS (2022.3+) |
-| Render Pipeline | Universal Render Pipeline (URP) |
-| Language | C# |
-| Testing | NUnit 3 (Unity Test Framework) |
-| CI/CD | GameCI (GitHub Actions) |
-| Camera | Cinemachine |
-| Input | Unity Input System |
-| Physics | PhysX |
-| UI | Unity UI + TextMeshPro |
-| Target | macOS 14+ Sonoma |
-
----
-
-## AI-Driven Development
-
-OpenFootball is an experiment in **agent-driven game development**. Every feature is:
-
-1. **Specified** as a user story with testable acceptance criteria ([`prd.json`](prd.json))
-2. **Test-driven** — tests written before implementation ([`docs/TESTING.md`](docs/TESTING.md))
-3. **Built by AI agents** — Claude Code sessions following the long-horizon task pattern
-4. **Verified automatically** — 10-layer test suite with zero human visual verification required
-5. **Documented in real-time** — every session logs decisions and progress ([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md))
-
-Inspired by:
-- [OpenAI Codex Long Horizon Tasks](https://developers.openai.com/cookbook/examples/codex/long_horizon_tasks/)
-- [Anthropic's AI-Built C Compiler](https://www.anthropic.com/engineering/claude-compiler)
-- [Cursor's Planner-Worker-Judge Architecture](https://www.cursor.com/blog/scaling-with-agents)
+Contributions are welcome! Check [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/), [`CONTRIBUTING.md`](CONTRIBUTING.md), and [`docs/TESTING.md`](docs/TESTING.md). All contributions are accepted under the [CLA](CLA.md).
 
 ---
 
@@ -385,8 +228,9 @@ the commercial option possible.
 
 ### Third-party assets
 
-Third-party assets and code bundled with openFIFA (for example the commentary voices, the TextMesh Pro resources and
-the Liberation Sans font) keep their own licenses. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Third-party assets and code bundled with openFIFA (for example the commentary voices, NeDO/Tiny-NeDO cloth runtime,
+TextMesh Pro resources, and the Liberation Sans font) keep their own licenses. See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ### Real-world names and data
 
@@ -399,13 +243,11 @@ them. Their use does not imply endorsement by or affiliation with any of them. S
 
 ## Community
 
-- [GitHub Issues](https://github.com/tshrjn/openfifa/issues) — Bug reports and feature requests
-- [GitHub Discussions](https://github.com/tshrjn/openfifa/discussions) — Questions, ideas, and general chat
-<!-- - [Discord](https://discord.gg/openfifa) — Real-time community chat -->
+- [GitHub Issues](https://github.com/tshrjn/openFIFA/issues) — Bug reports, gameplay feedback, and feature ideas
+- [GitHub Discussions](https://github.com/tshrjn/openFIFA/discussions) — Questions, ideas, and general chat
 
 ---
 
 <p align="center">
-  Built with determination and AI agents.<br/>
-  <strong>Star this repo</strong> if you believe open-source gaming deserves better.
+  <strong>Star this repo</strong> if you believe open-source football deserves GTA VI–level ambition.
 </p>
