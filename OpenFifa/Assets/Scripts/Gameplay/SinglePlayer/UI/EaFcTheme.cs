@@ -510,29 +510,61 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
 
         public static void FillCrestTexture(Texture2D tex, ClubCrest.Pattern pattern, Color primary, Color secondary)
         {
+            FillCrestTexture(tex, new ClubCrest.CrestStyle(ClubCrest.Shape.ClassicShield, pattern, goldTrim: false), primary, secondary);
+        }
+
+        public static void FillCrestTexture(Texture2D tex, string shortName, Color primary, Color secondary)
+        {
+            FillCrestTexture(tex, ClubCrest.StyleFor(shortName), primary, secondary);
+        }
+
+        public static void FillCrestTexture(Texture2D tex, ClubCrest.CrestStyle style, Color primary, Color secondary)
+        {
             if (tex == null) return;
             int n = tex.width;
             var px = new Color32[n * n];
-            var outline = new Color(0.95f, 0.96f, 0.98f);
+            Color metallicTrim = style.GoldTrim ? new Color(0.92f, 0.78f, 0.34f) : new Color(0.93f, 0.95f, 0.98f);
+            Color darkTrim = style.GoldTrim ? new Color(0.58f, 0.44f, 0.14f) : new Color(0.54f, 0.58f, 0.65f);
             for (int y = 0; y < n; y++)
             {
                 for (int x = 0; x < n; x++)
                 {
                     Color acc = Color.clear;
                     int hits = 0;
-                    for (int sy = 0; sy < 2; sy++)
-                    for (int sxx = 0; sxx < 2; sxx++)
+                    for (int sy = 0; sy < 3; sy++)
+                    for (int sxx = 0; sxx < 3; sxx++)
                     {
-                        float u = (x + 0.25f + 0.5f * sxx) / n;
-                        float v = (y + 0.25f + 0.5f * sy) / n;
-                        if (!ClubCrest.InShield(u, v)) continue;
-                        Color c = ClubCrest.OnBorder(u, v, 0.06f) ? outline
-                            : ClubCrest.Secondary(pattern, u, v) ? secondary : primary;
-                        c = Color.Lerp(c, Color.white, Mathf.Clamp01((v - 0.7f) * 0.35f));
+                        float u = (x + (sxx + 0.5f) / 3f) / n;
+                        float v = (y + (sy + 0.5f) / 3f) / n;
+                        if (!ClubCrest.InShape(style.Shape, u, v)) continue;
+                        Color c;
+                        if (ClubCrest.OnShapeBorder(style.Shape, u, v, 0.058f))
+                        {
+                            // Metallic bevel sheen from top-left to bottom-right
+                            float bevel = Mathf.Clamp01(0.45f + (v - 0.5f) * 0.8f - (u - 0.5f) * 0.4f);
+                            c = Color.Lerp(darkTrim, metallicTrim, bevel);
+                        }
+                        else if (ClubCrest.OnInnerRing(style.Shape, u, v, 0.058f, 0.014f))
+                        {
+                            c = Color.Lerp(metallicTrim, Color.white, 0.18f);
+                        }
+                        else if (style.TopStar && ClubCrest.InCrownStar(u, v))
+                        {
+                            c = Color.Lerp(metallicTrim, Color.white, 0.32f);
+                        }
+                        else
+                        {
+                            c = ClubCrest.SecondaryStyled(style, u, v) ? secondary : primary;
+                            // Broadcast studio top sheen + lower depth shading
+                            float topGlow = Mathf.Clamp01((v - 0.62f) * 0.45f);
+                            float bottomShade = Mathf.Clamp01((0.36f - v) * 0.40f);
+                            c = Color.Lerp(c, Color.white, topGlow);
+                            c = Color.Lerp(c, Color.black, bottomShade * 0.32f);
+                        }
                         acc += c;
                         hits++;
                     }
-                    if (hits > 0) { acc /= hits; acc.a = hits / 4f; }
+                    if (hits > 0) { acc /= hits; acc.a = hits / 9f; }
                     px[y * n + x] = acc;
                 }
             }

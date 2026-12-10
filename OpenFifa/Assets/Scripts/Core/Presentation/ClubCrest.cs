@@ -11,7 +11,122 @@ namespace OpenFifa.Core
     {
         public enum Pattern { Plain = 0, Stripe = 1, Sash = 2, Band = 3, Chevron = 4 }
 
+        public enum Shape { ClassicShield = 0, Roundel = 1, ModernCrest = 2 }
+
+        /// <summary>2026-27 club crest heraldic style (shape, field pattern, metallic trim, crown star).</summary>
+        public readonly struct CrestStyle
+        {
+            public readonly Shape Shape;
+            public readonly Pattern Pattern;
+            public readonly bool GoldTrim;
+            public readonly bool MultiStripe;
+            public readonly bool TopStar;
+
+            public CrestStyle(Shape shape, Pattern pattern, bool goldTrim, bool multiStripe = false, bool topStar = false)
+            {
+                Shape = shape;
+                Pattern = pattern;
+                GoldTrim = goldTrim;
+                MultiStripe = multiStripe;
+                TopStar = topStar;
+            }
+        }
+
         public const int PatternCount = 5;
+
+        /// <summary>
+        /// Authentic 2026-27 Premier League crest shapes, heraldry, and metallic trim mapped by club short code;
+        /// unknown/custom clubs fall back deterministically to <see cref="PatternFor"/>.
+        /// </summary>
+        public static CrestStyle StyleFor(string shortName)
+        {
+            switch ((shortName ?? string.Empty).Trim().ToUpperInvariant())
+            {
+                case "ARS": return new CrestStyle(Shape.ClassicShield, Pattern.Chevron, goldTrim: true);
+                case "CHE": return new CrestStyle(Shape.Roundel,       Pattern.Band,    goldTrim: true,  topStar: true);
+                case "LIV": return new CrestStyle(Shape.ClassicShield, Pattern.Chevron, goldTrim: true,  topStar: true);
+                case "MCI": return new CrestStyle(Shape.Roundel,       Pattern.Sash,    goldTrim: true);
+                case "MUN": return new CrestStyle(Shape.ClassicShield, Pattern.Chevron, goldTrim: true,  topStar: true);
+                case "TOT": return new CrestStyle(Shape.ModernCrest,   Pattern.Stripe,  goldTrim: false);
+                case "AVL": return new CrestStyle(Shape.ClassicShield, Pattern.Sash,    goldTrim: true,  topStar: true);
+                case "BOU": return new CrestStyle(Shape.ClassicShield, Pattern.Stripe,  goldTrim: true,  multiStripe: true);
+                case "CRY": return new CrestStyle(Shape.Roundel,       Pattern.Sash,    goldTrim: true); // 26-27 50th anniv circular badge
+                case "NEW": return new CrestStyle(Shape.ClassicShield, Pattern.Stripe,  goldTrim: true,  multiStripe: true);
+                case "BHA": return new CrestStyle(Shape.Roundel,       Pattern.Stripe,  goldTrim: true,  multiStripe: true); // 125th anniv gold ring
+                case "EVE": return new CrestStyle(Shape.ClassicShield, Pattern.Chevron, goldTrim: true);
+                case "FUL": return new CrestStyle(Shape.ModernCrest,   Pattern.Band,    goldTrim: false);
+                case "BRE": return new CrestStyle(Shape.Roundel,       Pattern.Stripe,  goldTrim: true,  multiStripe: true);
+                case "NFO": return new CrestStyle(Shape.ModernCrest,   Pattern.Plain,   goldTrim: true,  topStar: true);
+                case "LEE": return new CrestStyle(Shape.ClassicShield, Pattern.Chevron, goldTrim: true);
+                case "SUN": return new CrestStyle(Shape.ClassicShield, Pattern.Stripe,  goldTrim: true,  multiStripe: true);
+                case "IPS": return new CrestStyle(Shape.ClassicShield, Pattern.Chevron, goldTrim: false, topStar: true);
+                case "COV": return new CrestStyle(Shape.Roundel,       Pattern.Chevron, goldTrim: false);
+                case "HUL": return new CrestStyle(Shape.ClassicShield, Pattern.Stripe,  goldTrim: true,  multiStripe: true);
+                default:
+                    var p = PatternFor(shortName);
+                    return new CrestStyle(Shape.ClassicShield, p, goldTrim: ((int)p & 1) == 0);
+            }
+        }
+
+        public static bool InShape(Shape shape, float u, float v)
+        {
+            if (shape == Shape.Roundel)
+            {
+                float dx = u - 0.5f, dy = v - 0.5f;
+                return dx * dx + dy * dy <= 0.45f * 0.45f;
+            }
+            if (shape == Shape.ModernCrest)
+            {
+                if (v < 0.04f || v > 0.94f) return false;
+                float hw = v >= 0.40f ? 0.39f : 0.39f * ((v - 0.04f) / 0.36f);
+                return Math.Abs(u - 0.5f) <= hw;
+            }
+            return InShield(u, v);
+        }
+
+        public static bool OnShapeBorder(Shape shape, float u, float v, float border)
+        {
+            if (!InShape(shape, u, v)) return false;
+            if (shape == Shape.Roundel)
+            {
+                float dx = u - 0.5f, dy = v - 0.5f;
+                float r = (float)Math.Sqrt(dx * dx + dy * dy);
+                return r >= 0.45f - border;
+            }
+            return !InShape(shape, u - border, v) || !InShape(shape, u + border, v)
+                || !InShape(shape, u, v - border) || !InShape(shape, u, v + border);
+        }
+
+        public static bool OnInnerRing(Shape shape, float u, float v, float outerBorder, float ringWidth)
+        {
+            if (!InShape(shape, u, v) || OnShapeBorder(shape, u, v, outerBorder)) return false;
+            if (shape == Shape.Roundel)
+            {
+                float dx = u - 0.5f, dy = v - 0.5f;
+                float r = (float)Math.Sqrt(dx * dx + dy * dy);
+                float inner = 0.45f - outerBorder - 0.045f;
+                return Math.Abs(r - inner) <= ringWidth;
+            }
+            return OnShapeBorder(shape, u, v, outerBorder + ringWidth * 2.1f) && !OnShapeBorder(shape, u, v, outerBorder + ringWidth * 0.8f);
+        }
+
+        public static bool SecondaryStyled(CrestStyle style, float u, float v)
+        {
+            if (style.MultiStripe && style.Pattern == Pattern.Stripe)
+            {
+                float stripe = ((u - 0.06f) * 5.2f) % 1f;
+                if (stripe < 0f) stripe += 1f;
+                return stripe < 0.46f;
+            }
+            return Secondary(style.Pattern, u, v);
+        }
+
+        public static bool InCrownStar(float u, float v)
+        {
+            float dx = Math.Abs(u - 0.5f);
+            float dy = Math.Abs(v - 0.82f);
+            return (dx + dy * 1.15f) < 0.065f || (Math.Max(dx, dy) < 0.036f);
+        }
 
         /// <summary>Half width of the shield body and where its sides start curving to the point.</summary>
         public const float HalfWidth = 0.44f, ShoulderV = 0.48f, TopV = 0.95f;

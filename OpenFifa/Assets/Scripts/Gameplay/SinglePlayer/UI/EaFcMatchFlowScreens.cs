@@ -863,7 +863,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             EaFcTheme.ResolveCrestColors(club, primaryOverride, out var primary, out var secondary);
             if (tex == null)
                 tex = new Texture2D(64, 64, TextureFormat.RGBA32, false) { name = texName, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-            EaFcTheme.FillCrestTexture(tex, ClubCrest.PatternFor(club != null ? club.ShortName : "FC"), primary, secondary);
+            EaFcTheme.FillCrestTexture(tex, club != null ? club.ShortName : "FC", primary, secondary);
             if (img.sprite == null)
                 img.sprite = Sprite.Create(tex, new Rect(0, 0, 64, 64), new Vector2(0.5f, 0.5f), 100f);
             init.text = ClubCrest.Initials(club != null ? club.Name : "Club");

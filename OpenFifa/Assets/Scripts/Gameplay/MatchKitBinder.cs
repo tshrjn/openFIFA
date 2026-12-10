@@ -90,12 +90,19 @@ namespace OpenFifa.Gameplay
             jersey.SetBootColours(ToColor(look.BootBase), ToColor(look.BootAccent));
             jersey.SetHead(look.Hair, look.Facial, ToColor(look.HairColour), look.EyeTone);
             jersey.SetIrisColor(new Color(look.EyeR, look.EyeG, look.EyeB, 1f));
+            jersey.SetFaceMorph(JerseyRenderer.ComputeFaceMorph(!string.IsNullOrEmpty(playerId) ? playerId : surname));
             jersey.ApplyKit(DefinitionFor(kitData), surname, number, team != null ? team.Initials : "");
             if (!jersey.IsApplied) return null;
             if (jersey.MappingMode == KitMappingMode.SkinnedBody)
             {
                 HairCapBuilder.Attach(model, look.Hair, ToColor(look.HairColour));
                 EarBuilder.Attach(model, ToColor(look.Skin));
+                if (AthleteBody.HasGarmentMesh(model))
+                {
+                    var cloth = model.GetComponent<TinyNedoJerseyCloth>();
+                    if (cloth == null) cloth = model.AddComponent<TinyNedoJerseyCloth>();
+                    cloth.Initialize(jersey.KitMaterial);
+                }
                 if (AthleteBody.IsAthlete(model))
                 {
                     int heightCm = appearance != null && appearance.HasHeight ? appearance.HeightCm : fallbackHeightCm;

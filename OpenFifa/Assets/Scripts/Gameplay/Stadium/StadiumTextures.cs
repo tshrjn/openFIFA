@@ -298,7 +298,7 @@ namespace OpenFifa.Gameplay
             if (!string.IsNullOrEmpty(homeWord) && !string.IsNullOrEmpty(awayWord))
             {
                 string matchTitle = ShortToken(homeWord) + " V " + ShortToken(awayWord);
-                if (matchTitle.Length <= 15) words[7] = matchTitle;
+                if (matchTitle.Length <= 21) words[7] = matchTitle;
             }
 
             int row = LedRowPx;
@@ -364,9 +364,11 @@ namespace OpenFifa.Gameplay
 
         private static string ShortToken(string cleanUpper)
         {
-            int sp = cleanUpper.IndexOf(' ');
-            string first = sp > 0 ? cleanUpper.Substring(0, sp) : cleanUpper;
-            return first.Length > 6 ? first.Substring(0, 6) : first;
+            string[] parts = cleanUpper.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return cleanUpper;
+            string token = parts[0];
+            if ((token == "AFC" || token == "FC") && parts.Length > 1) token = parts[1];
+            return token.Length > 9 ? token.Substring(0, 9) : token;
         }
 
         /// <summary>Pixel-font text centred in a cellW x cellH cell at an integer scale (shrunk to fit). y = 0 is the bottom row.</summary>

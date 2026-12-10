@@ -35,18 +35,8 @@ Shader "OpenFifa/Kit"
 
         [Header(Head (skinned body))]
         _HairColor("Hair", Color) = (0.1, 0.07, 0.05, 1)
-        _HeadStyle("Hair style (0-7), facial hair (0-4), hairline offset (m), eye tone (0-1)", Vector) = (2, 0, 0, 0.2)
+        _HeadStyle("Hair style (0 bald, 1 buzz, 2 short), facial hair (0-3), hairline offset (m), eye tone (0-1)", Vector) = (2, 0, 0, 0.2)
         _HeadParams("Head centre Y, centre Z, half width, half depth (kit space)", Vector) = (0.201, -0.012, 0.087, 0.118)
-
-        [Header(Face and Skin Maps (Athlete))]
-        [ToggleUI] _UseFaceMaps("Use Face Maps", Float) = 0
-        [NoScaleOffset] _FaceAOData("Face AO Data (R AO, G warmth, B brow/lash, A rough)", 2D) = "white" {}
-        [NoScaleOffset][Normal] _FaceNormalMap("Face Pore Normal", 2D) = "bump" {}
-        [NoScaleOffset] _SkinSSSLut("Skin SSS LUT", 2D) = "white" {}
-        _IrisColor("Iris Color", Color) = (0.24, 0.16, 0.09, 1)
-        _SkinPoreScale("Skin Pore Normal Scale", Range(0, 2)) = 1
-        _SkinSweat("Skin Sweat Gloss", Range(0, 1)) = 0
-        _FacialHairStyle("Facial Hair Style (-1 = HeadStyle.y, 0-4)", Float) = -1
 
         [Header(Pattern)]
         [Enum(Solid,0,Stripes,1,Hoops,2,Halves,3,Gradient,4,Pinstripes,5,Chevron,6,Sash,7)]
@@ -81,12 +71,12 @@ Shader "OpenFifa/Kit"
         _SponsorRect("Sponsor Rect (front panel: centre xy, size zw)", Vector) = (0.5, 0.52, 0.5, 0.16)
 
         [Header(Fabric)]
-        _FabricSmoothness("Fabric Smoothness", Range(0, 1)) = 0.3
-        _KnitScale("Knit Frequency (per metre)", Float) = 280
-        _KnitStrength("Knit Strength", Range(0, 1)) = 0.35
-        _WrinkleStrength("Wrinkle Strength", Range(0, 0.3)) = 0.06
+        _FabricSmoothness("Fabric Smoothness", Range(0, 1)) = 0.28
+        _KnitScale("Knit Frequency (per metre)", Float) = 320
+        _KnitStrength("Knit Strength", Range(0, 1)) = 0.22
+        _WrinkleStrength("Wrinkle Strength", Range(0, 0.3)) = 0.05
         _SheenColor("Sheen Colour", Color) = (1, 1, 1, 1)
-        _SheenStrength("Sheen Strength", Range(0, 1)) = 0.5
+        _SheenStrength("Sheen Strength", Range(0, 1)) = 0.48
         _SheenRoughness("Sheen Roughness", Range(0.07, 1)) = 0.45
 
         [Header(Licensed Textures)]
@@ -102,6 +92,28 @@ Shader "OpenFifa/Kit"
         _Sweat("Sweat", Range(0, 1)) = 0
         _Dirt("Dirt", Range(0, 1)) = 0
         _DirtColor("Dirt Colour", Color) = (0.24, 0.2, 0.12, 1)
+
+        [Header(NeDO Cloth Garment)]
+        [ToggleUI] _HasGarmentMesh("Has 3D Garment Mesh", Float) = 0
+        [NoScaleOffset][Normal] _ClothNormalMap("NeDO Cloth Normal", 2D) = "bump" {}
+        [ToggleUI] _HasClothNormalMap("Has Cloth Normal Map", Float) = 0
+        _ClothNormalScale("Cloth Normal Scale", Range(0, 2)) = 0.90
+        [NoScaleOffset] _ClothAOMap("NeDO Cloth AO", 2D) = "white" {}
+        [ToggleUI] _HasClothAOMap("Has Cloth AO Map", Float) = 0
+        _ClothAOStrength("Cloth AO Strength", Range(0, 1)) = 0.65
+
+        [Header(High Res Facial Detail)]
+        [NoScaleOffset][Normal] _FaceDetailNormal("Face Micro-Pore Normal (2K/4K)", 2D) = "bump" {}
+        [ToggleUI] _HasFaceDetailNormal("Has Face Detail Normal", Float) = 0
+        _FaceDetailNormalScale("Face Detail Normal Scale", Range(0, 2)) = 0.36
+        [NoScaleOffset] _FaceDetailMask("Face Detail Mask (R AO, G Smooth, B SSS, A Sweat/Var)", 2D) = "white" {}
+        [ToggleUI] _HasFaceDetailMask("Has Face Detail Mask", Float) = 0
+        [NoScaleOffset] _FaceIrisBrowTex("Face Iris & Brow Atlas (1K)", 2D) = "white" {}
+        [ToggleUI] _HasFaceIrisBrow("Has Face Iris/Brow Atlas", Float) = 0
+        [NoScaleOffset] _FaceAlbedoOverride("Custom 2K/4K Face Albedo Override", 2D) = "white" {}
+        [ToggleUI] _HasFaceAlbedoOverride("Has Custom Face Albedo Override", Float) = 0
+        _FaceDetailStrength("Face Micro-Detail Strength", Range(0, 2)) = 0.85
+        _FaceMorph("Face Craniofacial Morphs (jaw, cheeks, brow/chin, nose/lips)", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -150,6 +162,7 @@ Shader "OpenFifa/Kit"
 
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
 
             #include "OpenFifaKitForwardPass.hlsl"
             ENDHLSL
@@ -173,6 +186,7 @@ Shader "OpenFifa/Kit"
             #pragma multi_compile_instancing
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
 
             #include "OpenFifaKitDepthPasses.hlsl"
             ENDHLSL
@@ -194,6 +208,7 @@ Shader "OpenFifa/Kit"
 
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
 
             #include "OpenFifaKitDepthPasses.hlsl"
             ENDHLSL
@@ -215,6 +230,7 @@ Shader "OpenFifa/Kit"
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
             #pragma multi_compile_instancing
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
 
             #include "OpenFifaKitDepthPasses.hlsl"
             ENDHLSL

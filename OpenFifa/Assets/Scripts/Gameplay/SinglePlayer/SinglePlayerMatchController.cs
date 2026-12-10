@@ -813,20 +813,22 @@ namespace OpenFifa.Gameplay.SinglePlayer
                         (byte)Mathf.RoundToInt((tz * 0.5f + 0.5f) * 255f),
                         255);
 
-                    // Panel colorway: pearlescent off-white base, deep navy pentagons, volt/cyan flash trim
-                    Color col = new Color(0.955f, 0.962f, 0.975f);
+                    // Panel colorway: bright broadcast match-ball white base (~85% white) with sleek modern graphic accents
+                    Color col = new Color(0.975f, 0.982f, 0.992f);
                     if (i1 < 12)
                     {
-                        float starTrim = Mathf.SmoothStep(0.024f, 0.032f, seamDist) * (1f - Mathf.SmoothStep(0.052f, 0.062f, seamDist));
-                        Color graphic = (i1 % 2 == 0) ? new Color(0.76f, 0.96f, 0.16f) : new Color(0.06f, 0.68f, 0.92f);
-                        col = Color.Lerp(new Color(0.09f, 0.14f, 0.24f), graphic, starTrim * 0.95f);
+                        float starTrim = Mathf.SmoothStep(0.018f, 0.028f, seamDist) * (1f - Mathf.SmoothStep(0.056f, 0.068f, seamDist));
+                        Color graphic = (i1 % 2 == 0) ? new Color(0.18f, 0.44f, 0.88f) : new Color(0.92f, 0.16f, 0.28f);
+                        float core = 1f - Mathf.SmoothStep(0.045f, 0.085f, seamDist);
+                        col = Color.Lerp(col, new Color(0.12f, 0.17f, 0.28f), core * 0.42f);
+                        col = Color.Lerp(col, graphic, starTrim * 0.92f);
                     }
-                    else if ((i1 + i2) % 3 == 0 && seamDist < 0.048f)
+                    else if ((i1 + i2) % 3 == 0 && seamDist < 0.042f)
                     {
-                        float band = Mathf.SmoothStep(0.020f, 0.028f, seamDist) * (1f - Mathf.SmoothStep(0.042f, 0.048f, seamDist));
-                        col = Color.Lerp(col, new Color(0.11f, 0.18f, 0.30f), band * 0.72f);
+                        float band = Mathf.SmoothStep(0.018f, 0.025f, seamDist) * (1f - Mathf.SmoothStep(0.036f, 0.042f, seamDist));
+                        col = Color.Lerp(col, new Color(0.16f, 0.22f, 0.34f), band * 0.48f);
                     }
-                    col = Color.Lerp(col, new Color(0.11f, 0.13f, 0.17f), groove * 0.82f);
+                    col = Color.Lerp(col, new Color(0.24f, 0.26f, 0.30f), groove * 0.55f);
                     px[y * W + x] = col;
                 }
             }
@@ -1631,7 +1633,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 double blinkPhase = (_realClock + id * 0.37) % 4.1;
                 bool blink = blinkPhase < 0.14;
                 bool activeAction = sp.Sprinting || sp.ActionState == SimPlayerActionState.WindUp || sp.ActionState == SimPlayerActionState.Sliding;
-                float effort = activeAction ? 0.22f : 0f;
+                float effort = activeAction ? 0.12f : 0f;
                 int team = id < MatchSetup.PlayersPerTeam ? 0 : 1;
                 float smile = inGoal && _goalScoringTeam == team ? (id == _lastGoalScorerId ? 0.45f : 0.25f) : 0f;
                 float shout = (inFoul && id == _lastFoulPlayerId) ? 0.24f

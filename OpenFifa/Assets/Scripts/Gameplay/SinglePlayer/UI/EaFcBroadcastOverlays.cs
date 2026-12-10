@@ -563,7 +563,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                     filterMode = FilterMode.Bilinear,
                 };
             }
-            EaFcTheme.FillCrestTexture(tex, ClubCrest.PatternFor(shortName), primary, secondary);
+            EaFcTheme.FillCrestTexture(tex, shortName, primary, secondary);
             if (img.sprite == null)
                 img.sprite = Sprite.Create(tex, new Rect(0, 0, 64, 64), new Vector2(0.5f, 0.5f), 100f);
             if (initText != null)

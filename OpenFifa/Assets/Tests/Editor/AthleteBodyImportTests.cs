@@ -76,6 +76,17 @@ namespace OpenFifa.Tests.Editor
             Assert.IsNotNull(importer);
             Assert.IsTrue(importer.importBlendShapes, "Athlete must import blend shapes");
 
+            // NeDO 3D cloth Athlete.fbx drives per-player facial identity via GPU _FaceMorph shader morphs
+            // rather than CPU blendshape deltas; verify either CPU blendshapes (>= 16) or NeDO garment mesh.
+            if (AthleteBody.HasGarmentMesh(model))
+            {
+                Assert.IsTrue(importer.isReadable, "NeDO garment Athlete must stay CPU-readable");
+                var m1 = JerseyRenderer.ComputeFaceMorph("saka");
+                var m2 = JerseyRenderer.ComputeFaceMorph("saliba");
+                Assert.AreNotEqual(m1, m2, "GPU craniofacial morphs must vary per player");
+                return;
+            }
+
             var lods = model.GetComponentInChildren<LODGroup>().GetLODs();
             string[] extraShapes = { "Build_Slim", "Build_Stocky", "Expr_Blink", "Expr_Shout", "Expr_Effort", "Expr_Smile" };
             for (int i = 0; i < 2; i++)

@@ -62,7 +62,7 @@ namespace OpenFifa.Gameplay
     /// </summary>
     public static class BroadcastLighting
     {
-        public const float SunIntensity = 1.55f;
+        public const float SunIntensity = 1.28f;
         public const float ShadowStrength = 0.82f;
         public static readonly Color SunColour = new Color(1f, 0.945f, 0.855f);   // golden late-afternoon stadium sun
 
@@ -80,9 +80,9 @@ namespace OpenFifa.Gameplay
                     return new StadiumLightingPreset
                     {
                         TimeOfDay = StadiumTimeOfDay.Dusk,
-                        SunEuler = new Vector3(15f, -52f, 0f),
-                        SunColor = new Color(1f, 0.64f, 0.32f),
-                        SunIntensity = 1.35f,
+                        SunEuler = new Vector3(24f, -52f, 0f),
+                        SunColor = new Color(1f, 0.68f, 0.38f),
+                        SunIntensity = 1.28f,
                         ShadowStrength = 0.78f,
                         AmbientSkyLinear = new Color(0.22f, 0.20f, 0.38f),
                         AmbientEquatorLinear = new Color(0.34f, 0.25f, 0.28f),

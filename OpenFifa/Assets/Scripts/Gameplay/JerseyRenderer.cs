@@ -101,6 +101,7 @@ namespace OpenFifa.Gameplay
         private FacialHair? _facialHair;
         private Color? _irisColor;
         private float _skinSweat;
+        private Vector4? _faceMorph;
 
         /// <summary>Mesh UV channel holding the baked body-space position (w = 1 when baked).</summary>
         public const int BodyMapChannel = 3;
@@ -168,6 +169,33 @@ namespace OpenFifa.Gameplay
             _material.SetColor(KitShaderIds.HairColor, hairColour);
             if (_material.HasProperty(KitShaderIds.FacialHairStyle))
                 _material.SetFloat(KitShaderIds.FacialHairStyle, (float)facial);
+        }
+
+        /// <summary>
+        /// Sets per-player 3D craniofacial bone-structure morphs (jaw width, cheekbones, brow/chin, nose/lips in [-1..+1]).
+        /// </summary>
+        public void SetFaceMorph(Vector4 morph)
+        {
+            _faceMorph = morph;
+            if (_material != null && _material.HasProperty(KitShaderIds.FaceMorph))
+                _material.SetVector(KitShaderIds.FaceMorph, morph);
+        }
+
+        /// <summary>Deterministic subtle masculine bone-structure morph vector derived from a player identifier.</summary>
+        public static Vector4 ComputeFaceMorph(string seedKey)
+        {
+            uint h = 2166136261u;
+            if (!string.IsNullOrEmpty(seedKey))
+            {
+                for (int i = 0; i < seedKey.Length; i++)
+                    h = (h ^ seedKey[i]) * 16777619u;
+            }
+            float Next(ref uint s)
+            {
+                s = s * 1664525u + 1013904223u;
+                return ((s >> 8) & 0xFFFFu) / 32767.5f - 1.0f;
+            }
+            return new Vector4(Next(ref h), Next(ref h), Next(ref h), Next(ref h));
         }
 
         /// <summary>Sets the per-player iris colour on the athlete eye material (slot 1) and kit material.</summary>
@@ -442,19 +470,20 @@ namespace OpenFifa.Gameplay
             if (_headStyle.HasValue) _material.SetVector(KitShaderIds.HeadStyle, _headStyle.Value);
             if (_hairColour.HasValue) _material.SetColor(KitShaderIds.HairColor, _hairColour.Value);
             if (_bootAccent.HasValue) _material.SetColor(KitShaderIds.BootAccentColor, _bootAccent.Value);
+            if (_material.HasProperty(KitShaderIds.FaceMorph))
+                _material.SetVector(KitShaderIds.FaceMorph, _faceMorph ?? ComputeFaceMorph(gameObject.name));
 
             if (mappingMode == KitMappingMode.SkinnedBody)
             {
-                // Every skinned part and sub-mesh (body + joints) shares this player's one kit material on Quaternius;
-                // Athlete keeps slot 0 as kit/skin and slot 1 as per-player OpenFifaEye.
-                // Mannequin prints are seen at broadcast distance: half-size atlas saves ~1.5 MB per player.
-                nameNumberTextureWidth = Mathf.Min(nameNumberTextureWidth, 512);
-                nameNumberTextureHeight = Mathf.Min(nameNumberTextureHeight, 256);
+                // Keep 1024x512 (512x512 per panel) so back player names and numbers stay broadcast-crisp at closeups.
+                nameNumberTextureWidth = Mathf.Min(nameNumberTextureWidth, 1024);
+                nameNumberTextureHeight = Mathf.Min(nameNumberTextureHeight, 512);
                 bool isAthlete = AthleteBody.IsAthlete(gameObject);
                 if (isAthlete)
                 {
                     EnsureAthleteResources();
                     AthleteBody.ApplyHeadParams(_material);
+                    AthleteBody.ApplyGarmentMaps(_material, AthleteBody.HasGarmentMesh(gameObject));
                     if (_material.HasProperty(KitShaderIds.UseFaceMaps))
                         _material.SetFloat(KitShaderIds.UseFaceMaps, 1f);
                     if (_faceAOData != null && _material.HasProperty(KitShaderIds.FaceAOData))

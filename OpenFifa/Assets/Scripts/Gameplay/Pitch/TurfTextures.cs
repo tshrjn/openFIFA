@@ -79,9 +79,9 @@ namespace OpenFifa.Gameplay
 
             SetTex(mat, "_BaseMap", baseMap);
             SetTex(mat, "_MainTex", baseMap);
-            // Slightly green tint (not white) so legacy checks of material.color still read as grass; negligible on the albedo.
-            SetColor(mat, "_BaseColor", new Color(0.985f, 1f, 0.985f, 1f));
-            SetColor(mat, "_Color", new Color(0.985f, 1f, 0.985f, 1f));
+            // Rich natural emerald broadcast turf albedo (avoids lime-neon blowout under sunlit ACES).
+            SetColor(mat, "_BaseColor", new Color(0.82f, 0.89f, 0.82f, 1f));
+            SetColor(mat, "_Color", new Color(0.82f, 0.89f, 0.82f, 1f));
             SetTex(mat, "_BumpMap", normal);
             SetFloat(mat, "_BumpScale", 1f);
             SetTex(mat, "_DetailAlbedoMap", detail);
@@ -95,8 +95,8 @@ namespace OpenFifa.Gameplay
             SetFloat(mat, "_Smoothness", 1f);               // multiplier on the base-map alpha
             SetFloat(mat, "_SmoothnessTextureChannel", 1f); // albedo alpha
             SetFloat(mat, "_Wetness", 0f);
-            SetFloat(mat, "_MowSheenStrength", 0.35f);
-            SetFloat(mat, "_SubsurfaceStrength", 0.42f);
+            SetFloat(mat, "_MowSheenStrength", 0.32f);
+            SetFloat(mat, "_SubsurfaceStrength", 0.24f);
             SetFloat(mat, "_SpecularHighlights", 1f);
             SetFloat(mat, "_EnvironmentReflections", 1f);
             mat.EnableKeyword("_NORMALMAP");

@@ -146,10 +146,11 @@ namespace OpenFifa.Gameplay
                 var rr = _rainParticleSystem.GetComponent<ParticleSystemRenderer>();
                 if (particleMaterial != null) rr.sharedMaterial = particleMaterial;
                 rr.renderMode = ParticleSystemRenderMode.Stretch;
-                rr.velocityScale = 0.04f;
-                rr.lengthScale = 1f;
+                rr.velocityScale = 0.025f;
+                rr.lengthScale = 0.7f;
                 var main = _rainParticleSystem.main;
-                main.startSize = 0.05f;
+                main.startSize = 0.018f;
+                main.startColor = new Color(0.84f, 0.90f, 0.98f, 0.28f);
                 main.maxParticles = _maxRainParticles;
                 var collision = _rainParticleSystem.collision;
                 collision.enabled = false; // no colliders on the procedural pitch; saves the per-particle raycasts

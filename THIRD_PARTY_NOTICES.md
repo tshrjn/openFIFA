@@ -28,3 +28,17 @@ mesh, its targets (shape morphs), UV layout, the "game_engine" skeleton and its 
 MakeHuman project under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain dedication), so
 the exported body needs no attribution. Credit is given anyway: MakeHuman team and community.
 MPFB's own source code is GPL-3.0-or-later; it is a build tool only and is not part of the game or this repository.
+
+## 3D Cloth Jersey & Hair Dynamics: NeDO & Tiny-NeDO (Apache-2.0)
+
+The 3D draped jersey and shorts meshes in `OpenFifa/Assets/Art/Characters/Athlete/Athlete.fbx` and baked
+normal/AO maps (`AthleteCloth_Normal.png`, `AthleteCloth_AO.png`) are draped offline in Blender via
+`tools/blender/athlete_cloth.py` using [NeDO (Neural Deformable Optimizer)](https://github.com/zhojyu/nedo)
+(Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Chen — Dalian University of Technology & NVIDIA,
+Apache-2.0) via the community Blender extension [Ni-zav/nedo-blender](https://github.com/Ni-zav/nedo-blender)
+(GPL-3.0-or-later, build tool only — not shipped with the game).
+
+Runtime GPU cloth simulation (`OpenFifa/Assets/Scripts/Gameplay/Cloth/` and `OpenFifa/Assets/Resources/Cloth/`)
+integrates the compressed FP16 Tiny-NeDO v2/v3 neural cloth shaders and weights (`22.5 KB` / `26.8 KB` FP16) from
+[wrong-nebula/tinyNeDO](https://github.com/wrong-nebula/tinyNeDO), licensed under the Apache License, Version 2.0.
+You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0.

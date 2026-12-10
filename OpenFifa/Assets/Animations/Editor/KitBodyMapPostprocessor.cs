@@ -45,6 +45,80 @@ namespace OpenFifa.Editor
 
         private bool IsOurs => QuaterniusImportPostprocessor.IsCharacterModel(assetPath);
 
+        private void OnPreprocessTexture()
+        {
+            if (assetPath.EndsWith("AthleteCloth_Normal.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.NormalMap;
+                ti.mipmapEnabled = true;
+                ti.anisoLevel = 4;
+                ti.maxTextureSize = 1024;
+            }
+            else if (assetPath.EndsWith("AthleteCloth_AO.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;
+                ti.mipmapEnabled = true;
+                ti.maxTextureSize = 512;
+            }
+            else if (assetPath.EndsWith("AthleteFace_DetailNormal.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.NormalMap;
+                ti.mipmapEnabled = true;
+                ti.anisoLevel = 4;
+                ti.maxTextureSize = 4096;
+                ti.textureCompression = TextureImporterCompression.CompressedHQ;
+            }
+            else if (assetPath.EndsWith("AthleteFace_DetailMask.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;
+                ti.mipmapEnabled = true;
+                ti.maxTextureSize = 4096;
+                ti.textureCompression = TextureImporterCompression.CompressedHQ;
+            }
+            else if (assetPath.EndsWith("AthleteFace_IrisAndBrow.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;
+                ti.mipmapEnabled = true;
+                ti.maxTextureSize = 1024;
+                ti.textureCompression = TextureImporterCompression.CompressedHQ;
+            }
+            else if (assetPath.EndsWith("HairCard_Normal.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.NormalMap;
+                ti.mipmapEnabled = true;
+                ti.anisoLevel = 4;
+                ti.maxTextureSize = 1024;
+            }
+            else if (assetPath.EndsWith("HairCard_IDMask.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;
+                ti.mipmapEnabled = true;
+                ti.maxTextureSize = 1024;
+            }
+            else if (assetPath.EndsWith("HairCard_AlbedoAlpha.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = true;
+                ti.alphaIsTransparency = true;
+                ti.mipmapEnabled = true;
+                ti.mipMapsPreserveCoverage = true;
+                ti.alphaTestReferenceValue = 0.32f;
+                ti.maxTextureSize = 1024;
+            }
+        }
+
         private void OnPostprocessModel(GameObject root)
         {
             if (!IsOurs) return;
@@ -207,10 +281,27 @@ namespace OpenFifa.Editor
             mesh.SetUVs(BodyChannel, uv3);
 
             // Smooth shading across the mannequin's segment and joint-ring seams (hard lines on sleeves/arms).
+            // Skip welding on meshes carrying 3D NeDO garment layers (Vertex Color G distinguishes body/shorts/jersey):
+            // welding within 1.8 cm would smear collar, sleeve cuff, and hem normals onto the underlying skin.
+            bool hasGarmentLayers = false;
+            if (mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color))
+            {
+                var cols = mesh.colors32;
+                if (cols != null && cols.Length == verts.Length)
+                {
+                    bool hasBody = false, hasCloth = false;
+                    for (int v = 0; v < cols.Length; v++)
+                    {
+                        if (cols[v].g < 40) hasBody = true;
+                        else if (cols[v].g > 180) hasCloth = true;
+                        if (hasBody && hasCloth) { hasGarmentLayers = true; break; }
+                    }
+                }
+            }
             // On Athlete models, preserve MakeHuman's sculpted eyelids, nose, lips, ears, and eyeballs (kitY > 0.05 or submesh >= 1).
             bool skipHeadWeld = preserveHeadNormals || mesh.name.StartsWith(AthleteHeadSpace.MeshPrefix, StringComparison.Ordinal);
             var meshNormals = mesh.normals;
-            if (meshNormals != null && meshNormals.Length == verts.Length)
+            if (!hasGarmentLayers && meshNormals != null && meshNormals.Length == verts.Length)
             {
                 bool[] skipWeld = null;
                 if (skipHeadWeld)

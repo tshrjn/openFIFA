@@ -460,7 +460,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 if (_crestTex[side] == null)
                     _crestTex[side] = new Texture2D(CrestPx, CrestPx, TextureFormat.RGBA32, false)
                         { name = "Crest" + side, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-                EaFcTheme.FillCrestTexture(_crestTex[side], ClubCrest.PatternFor(shortName), pri, sec);
+                EaFcTheme.FillCrestTexture(_crestTex[side], shortName, pri, sec);
                 if (_crest[side].sprite == null)
                     _crest[side].sprite = Sprite.Create(_crestTex[side], new Rect(0, 0, CrestPx, CrestPx), new Vector2(0.5f, 0.5f), 100f);
                 _crest[side].enabled = true;

@@ -40,29 +40,50 @@ namespace OpenFifa.Core
                 textWidth = maxTextWidth;
             }
 
+            var crestStyle = ClubCrest.StyleFor(text);
+            bool isRoundel = crestStyle.Shape == ClubCrest.Shape.Roundel;
+            SimpleColor goldAccent = crestStyle.GoldTrim
+                ? new SimpleColor(0.90f, 0.75f, 0.30f, 1f)
+                : trim;
+
             for (int y = 0; y < size; y++)
             {
                 float v = (y + 0.5f) * px;
                 for (int x = 0; x < size; x++)
                 {
                     float u = (x + 0.5f) * px - 0.5f;
-                    float sd = ShieldDistance(u, v);
+                    float sd = isRoundel
+                        ? (float)Math.Sqrt(u * u + (v - 0.5f) * (v - 0.5f)) - 0.44f
+                        : ShieldDistance(u, v);
                     float coverage = Clamp01(0.5f - sd / px);
                     if (coverage <= 0f) continue;
 
-                    SimpleColor c = v > ChiefBottom ? band : field;
+                    SimpleColor c;
+                    if (v > ChiefBottom && !isRoundel)
+                    {
+                        c = band;
+                    }
+                    else if (ClubCrest.SecondaryStyled(crestStyle, u + 0.5f, v))
+                    {
+                        c = Lerp(field, band, 0.85f);
+                    }
+                    else
+                    {
+                        c = field;
+                    }
 
-                    // Initials (lower field).
+                    // Initials (lower field / center).
                     if (text.Length > 0)
                     {
-                        float ink = TextInk(text, style, glyphScale, halfStroke, xs, square, u + textWidth * 0.5f, v - 0.30f, px);
+                        float ink = TextInk(text, style, glyphScale, halfStroke, xs, square, u + textWidth * 0.5f, v - (isRoundel ? 0.37f : 0.30f), px);
                         c = Lerp(c, trim, ink);
                     }
 
-                    // Border and chief divider in trim colour.
+                    // Border, inner ring, and chief divider in metallic/trim colour.
                     float border = Clamp01(0.5f - (-sd - BorderWidth) / px);
-                    float divider = Clamp01(0.5f - (Math.Abs(v - ChiefBottom) - BorderWidth * 0.35f) / px);
-                    c = Lerp(c, trim, Math.Max(border, divider));
+                    float innerRing = Clamp01(0.5f - (Math.Abs(-sd - BorderWidth * 1.75f) - BorderWidth * 0.22f) / px);
+                    float divider = isRoundel ? 0f : Clamp01(0.5f - (Math.Abs(v - ChiefBottom) - BorderWidth * 0.35f) / px);
+                    c = Lerp(c, goldAccent, Math.Max(border, Math.Max(divider, innerRing * 0.75f)));
 
                     int i = (y * size + x) * 4;
                     buffer[i] = KitColorUtility.ToByte(c.R);
