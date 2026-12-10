@@ -17,7 +17,7 @@ Players can add their own leagues as local files. This page is the spec. The cod
   `tools/rosters/generate_fictional_league.py`, and the attributes are on OpenFootball's own scale. The game does not
   ship any real league, club, crest, player name or third-party rating, including EA FC or sofifa data.
 - **User rosters stay on the user's device.** `LocalFileRosterSource` reads `*.roster.json` files the user puts in
-  the app's Documents folder (on iPad: Files app > On My iPad > OpenFifa). This works like PES option files.
+  the app's Documents folder (on iPad: Files app > On My iPad > OpenFootball). This works like PES option files.
   OpenFootball does not download, host or link to roster packs. Apart from the Premier League pack above, do not commit
   rosters that hold real-world data.
 - There is no scraper in this repo, and none should be added. See
