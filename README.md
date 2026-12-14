@@ -11,7 +11,7 @@
 <p align="center">
   <strong>Open-source next-gen football — built for hyperrealism inspired by GTA VI.</strong><br/>
   Full 11v11 broadcast matches &bull; Hyper-realistic ball physics &bull; Real-time 3D NeDO cloth &amp; 2K faces &bull; 2026–27 kits &amp; crests.<br/>
-  Playable today on <strong>Mac, iPad &amp; Linux</strong> — with <strong>Live Multiplayer on iPad, Mac &amp; Web</strong> coming soon.
+  Runs today on <strong>Mac, iPad &amp; Linux</strong> when you build it from source (no prebuilt download yet) — with <strong>Live Multiplayer on iPad, Mac &amp; Web</strong> coming soon.
 </p>
 
 <p align="center">
@@ -56,10 +56,13 @@ Every layer of the match is engineered from first principles in pure, determinis
 
 | Platform | Status | Input &amp; Display |
 |----------|--------|-------------------|
-| **macOS** (Apple Silicon &amp; Intel, macOS 14+) | **Playable Now** | Keyboard/Mouse, Xbox / PlayStation / MFi Bluetooth &amp; USB gamepads, 60 fps |
-| **iPadOS** (iPad / iPad Pro) | **Playable Now** | Native touch controls, Bluetooth gamepad, **External TV / HDMI Display** support |
-| **Linux** (x86_64) | **Playable Now** | Keyboard/Mouse &amp; gamepad; headless capture &amp; benchmark runner |
+| **macOS** (Apple Silicon &amp; Intel, macOS 14+) | **Build from source** | Keyboard/Mouse, Xbox / PlayStation / MFi Bluetooth &amp; USB gamepads, 60 fps |
+| **iPadOS** (iPad / iPad Pro) | **Build from source** | Native touch controls, Bluetooth gamepad, **External TV / HDMI Display** support |
+| **Linux** (x86_64) | **Build from source** | Keyboard/Mouse &amp; gamepad; headless capture &amp; benchmark runner |
 | **Web** (Browser / WebGPU) | **Coming Soon** | Instant play in browser + cross-platform live multiplayer |
+
+There is no prebuilt download yet. An iPad TestFlight build is the first one planned. Until then, follow
+[Getting Started](#getting-started) to build and play it in Unity 6.
 
 ---
 
@@ -244,7 +247,9 @@ them. Their use does not imply endorsement by or affiliation with any of them. S
 ## Community
 
 - [GitHub Issues](https://github.com/tshrjn/openFIFA/issues) — Bug reports, gameplay feedback, and feature ideas
-- [GitHub Discussions](https://github.com/tshrjn/openFIFA/discussions) — Questions, ideas, and general chat
+- [Report a bug](https://github.com/tshrjn/openFIFA/issues/new?template=bug_report.yml) — something broke, crashed or looked wrong
+- [Share gameplay feedback](https://github.com/tshrjn/openFIFA/issues/new?template=gameplay_feedback.yml) — you played a match; tell us how it felt
+- [Suggest an idea](https://github.com/tshrjn/openFIFA/issues/new?template=idea.yml) — a mode, mechanic, tool or improvement
 
 ---
 
