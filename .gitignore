@@ -93,7 +93,9 @@ test-artifacts/
 *.dSYM
 
 # Screenshots (generated, not tracked)
-screenshots/
+screenshots/*
+# Kept: outside links still point here (see PR body)
+!screenshots/gameplay_hero.png
 
 # Large reference videos (keep frames only)
 docs/references/*.mp4
