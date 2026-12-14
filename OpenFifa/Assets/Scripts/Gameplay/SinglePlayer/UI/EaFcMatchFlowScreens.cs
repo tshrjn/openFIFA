@@ -207,17 +207,19 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             EaFcTheme.AddText(EaFcTheme.MakeRect(rail, "Hdr", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(280f, 34f)),
                 "T", "MATCH PAUSED", 22f, FontStyles.Bold, EaFcTheme.TextPrimary, TextAlignmentOptions.MidlineLeft);
 
-            float y = -68f;
-            _pauseResumeBtn = EaFcTheme.AddAccentButton(MakeRailSlot(rail, "Resume", y), "Btn", "RESUME MATCH", 14f, _dir.ResumeMatch, "confirm"); y -= 58f;
-            EaFcTheme.AddButton(MakeRailSlot(rail, "Squad", y), "Btn", "SQUAD & TACTICS", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, () => _dir.OpenSquadTacticsFromPause(), true); y -= 58f;
-            EaFcTheme.AddButton(MakeRailSlot(rail, "Stats", y), "Btn", "MATCH STATS", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, TogglePauseStats, true); y -= 58f;
+            // 8 slots of 48 px: a 54 px step keeps the last one inside the 520 px rail.
+            float y = -64f;
+            _pauseResumeBtn = EaFcTheme.AddAccentButton(MakeRailSlot(rail, "Resume", y), "Btn", "RESUME MATCH", 14f, _dir.ResumeMatch, "confirm"); y -= RailStep;
+            EaFcTheme.AddButton(MakeRailSlot(rail, "Squad", y), "Btn", "SQUAD & TACTICS", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, () => _dir.OpenSquadTacticsFromPause(), true); y -= RailStep;
+            EaFcTheme.AddButton(MakeRailSlot(rail, "Stats", y), "Btn", "MATCH STATS", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, TogglePauseStats, true); y -= RailStep;
 
             _pauseReplayBtn = EaFcTheme.AddButton(MakeRailSlot(rail, "Replay", y), "Btn", "INSTANT REPLAY", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, TriggerInstantReplay, true);
             _pauseReplayLabel = _pauseReplayBtn.GetComponentInChildren<TextMeshProUGUI>();
-            y -= 58f;
+            y -= RailStep;
 
-            EaFcTheme.AddButton(MakeRailSlot(rail, "Settings", y), "Btn", "SETTINGS", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, () => _dir.OpenSettingsFromPause(), true); y -= 58f;
-            EaFcTheme.AddButton(MakeRailSlot(rail, "Restart", y), "Btn", "RESTART MATCH", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentAmber, EaFcTheme.TextPrimary, _dir.Rematch, true); y -= 58f;
+            EaFcTheme.AddButton(MakeRailSlot(rail, "Settings", y), "Btn", "SETTINGS", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, () => _dir.OpenSettingsFromPause(), true); y -= RailStep;
+            EaFcTheme.AddButton(MakeRailSlot(rail, "Feedback", y), "Btn", SinglePlayerFeedback.ButtonLabel.ToUpperInvariant(), 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, () => SinglePlayerFeedback.Open(_c), true); y -= RailStep;
+            EaFcTheme.AddButton(MakeRailSlot(rail, "Restart", y), "Btn", "RESTART MATCH", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentAmber, EaFcTheme.TextPrimary, _dir.Rematch, true); y -= RailStep;
             EaFcTheme.AddButton(MakeRailSlot(rail, "Quit", y), "Btn", "QUIT TO MAIN MENU", 13.5f, new Color(0.18f, 0.06f, 0.08f, 0.92f), new Color(0.32f, 0.09f, 0.12f, 0.95f), EaFcTheme.AccentCrimson, Color.white, _dir.QuitToMainMenu, true, "back");
 
             // Right summary card
@@ -247,6 +249,8 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             EaFcTheme.AddLegendBar(_pauseRoot, "<color=#38F57B>[A / Enter]</color> Select   <color=#38F57B>[B / Esc]</color> Resume Match");
             _pauseRoot.gameObject.SetActive(false);
         }
+
+        private const float RailStep = 54f;
 
         private static RectTransform MakeRailSlot(RectTransform parent, string name, float y) =>
             EaFcTheme.MakeRect(parent, name, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y), new Vector2(284f, 48f));
@@ -467,13 +471,16 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             BuildFtRatingsTab(_ftPages[2]);
             BuildFtHeatmapTab(_ftPages[3]);
 
-            // Bottom Actions (Rematch, Change Teams, Main Menu)
+            // Bottom Actions (Rematch, Change Teams, Send Feedback, Main Menu): 4 x 186 px with 12 px gaps in the 780 px row
             var actRow = EaFcTheme.MakeRect(body, "ActionRow", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(780f, 46f));
-            _ftRematchBtn = EaFcTheme.AddAccentButton(EaFcTheme.MakeRect(actRow, "Rematch", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(246f, 44f)),
+            var actSize = new Vector2(186f, 44f);
+            _ftRematchBtn = EaFcTheme.AddAccentButton(EaFcTheme.MakeRect(actRow, "Rematch", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, actSize),
                 "Btn", "REMATCH", 14.5f, _dir.Rematch, "kickoff");
-            EaFcTheme.AddButton(EaFcTheme.MakeRect(actRow, "ChangeTeams", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(246f, 44f)),
+            EaFcTheme.AddButton(EaFcTheme.MakeRect(actRow, "ChangeTeams", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-99f, 0f), actSize),
                 "Btn", "CHANGE TEAMS", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, _dir.ChangeTeams, true);
-            EaFcTheme.AddButton(EaFcTheme.MakeRect(actRow, "MainMenu", new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), Vector2.zero, new Vector2(246f, 44f)),
+            EaFcTheme.AddButton(EaFcTheme.MakeRect(actRow, "Feedback", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(99f, 0f), actSize),
+                "Btn", SinglePlayerFeedback.ButtonLabel.ToUpperInvariant(), 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentCyan, EaFcTheme.TextPrimary, () => SinglePlayerFeedback.Open(_c), true);
+            EaFcTheme.AddButton(EaFcTheme.MakeRect(actRow, "MainMenu", new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), Vector2.zero, actSize),
                 "Btn", "MAIN MENU", 13.5f, EaFcTheme.PanelMid, EaFcTheme.PanelElevated, EaFcTheme.AccentAmber, EaFcTheme.TextPrimary, _dir.QuitToMainMenu, true, "back");
 
             EaFcTheme.AddLegendBar(_ftRoot, "<color=#38F57B>[LB / RB]</color> Switch Report Tab   <color=#38F57B>[A / Click]</color> Select Action");
