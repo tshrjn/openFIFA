@@ -124,10 +124,12 @@ def fetch(a):
     bad = verify(a.lang, stage)
     if bad:
         sys.exit("downloaded clips do not match index.json:\n  " + "\n  ".join(bad[:20]))
-    for voice in ("lead", "analyst"):
+    for voice in ("lead", "analyst", "pa"):
         target = os.path.join(AUDIO, a.lang, voice)
         shutil.rmtree(target, ignore_errors=True)
-        shutil.move(os.path.join(stage, voice), target)
+        src = os.path.join(stage, voice)
+        if os.path.isdir(src):
+            shutil.move(src, target)
     shutil.rmtree(tmp, ignore_errors=True)
     print("installed commentary clips %s into %s" % (tag, os.path.join(AUDIO, a.lang)))
 

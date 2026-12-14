@@ -34,6 +34,29 @@ namespace OpenFifa.Core
         /// <summary>Which skill move to perform when <see cref="Action"/> is <see cref="IntentAction.SkillMove"/>.</summary>
         public SkillMoveKind Skill;
 
+        /// <summary>Second tap of Shoot during shot wind-up to evaluate timed finishing.</summary>
+        public bool TimedFinishPressed;
+
+        /// <summary>Super Cancel (LT + RT): immediately cancels an active kick/tackle wind-up back to Free.</summary>
+        public bool SuperCancel;
+
+        /// <summary>Defender holding Keeper Rush (North/Y): exposes sweep intent for session/keeper logic.</summary>
+        public bool KeeperRush;
+
+        /// <summary>Sprint Jockey (LT + RT on defence): faster jockey cap while still facing the ball.</summary>
+        public bool SprintJockey;
+
+        /// <summary>Controlled Sprint (RB while dribbling): tighter touch cadence and close lead.</summary>
+        public bool ControlledSprint;
+
+        /// <summary>Agile Strafe Dribble (LB while dribbling): rapid lateral cuts and body-feint stance.</summary>
+        public bool AgileStrafe;
+
+        /// <summary>Off-ball teammate run trigger, call short, and pass-and-go flags.</summary>
+        public bool TriggerRun;
+        public bool CallShort;
+        public bool PassAndGo;
+
         public static PlayerIntent Idle => new PlayerIntent { TargetPlayerId = -1 };
 
         public static PlayerIntent MoveOnly(SimVec3 move, bool sprint = false) =>

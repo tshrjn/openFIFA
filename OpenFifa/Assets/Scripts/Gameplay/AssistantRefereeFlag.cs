@@ -17,6 +17,7 @@ namespace OpenFifa.Gameplay
         [SerializeField] private bool _buildPlaceholder = true;
 
         private Transform _armPivot;
+        private GameObject _placeholderRoot;
         private Coroutine _animation;
         private OffsidePitchFrame _frame = OffsidePitchFrame.LengthAlongX(15f);
         private float _sideOffset = 1.2f;
@@ -53,6 +54,7 @@ namespace OpenFifa.Gameplay
             transform.rotation = Quaternion.Euler(0f, _frame.AssistantFacingYaw(_farSide), 0f); // facing the pitch
 
             if (_buildPlaceholder && _armPivot == null) BuildPlaceholder();
+            if (_placeholderRoot != null) _placeholderRoot.SetActive(false);
         }
 
         /// <summary>Move level with the offside line (depth along the pitch length) and raise the flag.</summary>
@@ -60,6 +62,7 @@ namespace OpenFifa.Gameplay
         {
             PlaceAt(lineDepth);
             IsRaised = true;
+            if (_placeholderRoot != null) _placeholderRoot.SetActive(true);
             Animate(_raisedAngle);
             OnFlagRaised?.Invoke(lineDepth);
         }
@@ -74,6 +77,7 @@ namespace OpenFifa.Gameplay
         {
             if (!IsRaised) return;
             IsRaised = false;
+            if (_placeholderRoot != null) _placeholderRoot.SetActive(false);
             Animate(0f);
             OnFlagLowered?.Invoke();
         }
@@ -111,17 +115,20 @@ namespace OpenFifa.Gameplay
             var kit = CreateUnlitMaterial(new Color(0.12f, 0.12f, 0.14f));
             var flagMat = CreateUnlitMaterial(_flagColor);
 
+            _placeholderRoot = new GameObject("AssistantPlaceholder");
+            _placeholderRoot.transform.SetParent(transform, false);
+
             var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             body.name = "AssistantBody";
             StripCollider(body);
-            body.transform.SetParent(transform, false);
+            body.transform.SetParent(_placeholderRoot.transform, false);
             body.transform.localPosition = new Vector3(0f, 0.9f, 0f);
             body.transform.localScale = new Vector3(0.45f, 0.9f, 0.45f);
             body.GetComponent<MeshRenderer>().sharedMaterial = kit;
 
             // Shoulder pivot (pitch side is +Z because the official faces the pitch).
             var pivot = new GameObject("FlagArmPivot").transform;
-            pivot.SetParent(transform, false);
+            pivot.SetParent(_placeholderRoot.transform, false);
             pivot.localPosition = new Vector3(0.28f, 1.45f, 0f);
             _armPivot = pivot;
 

@@ -60,6 +60,10 @@ namespace OpenFifa.Core
         public readonly TeamAIRole[] RoleOfPlayer = new TeamAIRole[MatchSimState.PlayerCount];
 
         private readonly MatchSim _sim;
+        private readonly float[,] _scratchCost = new float[MatchSetup.PlayersPerTeam, MatchSetup.PlayersPerTeam];
+        private readonly bool[] _scratchSimUsed = new bool[MatchSetup.PlayersPerTeam];
+        private readonly bool[] _scratchAiUsed = new bool[MatchSetup.PlayersPerTeam];
+        private readonly int[] _scratchMap = new int[MatchSetup.PlayersPerTeam];
 
         /// <summary>
         /// Pass null tactics to fit the formation template to the setup's kick-off shape.
@@ -73,16 +77,15 @@ namespace OpenFifa.Core
             AwayTactics = away ?? new TeamAITactics { Formation = SimFormationMapper.BestFit(setup.AwayFormation) };
             World = new TeamAIWorld(sim.Config.Pitch);
 
-            var map = new int[MatchSetup.PlayersPerTeam];
             for (int team = 0; team < 2; team++)
             {
                 var tac = team == 0 ? HomeTactics : AwayTactics;
-                SimFormationMapper.Assign(team == 0 ? setup.HomeFormation : setup.AwayFormation, tac.Formation, map);
+                AssignNoAlloc(team == 0 ? setup.HomeFormation : setup.AwayFormation, tac.Formation, _scratchMap);
                 for (int s = 0; s < MatchSetup.PlayersPerTeam; s++)
                 {
                     int id = team * MatchSetup.PlayersPerTeam + s;
-                    SlotOfPlayer[id] = map[s];
-                    RoleOfPlayer[id] = TeamAIFormations.RoleOf(tac.Formation, map[s]);
+                    SlotOfPlayer[id] = _scratchMap[s];
+                    RoleOfPlayer[id] = TeamAIFormations.RoleOf(tac.Formation, _scratchMap[s]);
                 }
             }
 
@@ -92,6 +95,88 @@ namespace OpenFifa.Core
             }
             World.PlayerCount = MatchSimState.PlayerCount;
             RefreshRatings();
+        }
+
+        /// <summary>
+        /// Dynamically updates a team's formation mid-match (team 0 = Home, 1 = Away): updates tactics,
+        /// <see cref="SlotOfPlayer"/>, <see cref="RoleOfPlayer"/>, and <see cref="World"/> player slots/roles with zero allocation.
+        /// </summary>
+        public void SetFormation(int team, TeamAIFormation formation)
+        {
+            if (team != 0 && team != 1) throw new ArgumentOutOfRangeException(nameof(team), "Team must be 0 (Home) or 1 (Away).");
+            var tac = team == 0 ? HomeTactics : AwayTactics;
+            tac.Formation = formation;
+            var spots = team == 0 ? _sim.Setup.HomeFormation : _sim.Setup.AwayFormation;
+            AssignNoAlloc(spots, formation, _scratchMap);
+            int first = team * MatchSetup.PlayersPerTeam;
+            for (int s = 0; s < MatchSetup.PlayersPerTeam; s++)
+            {
+                int id = first + s;
+                int slot = _scratchMap[s];
+                var role = TeamAIFormations.RoleOf(formation, slot);
+                SlotOfPlayer[id] = slot;
+                RoleOfPlayer[id] = role;
+                World.Players[id].FormationSlot = slot;
+                World.Players[id].Role = role;
+            }
+        }
+
+        /// <summary>Dynamically updates a team's formation mid-match with zero allocation.</summary>
+        public void SetFormation(SimTeam team, TeamAIFormation formation) =>
+            SetFormation(TeamIndex(team), formation);
+
+        /// <summary>Returns the tactics object for team 0 (Home) or 1 (Away).</summary>
+        public TeamAITactics TacticsFor(int team) => team == 1 ? AwayTactics : HomeTactics;
+
+        private void AssignNoAlloc(SimVec3[] spots, TeamAIFormation formation, int[] aiSlotOfSimSlot)
+        {
+            int n = MatchSetup.PlayersPerTeam;
+            float maxAbsX = 1e-3f, minZ = float.MaxValue, maxZ = float.MinValue;
+            for (int s = 1; s < n; s++)
+            {
+                float ax = Math.Abs(spots[s].X);
+                if (ax > maxAbsX) maxAbsX = ax;
+                if (spots[s].Z < minZ) minZ = spots[s].Z;
+                if (spots[s].Z > maxZ) maxZ = spots[s].Z;
+            }
+            float zRange = Math.Max(maxZ - minZ, 1e-3f);
+
+            for (int s = 1; s < n; s++)
+            {
+                float lat = spots[s].X / maxAbsX;
+                float dep = (spots[s].Z - minZ) / zRange;
+                for (int t = 1; t < n; t++)
+                {
+                    var slot = TeamAIFormations.GetSlot(formation, t);
+                    float dl = lat - slot.Lateral;
+                    float dd = (dep - slot.BlockDepth) * 1.5f;
+                    _scratchCost[s, t] = dl * dl + dd * dd;
+                }
+            }
+
+            for (int i = 0; i < n; i++)
+            {
+                _scratchSimUsed[i] = false;
+                _scratchAiUsed[i] = false;
+            }
+            aiSlotOfSimSlot[0] = 0;
+            for (int k = 1; k < n; k++)
+            {
+                int bs = -1, bt = -1;
+                float best = float.MaxValue;
+                for (int s = 1; s < n; s++)
+                {
+                    if (_scratchSimUsed[s]) continue;
+                    for (int t = 1; t < n; t++)
+                    {
+                        if (_scratchAiUsed[t]) continue;
+                        if (_scratchCost[s, t] < best) { best = _scratchCost[s, t]; bs = s; bt = t; }
+                    }
+                }
+                _scratchSimUsed[bs] = true;
+                _scratchAiUsed[bt] = true;
+                aiSlotOfSimSlot[bs] = bt;
+            }
         }
 
         /// <summary>

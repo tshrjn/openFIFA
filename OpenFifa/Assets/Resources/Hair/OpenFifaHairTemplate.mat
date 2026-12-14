@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: OpenFifaHairTemplate
-  m_Shader: {fileID: 4800000, guid: 29bc97756fc7556fbb0cddf5783c2e98, type: 3}
+  m_Shader: {fileID: 4800000, guid: b5c9f2d34e5a4919b2c3d4e5f6020202, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []

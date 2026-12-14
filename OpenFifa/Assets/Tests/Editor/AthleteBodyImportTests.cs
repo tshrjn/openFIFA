@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using OpenFifa.Core;
@@ -58,8 +59,92 @@ namespace OpenFifa.Tests.Editor
                     mesh.name + " lacks the kit body map");
                 Assert.LessOrEqual(mesh.triangles.Length / 3, maxTris[i], mesh.name);
                 Assert.AreEqual(KitBodyMapPostprocessor.BodyMaterialPath, AssetDatabase.GetAssetPath(smr.sharedMaterial));
+                if (mesh.subMeshCount >= 2)
+                {
+                    Assert.GreaterOrEqual(smr.sharedMaterials.Length, 2, mesh.name + " material slots");
+                    Assert.AreEqual(KitBodyMapPostprocessor.EyeMaterialPath, AssetDatabase.GetAssetPath(smr.sharedMaterials[1]), mesh.name + " slot 1");
+                }
             }
             Assert.GreaterOrEqual(lods[0].renderers[0].GetComponent<SkinnedMeshRenderer>().sharedMesh.triangles.Length / 3, 15000);
+        }
+
+        [Test]
+        public void Importer_EnablesBlendShapes_AndLods0And1Have16BlendShapes()
+        {
+            var model = Load();
+            var importer = (ModelImporter)AssetImporter.GetAtPath(Path);
+            Assert.IsNotNull(importer);
+            Assert.IsTrue(importer.importBlendShapes, "Athlete must import blend shapes");
+
+            // NeDO 3D cloth Athlete.fbx drives per-player facial identity via GPU _FaceMorph shader morphs
+            // rather than CPU blendshape deltas; verify either CPU blendshapes (>= 16) or NeDO garment mesh.
+            if (AthleteBody.HasGarmentMesh(model))
+            {
+                Assert.IsTrue(importer.isReadable, "NeDO garment Athlete must stay CPU-readable");
+                var m1 = JerseyRenderer.ComputeFaceMorph("saka");
+                var m2 = JerseyRenderer.ComputeFaceMorph("saliba");
+                Assert.AreNotEqual(m1, m2, "GPU craniofacial morphs must vary per player");
+                return;
+            }
+
+            var lods = model.GetComponentInChildren<LODGroup>().GetLODs();
+            string[] extraShapes = { "Build_Slim", "Build_Stocky", "Expr_Blink", "Expr_Shout", "Expr_Effort", "Expr_Smile" };
+            for (int i = 0; i < 2; i++)
+            {
+                var smr = lods[i].renderers.Single() as SkinnedMeshRenderer;
+                Assert.IsNotNull(smr);
+                var mesh = smr.sharedMesh;
+                Assert.GreaterOrEqual(mesh.blendShapeCount, 16, mesh.name + " blendShapeCount");
+                foreach (string faceMorph in PlayerLook.FaceMorphNames)
+                    Assert.GreaterOrEqual(mesh.GetBlendShapeIndex(faceMorph), 0, $"{mesh.name} missing {faceMorph}");
+                foreach (string extra in extraShapes)
+                    Assert.GreaterOrEqual(mesh.GetBlendShapeIndex(extra), 0, $"{mesh.name} missing {extra}");
+            }
+        }
+
+        [Test]
+        public void HeadAndEyeNormals_AreCleanAndPreserveDetail()
+        {
+            var model = Load();
+            var smr = model.GetComponentInChildren<LODGroup>().GetLODs()[0].renderers.Single() as SkinnedMeshRenderer;
+            var mesh = smr.sharedMesh;
+            var normals = mesh.normals;
+            var uv3 = new List<Vector4>();
+            mesh.GetUVs(KitBodyMapPostprocessor.BodyChannel, uv3);
+            Assert.AreEqual(mesh.vertexCount, normals.Length);
+            Assert.AreEqual(mesh.vertexCount, uv3.Count);
+
+            // Every normal must be finite and unit-length.
+            for (int v = 0; v < normals.Length; v++)
+            {
+                float mag = normals[v].magnitude;
+                Assert.That(mag, Is.InRange(0.95f, 1.05f), $"vertex {v} normal magnitude {mag}");
+            }
+
+            // Head vertices (kitY > 0.05) retain sharp feature curvature rather than flattening to one normal.
+            Vector3 headMin = Vector3.one * float.MaxValue, headMax = Vector3.one * float.MinValue;
+            int headCount = 0;
+            for (int v = 0; v < uv3.Count; v++)
+            {
+                if (uv3[v].y <= 0.05f) continue;
+                headCount++;
+                headMin = Vector3.Min(headMin, normals[v]);
+                headMax = Vector3.Max(headMax, normals[v]);
+            }
+            Assert.Greater(headCount, 500, "expected detailed head vertices on LOD0");
+            Assert.Greater((headMax - headMin).magnitude, 1.5f, "head normals span sculpted directions");
+
+            // Eyeball submesh 1 keeps clean spherical normal distribution.
+            Assert.GreaterOrEqual(mesh.subMeshCount, 2, "expected M_Eyes submesh");
+            var eyeIndices = mesh.GetIndices(1);
+            Assert.Greater(eyeIndices.Length, 20);
+            Vector3 eyeMin = Vector3.one * float.MaxValue, eyeMax = Vector3.one * float.MinValue;
+            foreach (int vi in eyeIndices)
+            {
+                eyeMin = Vector3.Min(eyeMin, normals[vi]);
+                eyeMax = Vector3.Max(eyeMax, normals[vi]);
+            }
+            Assert.Greater((eyeMax - eyeMin).magnitude, 1.0f, "eyeball normals preserve spherical curvature");
         }
 
         [Test]

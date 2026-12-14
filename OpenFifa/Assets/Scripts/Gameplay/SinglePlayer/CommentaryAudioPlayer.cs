@@ -29,7 +29,16 @@ namespace OpenFifa.Gameplay
         private const float FadeSeconds = 0.12f;
         private const int ParallelLoads = 8;
 
-        [SerializeField] private float _volume = 1f;
+        public const string MasterVolumePrefKey = "audio.master";
+        public const string CommentaryVolumePrefKey = "audio.commentary";
+        public const string LegacyVolumePrefKey = "commentary.volume";
+        public const float DefaultMasterVolume = 0.85f;
+        public const float DefaultCommentaryVolume = 0.85f;
+
+        [SerializeField] private float _volume = DefaultCommentaryVolume;
+        private float _masterVolume = DefaultMasterVolume;
+        private float _lastPrefMaster = -1f;
+        private float _lastPrefCommentary = -1f;
 
         private sealed class Voice
         {
@@ -70,11 +79,43 @@ namespace OpenFifa.Gameplay
         /// <summary>Clips loaded so far (both voices).</summary>
         public int LoadedCount => _clips[0].Count + _clips[1].Count;
 
+        /// <summary>True while either commentary voice is actively speaking.</summary>
+        public bool IsSpeaking
+        {
+            get
+            {
+                double now = Time.unscaledTimeAsDouble;
+                for (int v = 0; v < _voices.Length; v++)
+                {
+                    var voice = _voices[v];
+                    if (voice.Active && voice.Fade < 0f && voice.EndReal > now) return true;
+                }
+                return false;
+            }
+        }
+
+        public float MasterVolume
+        {
+            get => _masterVolume;
+            set
+            {
+                _masterVolume = Mathf.Clamp01(value);
+                ApplyVolumeToSources();
+            }
+        }
+
         public float Volume
         {
             get => _volume;
-            set => _volume = Mathf.Clamp01(value);
+            set
+            {
+                _volume = Mathf.Clamp01(value);
+                ApplyVolumeToSources();
+            }
         }
+
+        /// <summary>Effective playback volume combining master and commentary channels.</summary>
+        public float EffectiveVolume => Mathf.Clamp01(_masterVolume * _volume);
 
         /// <summary>
         /// False: load and play nothing (the index still serves as the engine's catalog). Turning it off stops speech.
@@ -110,7 +151,63 @@ namespace OpenFifa.Gameplay
                     s.bypassReverbZones = true;
                     _voices[v].Sources[i] = s;
                 }
-            _volume = PlayerPrefs.GetFloat("commentary.volume", _volume);
+            ReloadVolumesFromPrefs();
+        }
+
+        /// <summary>Reloads master and commentary volume settings from PlayerPrefs and updates active AudioSources.</summary>
+        public void ReloadVolumesFromPrefs()
+        {
+            float master = Mathf.Clamp01(PlayerPrefs.GetFloat(MasterVolumePrefKey, DefaultMasterVolume));
+            float legacyFallback = PlayerPrefs.GetFloat(LegacyVolumePrefKey, DefaultCommentaryVolume);
+            float commentary = Mathf.Clamp01(PlayerPrefs.GetFloat(CommentaryVolumePrefKey, legacyFallback));
+            _lastPrefMaster = master;
+            _lastPrefCommentary = commentary;
+            _masterVolume = master;
+            _volume = commentary;
+            ApplyVolumeToSources();
+        }
+
+        /// <summary>Applies master and commentary channel volumes immediately to live playback.</summary>
+        public void SetVolume(float masterVolume, float commentaryVolume)
+        {
+            _masterVolume = Mathf.Clamp01(masterVolume);
+            _volume = Mathf.Clamp01(commentaryVolume);
+            ApplyVolumeToSources();
+        }
+
+        private void RefreshVolumesFromPrefsIfChanged()
+        {
+            float prefMaster = Mathf.Clamp01(PlayerPrefs.GetFloat(MasterVolumePrefKey, DefaultMasterVolume));
+            float legacyFallback = PlayerPrefs.GetFloat(LegacyVolumePrefKey, DefaultCommentaryVolume);
+            float prefCommentary = Mathf.Clamp01(PlayerPrefs.GetFloat(CommentaryVolumePrefKey, legacyFallback));
+            bool changed = false;
+            if (Mathf.Abs(prefMaster - _lastPrefMaster) > 1e-4f)
+            {
+                _lastPrefMaster = prefMaster;
+                _masterVolume = prefMaster;
+                changed = true;
+            }
+            if (Mathf.Abs(prefCommentary - _lastPrefCommentary) > 1e-4f)
+            {
+                _lastPrefCommentary = prefCommentary;
+                _volume = prefCommentary;
+                changed = true;
+            }
+            if (changed) ApplyVolumeToSources();
+        }
+
+        private void ApplyVolumeToSources()
+        {
+            float eff = EffectiveVolume;
+            for (int v = 0; v < _voices.Length; v++)
+            {
+                var voice = _voices[v];
+                float k = voice.Fade >= 0f ? Mathf.Clamp01(voice.Fade / FadeSeconds) : 1f;
+                for (int i = 0; i < voice.Sources.Length; i++)
+                {
+                    if (voice.Sources[i] != null) voice.Sources[i].volume = eff * k;
+                }
+            }
         }
 
         /// <summary>
@@ -288,7 +385,7 @@ namespace OpenFifa.Gameplay
                 var src = voice.Sources[voice.Next];
                 voice.Next = (voice.Next + 1) % voice.Sources.Length;
                 src.clip = clip;
-                src.volume = _volume;
+                src.volume = EffectiveVolume;
                 src.PlayScheduled(t);
                 t += clip.length + ClipGap;
                 any = true;
@@ -320,8 +417,10 @@ namespace OpenFifa.Gameplay
 
         private void Update()
         {
+            RefreshVolumesFromPrefsIfChanged();
             bool speaking = false;
             double now = Time.unscaledTimeAsDouble;
+            float effVol = EffectiveVolume;
             for (int v = 0; v < _voices.Length; v++)
             {
                 var voice = _voices[v];
@@ -330,10 +429,12 @@ namespace OpenFifa.Gameplay
                 {
                     voice.Fade -= Time.unscaledDeltaTime;
                     float k = Mathf.Clamp01(voice.Fade / FadeSeconds);
-                    foreach (var s in voice.Sources) s.volume = _volume * k;
+                    for (int i = 0; i < voice.Sources.Length; i++)
+                        voice.Sources[i].volume = effVol * k;
                     if (voice.Fade <= 0f)
                     {
-                        foreach (var s in voice.Sources) s.Stop();
+                        for (int i = 0; i < voice.Sources.Length; i++)
+                            voice.Sources[i].Stop();
                         voice.Active = false;
                     }
                     continue;
@@ -344,6 +445,8 @@ namespace OpenFifa.Gameplay
                     Finished?.Invoke((CommentaryVoice)v);
                     continue;
                 }
+                for (int i = 0; i < voice.Sources.Length; i++)
+                    voice.Sources[i].volume = effVol;
                 speaking = true;
             }
             DuckAmount = Mathf.MoveTowards(DuckAmount, speaking ? 1f : 0f, Time.unscaledDeltaTime * (speaking ? 8f : 2f));

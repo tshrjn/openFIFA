@@ -15,27 +15,34 @@ namespace OpenFifa.Core
         private readonly Dictionary<string, double>[] _byVoice =
         {
             new Dictionary<string, double>(StringComparer.Ordinal),
+            new Dictionary<string, double>(StringComparer.Ordinal),
             new Dictionary<string, double>(StringComparer.Ordinal)
         };
 
         public int SampleRate { get; private set; }
 
-        public int Count => _byVoice[0].Count + _byVoice[1].Count;
+        public int Count => _byVoice[0].Count + _byVoice[1].Count + _byVoice[2].Count;
+
+        public int CountFor(CommentaryVoice voice) => _byVoice[VoiceSlot(voice)].Count;
+
+        private static int VoiceSlot(CommentaryVoice voice) =>
+            voice == CommentaryVoice.Analyst ? 1 : (voice == CommentaryVoice.StadiumPA ? 2 : 0);
 
         /// <summary>Folder name of a voice inside the language folder.</summary>
-        public static string VoiceFolder(CommentaryVoice voice) => voice == CommentaryVoice.Analyst ? "analyst" : "lead";
+        public static string VoiceFolder(CommentaryVoice voice) =>
+            voice == CommentaryVoice.Analyst ? "analyst" : (voice == CommentaryVoice.StadiumPA ? "pa" : "lead");
 
         /// <summary>Path of a clip relative to the language folder, e.g. "lead/line.goal.open_play.01.ogg".</summary>
         public static string RelativePath(CommentaryVoice voice, string clipId) => VoiceFolder(voice) + "/" + clipId + ".ogg";
 
         public bool Has(CommentaryVoice voice, string clipId) =>
-            clipId != null && _byVoice[voice == CommentaryVoice.Analyst ? 1 : 0].ContainsKey(clipId);
+            clipId != null && _byVoice[VoiceSlot(voice)].ContainsKey(clipId);
 
         public double Duration(CommentaryVoice voice, string clipId) =>
-            clipId != null && _byVoice[voice == CommentaryVoice.Analyst ? 1 : 0].TryGetValue(clipId, out double d) ? d : 0;
+            clipId != null && _byVoice[VoiceSlot(voice)].TryGetValue(clipId, out double d) ? d : 0;
 
         /// <summary>All clip ids of a voice (for preloading).</summary>
-        public IEnumerable<string> ClipIds(CommentaryVoice voice) => _byVoice[voice == CommentaryVoice.Analyst ? 1 : 0].Keys;
+        public IEnumerable<string> ClipIds(CommentaryVoice voice) => _byVoice[VoiceSlot(voice)].Keys;
 
         /// <summary>Parses index.json. Returns null and sets <paramref name="error"/> when it is not a valid index.</summary>
         public static CommentaryAudioIndex Parse(string json, out string error)
@@ -65,6 +72,7 @@ namespace OpenFifa.Core
                 int slot;
                 if (v.Key == "lead") slot = 0;
                 else if (v.Key == "analyst") slot = 1;
+                else if (v.Key == "pa") slot = 2;
                 else continue;
                 if (!v.Value.IsObject) continue;
                 foreach (var clip in v.Value.Members)

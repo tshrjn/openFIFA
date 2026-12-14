@@ -89,7 +89,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 // (foot IK layered on locomotion) instead of the full first-touch clip.
                 AnimActionKind kind = DribbleTouchSolver.PresentationKind(a.Kind, a.IsDribbleTouch);
                 return new PlayerAnimAction(a.Id, kind, a.Side, a.ContactTime, a.BallAtContact.ToUnity(),
-                    a.Direction.ToUnity(), a.RootAtContact.ToUnity(), a.YawAtContact, a.HasRootAtContact);
+                    a.Direction.ToUnity(), a.RootAtContact.ToUnity(), a.YawAtContact, a.HasRootAtContact, a.Skill);
             }
         }
     }

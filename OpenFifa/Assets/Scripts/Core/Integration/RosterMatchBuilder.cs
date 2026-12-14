@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace OpenFifa.Core
 {
-    /// <summary>A club turned into a sim squad: 11 starters in sim slot order plus names and tactics.</summary>
+    /// <summary>A club turned into a sim squad: 11 starters in sim slot order, up to 7 bench subs, plus names and tactics.</summary>
     public sealed class RosterTeamSheet
     {
         public RosterClub Club;
@@ -12,8 +12,47 @@ namespace OpenFifa.Core
         public SimPlayerAttributes[] Attributes = new SimPlayerAttributes[MatchSetup.PlayersPerTeam];
         /// <summary>Kick-off spots in the attack frame, same order.</summary>
         public SimVec3[] Formation = new SimVec3[MatchSetup.PlayersPerTeam];
+        public TeamAIFormation FormationTemplate = TeamAIFormation.F433;
         public TeamAITactics Tactics;
         public int KickOffTakerSlot = 10;
+        /// <summary>Substitute players (up to <see cref="MatchSetup.MaxBenchPlayers"/>).</summary>
+        public RosterPlayer[] Bench = Array.Empty<RosterPlayer>();
+        public SimPlayerAttributes[] BenchAttributes = Array.Empty<SimPlayerAttributes>();
+        /// <summary>Remaining squad players not in the matchday 18.</summary>
+        public RosterPlayer[] Reserves = Array.Empty<RosterPlayer>();
+
+        public string[] GetBenchNames()
+        {
+            var names = new string[Bench.Length];
+            for (int i = 0; i < Bench.Length; i++) names[i] = Bench[i]?.KnownAs;
+            return names;
+        }
+
+        public string[] GetBenchIds()
+        {
+            var ids = new string[Bench.Length];
+            for (int i = 0; i < Bench.Length; i++) ids[i] = Bench[i]?.Id;
+            return ids;
+        }
+    }
+
+    /// <summary>Complete matchday roster plan ready to feed into <see cref="SinglePlayerMatchOptions"/>.</summary>
+    public sealed class RosterMatchPlan
+    {
+        public MatchSetup Setup;
+        public RosterTeamSheet HomeSheet;
+        public RosterTeamSheet AwaySheet;
+        public string[] PlayerNames;
+        public string[] PlayerIds;
+        public string[] TeamNames;
+        public SimPlayerAttributes[] HomeBench;
+        public SimPlayerAttributes[] AwayBench;
+        public RosterPlayer[] HomeBenchRoster;
+        public RosterPlayer[] AwayBenchRoster;
+        public string[] HomeBenchNames;
+        public string[] HomeBenchIds;
+        public string[] AwayBenchNames;
+        public string[] AwayBenchIds;
     }
 
     /// <summary>
@@ -131,40 +170,184 @@ namespace OpenFifa.Core
         /// Picks the XI slot by slot (template order; keeper first) taking the best unused player by
         /// OverallTenthsAt(slot position), ties to the roster order. Deterministic.
         /// </summary>
-        public static RosterTeamSheet BuildSheet(RosterClub club, PitchSpec pitch = null)
+        public static RosterTeamSheet BuildSheet(RosterClub club, PitchSpec pitch = null) =>
+            BuildSheet(club, pitch, null, null);
+
+        /// <summary>
+        /// Builds a team sheet with an optional formation override and optional custom starter indices into <see cref="RosterClub.Players"/>.
+        /// Remaining players populate up to <see cref="MatchSetup.MaxBenchPlayers"/> bench slots and reserves.
+        /// </summary>
+        public static RosterTeamSheet BuildSheet(RosterClub club, PitchSpec pitch,
+            TeamAIFormation? overrideFormation, int[] customStarterIndices = null)
         {
             if (club == null) throw new ArgumentNullException(nameof(club));
             if (club.Players.Count < MatchSetup.PlayersPerTeam) throw new ArgumentException("club needs 11 players");
             pitch = pitch ?? PitchSpec.Standard;
             var sheet = new RosterTeamSheet { Club = club };
-            var formation = ParseFormation(club.Formation);
+            var formation = overrideFormation ?? ParseFormation(club.Formation);
+            sheet.FormationTemplate = formation;
             sheet.Tactics = TacticsFor(club, formation);
 
             var used = new bool[club.Players.Count];
             int strikerSlot = -1;
-            for (int s = 0; s < MatchSetup.PlayersPerTeam; s++)
+            if (customStarterIndices != null)
             {
-                var slot = TeamAIFormations.GetSlot(formation, s);
-                var pos = PositionFor(slot);
-                int best = -1, bestScore = int.MinValue;
-                for (int i = 0; i < club.Players.Count; i++)
+                if (customStarterIndices.Length != MatchSetup.PlayersPerTeam)
+                    throw new ArgumentException("customStarterIndices must have exactly 11 entries", nameof(customStarterIndices));
+                for (int s = 0; s < MatchSetup.PlayersPerTeam; s++)
                 {
-                    if (used[i]) continue;
-                    var p = club.Players[i];
-                    bool isGk = p.PrimaryPosition == RosterPosition.GK;
-                    if ((s == 0) != isGk && HasAlternative(club, used, s == 0)) continue;
-                    int score = p.OverallTenthsAt(pos) + (p.CanPlay(pos) ? 15 : 0);
-                    if (score > bestScore) { bestScore = score; best = i; }
+                    int idx = customStarterIndices[s];
+                    if (idx < 0 || idx >= club.Players.Count)
+                        throw new ArgumentOutOfRangeException(nameof(customStarterIndices), $"Index {idx} out of range for club '{club.Id}'.");
+                    if (used[idx])
+                        throw new ArgumentException($"Duplicate starter index {idx} in customStarterIndices.", nameof(customStarterIndices));
+                    used[idx] = true;
+                    var slot = TeamAIFormations.GetSlot(formation, s);
+                    sheet.Starters[s] = club.Players[idx];
+                    sheet.Attributes[s] = ToSimAttributes(club.Players[idx]);
+                    if (s == 0) sheet.Attributes[s].IsGoalkeeper = true;
+                    sheet.Formation[s] = KickOffSpot(slot, pitch, s);
+                    if (slot.Role == TeamAIRole.ST && strikerSlot < 0) strikerSlot = s;
                 }
-                used[best] = true;
-                sheet.Starters[s] = club.Players[best];
-                sheet.Attributes[s] = ToSimAttributes(club.Players[best]);
-                if (s == 0) sheet.Attributes[s].IsGoalkeeper = true;
-                sheet.Formation[s] = KickOffSpot(slot, pitch, s);
-                if (slot.Role == TeamAIRole.ST && strikerSlot < 0) strikerSlot = s;
+            }
+            else
+            {
+                for (int s = 0; s < MatchSetup.PlayersPerTeam; s++)
+                {
+                    var slot = TeamAIFormations.GetSlot(formation, s);
+                    var pos = PositionFor(slot);
+                    int best = -1, bestScore = int.MinValue;
+                    for (int i = 0; i < club.Players.Count; i++)
+                    {
+                        if (used[i]) continue;
+                        var p = club.Players[i];
+                        bool isGk = p.PrimaryPosition == RosterPosition.GK;
+                        if ((s == 0) != isGk && HasAlternative(club, used, s == 0)) continue;
+                        int score = p.OverallTenthsAt(pos) + (p.CanPlay(pos) ? 15 : 0);
+                        if (score > bestScore) { bestScore = score; best = i; }
+                    }
+                    used[best] = true;
+                    sheet.Starters[s] = club.Players[best];
+                    sheet.Attributes[s] = ToSimAttributes(club.Players[best]);
+                    if (s == 0) sheet.Attributes[s].IsGoalkeeper = true;
+                    sheet.Formation[s] = KickOffSpot(slot, pitch, s);
+                    if (slot.Role == TeamAIRole.ST && strikerSlot < 0) strikerSlot = s;
+                }
             }
             sheet.KickOffTakerSlot = strikerSlot > 0 ? strikerSlot : 10;
+            PopulateBenchAndReserves(club, used, sheet);
             return sheet;
+        }
+
+        /// <summary>Convenience helper for custom formation / starting XI without requiring a <see cref="PitchSpec"/> positional argument.</summary>
+        public static RosterTeamSheet BuildCustomSheet(RosterClub club, TeamAIFormation? overrideFormation = null,
+            int[] customStarterIndices = null, PitchSpec pitch = null) =>
+            BuildSheet(club, pitch, overrideFormation, customStarterIndices);
+
+        /// <summary>Swaps two starters inside an existing team sheet while keeping formation positions and tactics.</summary>
+        public static void SwapStarters(RosterTeamSheet sheet, int slotA, int slotB)
+        {
+            if (sheet == null) throw new ArgumentNullException(nameof(sheet));
+            if (slotA < 0 || slotA >= MatchSetup.PlayersPerTeam) throw new ArgumentOutOfRangeException(nameof(slotA));
+            if (slotB < 0 || slotB >= MatchSetup.PlayersPerTeam) throw new ArgumentOutOfRangeException(nameof(slotB));
+            if (slotA == slotB) return;
+
+            var tmpPlayer = sheet.Starters[slotA];
+            sheet.Starters[slotA] = sheet.Starters[slotB];
+            sheet.Starters[slotB] = tmpPlayer;
+
+            var tmpAttr = sheet.Attributes[slotA];
+            sheet.Attributes[slotA] = sheet.Attributes[slotB];
+            sheet.Attributes[slotB] = tmpAttr;
+
+            if (sheet.Attributes[0] != null) sheet.Attributes[0].IsGoalkeeper = true;
+            for (int s = 1; s < MatchSetup.PlayersPerTeam; s++)
+                if (sheet.Attributes[s] != null) sheet.Attributes[s].IsGoalkeeper = false;
+        }
+
+        /// <summary>Swaps a starter slot with a bench slot inside an existing team sheet.</summary>
+        public static void SwapStarterWithBench(RosterTeamSheet sheet, int starterSlot, int benchIndex)
+        {
+            if (sheet == null) throw new ArgumentNullException(nameof(sheet));
+            if (starterSlot < 0 || starterSlot >= MatchSetup.PlayersPerTeam) throw new ArgumentOutOfRangeException(nameof(starterSlot));
+            if (sheet.Bench == null || benchIndex < 0 || benchIndex >= sheet.Bench.Length) throw new ArgumentOutOfRangeException(nameof(benchIndex));
+
+            var tmpPlayer = sheet.Starters[starterSlot];
+            sheet.Starters[starterSlot] = sheet.Bench[benchIndex];
+            sheet.Bench[benchIndex] = tmpPlayer;
+
+            var incomingAttr = ToSimAttributes(sheet.Starters[starterSlot]);
+            incomingAttr.IsGoalkeeper = starterSlot == 0;
+            var outgoingAttr = ToSimAttributes(sheet.Bench[benchIndex]);
+            sheet.Attributes[starterSlot] = incomingAttr;
+            if (sheet.BenchAttributes != null && benchIndex < sheet.BenchAttributes.Length)
+                sheet.BenchAttributes[benchIndex] = outgoingAttr;
+        }
+
+        private static void PopulateBenchAndReserves(RosterClub club, bool[] used, RosterTeamSheet sheet)
+        {
+            var remaining = new List<int>(club.Players.Count);
+            for (int i = 0; i < club.Players.Count; i++)
+                if (!used[i]) remaining.Add(i);
+            if (remaining.Count == 0)
+            {
+                sheet.Bench = Array.Empty<RosterPlayer>();
+                sheet.BenchAttributes = Array.Empty<SimPlayerAttributes>();
+                sheet.Reserves = Array.Empty<RosterPlayer>();
+                return;
+            }
+
+            // Pick best unused GK first if available, then highest overall outfielders up to MaxBenchPlayers.
+            int benchCount = Math.Min(MatchSetup.MaxBenchPlayers, remaining.Count);
+            var benchIndices = new List<int>(benchCount);
+            int bestGkIdx = -1;
+            int bestGkOvr = int.MinValue;
+            for (int k = 0; k < remaining.Count; k++)
+            {
+                int idx = remaining[k];
+                var p = club.Players[idx];
+                if (p.PrimaryPosition == RosterPosition.GK && p.OverallTenths > bestGkOvr)
+                {
+                    bestGkOvr = p.OverallTenths;
+                    bestGkIdx = idx;
+                }
+            }
+            if (bestGkIdx >= 0)
+            {
+                benchIndices.Add(bestGkIdx);
+                remaining.Remove(bestGkIdx);
+            }
+
+            remaining.Sort((a, b) =>
+            {
+                int cmp = club.Players[b].OverallTenths.CompareTo(club.Players[a].OverallTenths);
+                return cmp != 0 ? cmp : a.CompareTo(b);
+            });
+
+            while (benchIndices.Count < benchCount && remaining.Count > 0)
+            {
+                benchIndices.Add(remaining[0]);
+                remaining.RemoveAt(0);
+            }
+
+            sheet.Bench = new RosterPlayer[benchIndices.Count];
+            sheet.BenchAttributes = new SimPlayerAttributes[benchIndices.Count];
+            for (int i = 0; i < benchIndices.Count; i++)
+            {
+                var p = club.Players[benchIndices[i]];
+                sheet.Bench[i] = p;
+                sheet.BenchAttributes[i] = ToSimAttributes(p);
+            }
+
+            if (remaining.Count > 0)
+            {
+                sheet.Reserves = new RosterPlayer[remaining.Count];
+                for (int i = 0; i < remaining.Count; i++) sheet.Reserves[i] = club.Players[remaining[i]];
+            }
+            else
+            {
+                sheet.Reserves = Array.Empty<RosterPlayer>();
+            }
         }
 
         private static bool HasAlternative(RosterClub club, bool[] used, bool wantGk)
@@ -196,11 +379,46 @@ namespace OpenFifa.Core
         {
             homeSheet = BuildSheet(home);
             awaySheet = BuildSheet(away);
+            return BuildSetupFromSheets(homeSheet, awaySheet, seed, out names, out ids);
+        }
+
+        /// <summary>Builds a complete <see cref="RosterMatchPlan"/> including starters, benches (up to 7 subs), names, ids and tactics.</summary>
+        public static RosterMatchPlan BuildMatchPlan(RosterClub home, RosterClub away, ulong seed,
+            TeamAIFormation? homeFormation = null, int[] homeStarterIndices = null,
+            TeamAIFormation? awayFormation = null, int[] awayStarterIndices = null, PitchSpec pitch = null)
+        {
+            var homeSheet = BuildSheet(home, pitch, homeFormation, homeStarterIndices);
+            var awaySheet = BuildSheet(away, pitch, awayFormation, awayStarterIndices);
+            var setup = BuildSetupFromSheets(homeSheet, awaySheet, seed, out var names, out var ids);
+            return new RosterMatchPlan
+            {
+                Setup = setup,
+                HomeSheet = homeSheet,
+                AwaySheet = awaySheet,
+                PlayerNames = names,
+                PlayerIds = ids,
+                TeamNames = new[] { home.Name, away.Name },
+                HomeBench = setup.HomeBench,
+                AwayBench = setup.AwayBench,
+                HomeBenchRoster = homeSheet.Bench,
+                AwayBenchRoster = awaySheet.Bench,
+                HomeBenchNames = homeSheet.GetBenchNames(),
+                HomeBenchIds = homeSheet.GetBenchIds(),
+                AwayBenchNames = awaySheet.GetBenchNames(),
+                AwayBenchIds = awaySheet.GetBenchIds(),
+            };
+        }
+
+        private static MatchSetup BuildSetupFromSheets(RosterTeamSheet homeSheet, RosterTeamSheet awaySheet, ulong seed,
+            out string[] names, out string[] ids)
+        {
             var setup = new MatchSetup
             {
                 Seed = seed,
                 Home = homeSheet.Attributes,
                 Away = awaySheet.Attributes,
+                HomeBench = homeSheet.BenchAttributes,
+                AwayBench = awaySheet.BenchAttributes,
                 HomeFormation = homeSheet.Formation,
                 AwayFormation = awaySheet.Formation,
                 KickOffTakerSlot = homeSheet.KickOffTakerSlot,

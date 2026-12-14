@@ -78,6 +78,10 @@ namespace OpenFifa.Core
                 case AnimActionKind.Header: return ContactEffector.Head;
                 case AnimActionKind.GoalkeeperDive:
                 case AnimActionKind.GoalkeeperThrow:
+                case AnimActionKind.GkCatch:
+                case AnimActionKind.GkDiveHigh:
+                case AnimActionKind.GkDiveLow:
+                case AnimActionKind.ThrowIn:
                     return side == ActionSide.Right ? ContactEffector.RightHand : ContactEffector.LeftHand;
                 case AnimActionKind.Pass:
                 case AnimActionKind.Shot:
@@ -86,6 +90,9 @@ namespace OpenFifa.Core
                 case AnimActionKind.DribbleTouch:
                 case AnimActionKind.StandingTackle:
                 case AnimActionKind.SlideTackle:
+                case AnimActionKind.SkillMove:
+                case AnimActionKind.Volley:
+                case AnimActionKind.PowerShot:
                     return side == ActionSide.Right ? ContactEffector.RightFoot : ContactEffector.LeftFoot;
                 default: return ContactEffector.None;
             }

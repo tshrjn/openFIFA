@@ -1,5 +1,9 @@
 # Third-party notices
 
+openFIFA's own code and original assets are licensed under AGPL-3.0-or-later with the additional permission in
+[`LICENSE-EXCEPTION.md`](LICENSE-EXCEPTION.md). The components listed below are not: each keeps its own license,
+and none of them is covered by the AGPL or by an openFIFA commercial license.
+
 ## Commentary voices: Kokoro-82M
 
 The commentary audio in `OpenFifa/Assets/StreamingAssets/Commentary/audio/` was synthesised offline with
@@ -29,9 +33,34 @@ MakeHuman project under [CC0 1.0](https://creativecommons.org/publicdomain/zero/
 the exported body needs no attribution. Credit is given anyway: MakeHuman team and community.
 MPFB's own source code is GPL-3.0-or-later; it is a build tool only and is not part of the game or this repository.
 
-## Neural cloth simulation: NeDO & Tiny-NeDO (Apache-2.0)
+## Characters and animation: Quaternius (CC0)
 
-The 3D football jersey and shorts garments in `OpenFifa/Assets/Art/Characters/Athlete/Athlete.fbx` and baked
+`OpenFifa/Assets/Art/Characters/Quaternius/` (Mannequin_F) and `OpenFifa/Assets/Animations/Quaternius/UAL1/` and
+`UAL2/` (Universal Animation Library) are by [Quaternius](https://quaternius.com/), released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain dedication). Each folder keeps its
+`License.txt`. No attribution is required; credit is given anyway.
+
+## TextMesh Pro resources (Unity Companion License)
+
+The files in `OpenFifa/Assets/TextMesh Pro/` (shaders, settings, style sheets, line-breaking tables and the sample
+sprite assets) are TextMesh Pro Essential Resources from Unity Technologies, imported from the Unity package. They are
+licensed under the [Unity Companion License](https://unity.com/legal/licenses/unity-companion-license), which only
+allows their use with the Unity engine. They are not licensed under the AGPL and cannot be relicensed by openFIFA.
+The additional permission in `LICENSE-EXCEPTION.md` lets openFIFA be combined and conveyed with them.
+
+The sample emoji sprites (`OpenFifa/Assets/TextMesh Pro/Sprites/EmojiOne.*` and `Resources/Sprite Assets/EmojiOne.asset`)
+are provided by EmojiOne and are subject to EmojiOne's licensing terms; see `Sprites/EmojiOne Attribution.txt`.
+
+## Font: Liberation Sans (SIL Open Font License 1.1)
+
+`OpenFifa/Assets/TextMesh Pro/Fonts/LiberationSans.ttf` and the font assets generated from it
+(`Resources/Fonts & Materials/LiberationSans SDF*`) are Liberation Sans, Copyright (c) 2012 Red Hat, Inc., with
+Reserved Font Name Liberation, licensed under the SIL Open Font License 1.1. The full license is in
+`OpenFifa/Assets/TextMesh Pro/Fonts/LiberationSans - OFL.txt`.
+
+## 3D Cloth Jersey & Hair Dynamics: NeDO & Tiny-NeDO (Apache-2.0)
+
+The 3D draped jersey and shorts meshes in `OpenFifa/Assets/Art/Characters/Athlete/Athlete.fbx` and baked
 normal/AO maps (`AthleteCloth_Normal.png`, `AthleteCloth_AO.png`) are draped offline in Blender via
 `tools/blender/athlete_cloth.py` using [NeDO (Neural Deformable Optimizer)](https://github.com/zhojyu/nedo)
 (Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Chen — Dalian University of Technology & NVIDIA,
@@ -41,4 +70,15 @@ Apache-2.0) via the community Blender extension [Ni-zav/nedo-blender](https://gi
 Runtime GPU cloth simulation (`OpenFifa/Assets/Scripts/Gameplay/Cloth/` and `OpenFifa/Assets/Resources/Cloth/`)
 integrates the compressed FP16 Tiny-NeDO v2/v3 neural cloth shaders and weights (`22.5 KB` / `26.8 KB` FP16) from
 [wrong-nebula/tinyNeDO](https://github.com/wrong-nebula/tinyNeDO), licensed under the Apache License, Version 2.0.
+Copyright 2026 wrong-nebula. Adapted and modified for Unity HLSL / ComputeShader execution in OpenFootball.
 You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0.
+
+## Real-world names and data (not licensed)
+
+Some files refer to real football clubs, players, leagues and stadiums, for example the Premier League roster pack
+(`OpenFifa/Assets/StreamingAssets/Rosters/Packs/premier_league.roster.json`), procedural club colour/emblem hints
+(`ClubCrest.cs`), and commentary clips that speak real player names (`OpenFifa/Assets/StreamingAssets/Commentary/`).
+These names, likenesses, trademarks and related data are not covered by the AGPL, by the Unity exception or by any
+openFIFA commercial license, and openFIFA grants no rights in them. Their use here does not imply endorsement by, or
+affiliation with, any club, player, league or rights holder. Using them may require permission from the respective
+rights holders. Ratings and attributes are openFIFA's own estimates.

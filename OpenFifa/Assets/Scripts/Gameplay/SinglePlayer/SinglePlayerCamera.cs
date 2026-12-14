@@ -1,5 +1,6 @@
 using OpenFifa.Core;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace OpenFifa.Gameplay.SinglePlayer
 {
@@ -40,7 +41,22 @@ namespace OpenFifa.Gameplay.SinglePlayer
             TopDown = 4,
         }
 
+        public enum BroadcastCameraPreset
+        {
+            BroadcastTele = 0,
+            EaTele = 1,
+            CoOpWide = 2,
+            Dynamic = 3,
+            EndToEnd = 4,
+        }
+
+        public const string CameraPresetPrefKey = "camera.preset";
+
         public Mode CameraMode = Mode.Broadcast;
+        [Tooltip("Broadcast camera angle preset (saved/read via PlayerPrefs 'camera.preset' or cycled via F8).")]
+        public BroadcastCameraPreset BroadcastPreset = BroadcastCameraPreset.EaTele;
+        [Tooltip("Fixed attacking direction (+1 = +Z, -1 = -Z) used by EndToEnd preset (0 defaults to +1).")]
+        public int EndToEndAttackSign = 0;
         [Tooltip("Ball, followed along the pitch.")] public Transform Ball;
         [Tooltip("Controlled player, blended in a little.")] public Transform Player;
         public float HalfWidth = 34f;
@@ -70,6 +86,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public bool GoalCameraActive => _goalCam.Active;
         /// <summary>Fired when the goal camera cuts in (true) and back (false).</summary>
         public event System.Action<bool> GoalCameraChanged;
+        /// <summary>Additive micro-impulse applied by <see cref="MatchVfxController"/> on woodwork hits, goals, and power shots.</summary>
+        public Vector3 CameraImpulseOffset { get; set; }
+        /// <summary>True while <see cref="MatchReplayDirector"/> or another cut holds an override camera pose.</summary>
+        public bool HasCustomOverride { get; private set; }
         [Tooltip("Largest broadcast yaw towards a goal (deg).")] public float MaxYawDegrees = 25f;
         /// <summary>Which goal the GoalArea mode looks at (+1 = +Z).</summary>
         public int GoalSide = 1;
@@ -83,6 +103,126 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private float _zoom, _zoomVel, _sinceShot = float.MaxValue;
         private readonly GoalCamera.Director _goalCam = new GoalCamera.Director();
         private float _broadcastYaw = float.NaN;
+        private Vector3 _overridePos;
+        private Vector3 _overrideLookAt;
+        private float _overrideFov;
+        private int _cachedPresetPref = -1;
+        private float _prefPollTimer;
+        private bool _systemsEnsured;
+        private bool _netsAttached;
+        private SinglePlayerMatchController _cachedController;
+        private float _fittedHeightOverride = -1f;
+        private BroadcastCameraPreset _fittedHeightPreset;
+
+        private void Start()
+        {
+            RefreshPresetFromPrefs();
+            EnsureMatchSystems();
+        }
+
+        /// <summary>Reads <c>PlayerPrefs "camera.preset"</c> when present and updates <see cref="BroadcastPreset"/>.</summary>
+        public void RefreshPresetFromPrefs()
+        {
+            if (!PlayerPrefs.HasKey(CameraPresetPrefKey)) return;
+            int stored = Mathf.Clamp(PlayerPrefs.GetInt(CameraPresetPrefKey, (int)BroadcastCameraPreset.EaTele), 0, 4);
+            if (stored != _cachedPresetPref)
+            {
+                _cachedPresetPref = stored;
+                BroadcastPreset = (BroadcastCameraPreset)stored;
+            }
+        }
+
+        /// <summary>Selects a broadcast camera preset and optionally writes <c>PlayerPrefs "camera.preset"</c>.</summary>
+        public void SetBroadcastPreset(BroadcastCameraPreset preset, bool savePreference = true)
+        {
+            if (preset != _fittedHeightPreset)
+                _fittedHeightOverride = -1f;
+            BroadcastPreset = preset;
+            if (savePreference)
+            {
+                _cachedPresetPref = (int)preset;
+                PlayerPrefs.SetInt(CameraPresetPrefKey, _cachedPresetPref);
+            }
+        }
+
+        /// <summary>Returns the active preset's rig height and across-pitch dolly setback range (m) for stand-clearance validation.</summary>
+        public void GetActiveDollyRange(out float height, out float nearSetback, out float farSetback)
+        {
+            GetPresetRigParameters(BroadcastPreset, BroadcastRigHeight, BroadcastNearSetback, BroadcastFarSetback,
+                BroadcastRigFov, MaxYawDegrees, BallFromTop,
+                out height, out nearSetback, out farSetback, out _, out _, out _, out _, out _);
+            if (_fittedHeightPreset == BroadcastPreset && _fittedHeightOverride > height)
+                height = _fittedHeightOverride;
+        }
+
+        /// <summary>Applies a stand-clearance height adjustment for the active preset without mutating other presets' settings.</summary>
+        public void SetActivePresetHeight(float height)
+        {
+            if (BroadcastPreset == BroadcastCameraPreset.BroadcastTele)
+            {
+                BroadcastRigHeight = height;
+                _fittedHeightOverride = -1f;
+            }
+            else
+            {
+                _fittedHeightPreset = BroadcastPreset;
+                _fittedHeightOverride = height;
+            }
+        }
+
+        /// <summary>Cycles through the 5 broadcast camera presets and saves the selection.</summary>
+        public BroadcastCameraPreset CycleBroadcastPreset()
+        {
+            var next = (BroadcastCameraPreset)(((int)BroadcastPreset + 1) % 5);
+            SetBroadcastPreset(next, true);
+            return next;
+        }
+
+        /// <summary>Overrides camera position, look-at point, and FOV (used by <see cref="MatchReplayDirector"/>).</summary>
+        public void SetCustomOverridePose(Vector3 position, Vector3 lookAt, float fieldOfView)
+        {
+            HasCustomOverride = true;
+            _overridePos = position;
+            _overrideLookAt = lookAt;
+            _overrideFov = Mathf.Clamp(fieldOfView, 15f, 95f);
+        }
+
+        /// <summary>Releases custom replay override so broadcast follow resumes smoothly.</summary>
+        public void ClearCustomOverridePose()
+        {
+            HasCustomOverride = false;
+        }
+
+        private void EnsureMatchSystems()
+        {
+            if (!_systemsEnsured)
+            {
+                _systemsEnsured = true;
+                _cachedController = FindFirstObjectByType<SinglePlayerMatchController>();
+                if (_cachedController == null) return;
+
+                if (_cachedController.GetComponent<StadiumAtmosphere>() == null && FindFirstObjectByType<StadiumAtmosphere>() == null)
+                    _cachedController.gameObject.AddComponent<StadiumAtmosphere>();
+
+                if (_cachedController.GetComponent<MatchVfxController>() == null && FindFirstObjectByType<MatchVfxController>() == null)
+                    _cachedController.gameObject.AddComponent<MatchVfxController>();
+
+                var replay = _cachedController.GetComponent<MatchReplayDirector>() ?? FindFirstObjectByType<MatchReplayDirector>();
+                if (replay == null)
+                    replay = _cachedController.gameObject.AddComponent<MatchReplayDirector>();
+                replay.Bind(_cachedController, this);
+            }
+
+            if (_cachedController != null && !_netsAttached)
+            {
+                Transform ballTf = Ball != null ? Ball : _cachedController.BallTransform;
+                Transform netPos = _cachedController.transform.Find("Goal +Z/Net") ?? GameObject.Find("Goal +Z")?.transform.Find("Net");
+                Transform netNeg = _cachedController.transform.Find("Goal -Z/Net") ?? GameObject.Find("Goal -Z")?.transform.Find("Net");
+                if (netPos != null) GoalNetDeformer.Attach(netPos.gameObject, ballTf, +1);
+                if (netNeg != null) GoalNetDeformer.Attach(netNeg.gameObject, ballTf, -1);
+                if (netPos != null && netNeg != null) _netsAttached = true;
+            }
+        }
 
         /// <summary>
         /// Camera yaw in radians, same convention as the sim (0 = +Z, +pi/2 = +X). In broadcast mode this is the
@@ -110,8 +250,25 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// Presentation time: real time live, the fixed capture frame time when recording (wall-clock time in a slow
         /// capture made the follow snap and timed the goal camera out after a few frames).
         /// </summary>
-        private void LateUpdate() =>
-            UpdateNow((float)PresentationClock.FrameSeconds(Time.captureDeltaTime, Time.unscaledDeltaTime), false);
+        private void LateUpdate()
+        {
+            if (_cachedController != null && !_netsAttached)
+                EnsureMatchSystems();
+
+            float dt = (float)PresentationClock.FrameSeconds(Time.captureDeltaTime, Time.unscaledDeltaTime);
+            _prefPollTimer += dt;
+            if (_prefPollTimer >= 0.25f)
+            {
+                _prefPollTimer = 0f;
+                RefreshPresetFromPrefs();
+            }
+
+            var kb = Keyboard.current;
+            if (kb != null && kb.f8Key.wasPressedThisFrame && CameraMode == Mode.Broadcast && !HasCustomOverride)
+                CycleBroadcastPreset();
+
+            UpdateNow(dt, false);
+        }
 
         public void Snap() => UpdateNow(0f, true);
 
@@ -132,8 +289,17 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public void UpdateNow(float dt, bool snap)
         {
             var cam = GetComponent<Camera>();
+            if (HasCustomOverride)
+            {
+                cam.fieldOfView = _overrideFov;
+                transform.position = _overridePos + CameraImpulseOffset * 0.35f;
+                transform.LookAt(_overrideLookAt);
+                return;
+            }
+
             Vector3 ball = Ball != null ? Ball.position : Vector3.zero;
             Vector3 player = Player != null ? Player.position : ball;
+            GetEffectiveFollowTuning(out float leadSeconds, out float maxLead, out float maxBallOffset);
             // Lead in the direction of play: smoothed ball speed along the pitch, damped so it does not jitter on touches.
             if (snap || !_snapped || dt <= 0f)
             {
@@ -154,7 +320,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 float kc = 1f - Mathf.Exp(-dt * 15f);
                 _carryVx = Mathf.Lerp(_carryVx, Mathf.Clamp(vx, -BroadcastFraming.MaxFollowSpeed, BroadcastFraming.MaxFollowSpeed), kc);
                 _carryVz = Mathf.Lerp(_carryVz, Mathf.Clamp(vz, -BroadcastFraming.MaxFollowSpeed, BroadcastFraming.MaxFollowSpeed), kc);
-                _lead = Mathf.SmoothDamp(_lead, Mathf.Clamp(_ballVz * LeadSeconds, -MaxLead, MaxLead), ref _leadVel, 0.5f, Mathf.Infinity, dt);
+                _lead = Mathf.SmoothDamp(_lead, Mathf.Clamp(_ballVz * leadSeconds, -maxLead, maxLead), ref _leadVel, 0.5f, Mathf.Infinity, dt);
                 // Lead towards the goal being attacked; a loose ball keeps the last direction (no swing on every touch).
                 if (AttackDirection != 0) _attackSign = AttackDirection;
                 _attackLead = Mathf.SmoothDamp(_attackLead, _attackSign * BroadcastFraming.AttackLeadMetres, ref _attackLeadVel, 1.2f, Mathf.Infinity, dt);
@@ -170,9 +336,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 _focus = target;
                 _snapped = true;
                 _vel = Vector3.zero;
-                // Hard dead-zone edge around the ball itself: never more than MaxBallOffset behind it.
-                _focus.z = BroadcastFraming.ClampFollow(_focus.z, ball.z, MaxBallOffset);
-                _focus.x = BroadcastFraming.ClampFollow(_focus.x, Mathf.Clamp(ball.x, -HalfWidth, HalfWidth), MaxBallOffset * 0.7f);
+                // Hard dead-zone edge around the ball itself: never more than maxBallOffset behind it.
+                _focus.z = BroadcastFraming.ClampFollow(_focus.z, ball.z, maxBallOffset);
+                _focus.x = BroadcastFraming.ClampFollow(_focus.x, Mathf.Clamp(ball.x, -HalfWidth, HalfWidth), maxBallOffset * 0.7f);
             }
             else
             {
@@ -181,9 +347,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 // presentation cut hands back (ResumeFollow) the smoothing starts slower and eases back in.
                 float damping = BroadcastFraming.ResumeSmoothTime(FollowDamping, _sinceResume);
                 if (_sinceResume < float.MaxValue) _sinceResume += dt;
-                _focus.z = BroadcastFraming.FollowAxis(_focus.z, ref _vel.z, target.z, ball.z, _carryVz, MaxBallOffset, damping, dt);
+                _focus.z = BroadcastFraming.FollowAxis(_focus.z, ref _vel.z, target.z, ball.z, _carryVz, maxBallOffset, damping, dt);
                 _focus.x = BroadcastFraming.FollowAxis(_focus.x, ref _vel.x, target.x, Mathf.Clamp(ball.x, -HalfWidth, HalfWidth), _carryVx,
-                    MaxBallOffset * 0.7f, damping, dt);
+                    maxBallOffset * 0.7f, damping, dt);
                 _focus.y = 0f;
             }
 
@@ -226,34 +392,134 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     return;
                 default:
                 {
+                    if (BroadcastPreset == BroadcastCameraPreset.EndToEnd)
+                    {
+                        float e2eFov = GoalCamera.ZoomedFov(Mathf.Clamp(BroadcastRigFov + 9f, 32f, 52f), _zoom);
+                        int sign = EndToEndAttackSign != 0 ? (EndToEndAttackSign > 0 ? 1 : -1) : 1;
+                        // Sits inside the bowl (10.5m behind goal line, below roof overhang and above lower-tier wall).
+                        float ex = Mathf.Clamp(_focus.x * 0.35f, -HalfWidth * 0.35f, HalfWidth * 0.35f);
+                        float ey = 14.5f;
+                        float ez = -sign * (HalfLength + 10.5f);
+                        Vector3 eLook = new Vector3(_focus.x * 0.85f, 0f, _focus.z + sign * 4.5f);
+                        _broadcastYaw = Mathf.Atan2(eLook.x - ex, eLook.z - ez);
+
+                        if (_goalCam.Active)
+                        {
+                            GoalCamera.Pose(_goalCam.GoalSign, ball.x, HalfWidth, HalfLength,
+                                out float gx, out float gy, out float gz, out float lx, out float ly, out float lz);
+                            cam.fieldOfView = GoalCamera.GoalCamFov;
+                            transform.position = new Vector3(gx, gy, gz) + CameraImpulseOffset * 0.35f;
+                            transform.LookAt(new Vector3(lx, ly, lz));
+                            return;
+                        }
+
+                        cam.fieldOfView = e2eFov;
+                        transform.position = new Vector3(ex, ey, ez) + CameraImpulseOffset;
+                        transform.LookAt(eLook);
+                        return;
+                    }
+
+                    GetPresetRigParameters(BroadcastPreset, BroadcastRigHeight, BroadcastNearSetback, BroadcastFarSetback,
+                        BroadcastRigFov, MaxYawDegrees, BallFromTop,
+                        out float rigHeight, out float nearSetback, out float farSetback, out float rigFov,
+                        out float maxYaw, out float minPitch, out float maxPitch, out float ballFromTop);
+                    if (_fittedHeightPreset == BroadcastPreset && _fittedHeightOverride > rigHeight)
+                        rigHeight = _fittedHeightOverride;
+
                     // Gantry behind the near touchline that slides along the pitch (stopping short of the ends, where
                     // the camera turns towards the goal) and rides back/forward with the play across the pitch, at a
-                    // fixed height. Tilt puts the framed point BallFromTop down the frame, clamped to 22-30 deg.
-                    float fov = GoalCamera.ZoomedFov(BroadcastRigFov, _zoom);
-                    BroadcastRig.Pose(_focus.x, _focus.z, HalfWidth, HalfLength, BroadcastRigHeight, BroadcastNearSetback,
-                        BroadcastFarSetback, fov, BallFromTop, MaxYawDegrees,
+                    // fixed height. Tilt puts the framed point ballFromTop down the frame, clamped to [minPitch, maxPitch].
+                    float fov = GoalCamera.ZoomedFov(rigFov, _zoom);
+                    BroadcastRig.Pose(_focus.x, _focus.z, HalfWidth, HalfLength, rigHeight, nearSetback,
+                        farSetback, fov, ballFromTop, maxYaw, minPitch, maxPitch,
                         out float cx, out float cy, out float cz, out float yawDeg, out float pitchDeg);
                     // Sim-facing yaw: atan2 of the horizontal aim in single precision, exactly as the old rig's
                     // atan2(forward) gave it, so a straight-across camera reports the same yaw bit for bit (the capture
                     // probe builds its session from it; a one-ulp change reshuffles the whole bot match).
-                    BroadcastRig.HorizontalAim(cx, cz, _focus.x, _focus.z, MaxYawDegrees, out float across, out float aimDz);
+                    BroadcastRig.HorizontalAim(cx, cz, _focus.x, _focus.z, maxYaw, out float across, out float aimDz);
                     _broadcastYaw = Mathf.Atan2(-across, aimDz);
                     if (_goalCam.Active)
                     {
                         GoalCamera.Pose(_goalCam.GoalSign, ball.x, HalfWidth, HalfLength,
                             out float gx, out float gy, out float gz, out float lx, out float ly, out float lz);
                         cam.fieldOfView = GoalCamera.GoalCamFov;
-                        transform.position = new Vector3(gx, gy, gz);
+                        transform.position = new Vector3(gx, gy, gz) + CameraImpulseOffset * 0.35f;
                         transform.LookAt(new Vector3(lx, ly, lz));
                         return;
                     }
                     cam.fieldOfView = fov;
-                    transform.SetPositionAndRotation(new Vector3(cx, cy, cz), Quaternion.Euler(pitchDeg, yawDeg, 0f));
+                    transform.SetPositionAndRotation(new Vector3(cx, cy, cz) + CameraImpulseOffset, Quaternion.Euler(pitchDeg, yawDeg, 0f));
                     return;
                 }
             }
-            transform.position = pos;
+            transform.position = pos + CameraImpulseOffset;
             transform.LookAt(look);
+        }
+
+        private void GetEffectiveFollowTuning(out float leadSeconds, out float maxLead, out float maxBallOffset)
+        {
+            if (BroadcastPreset == BroadcastCameraPreset.EaTele || BroadcastPreset == BroadcastCameraPreset.Dynamic)
+            {
+                leadSeconds = Mathf.Min(LeadSeconds, 0.42f);
+                maxLead = Mathf.Min(MaxLead, 4.5f);
+                maxBallOffset = Mathf.Min(MaxBallOffset, 6.2f);
+            }
+            else
+            {
+                leadSeconds = LeadSeconds;
+                maxLead = MaxLead;
+                maxBallOffset = MaxBallOffset;
+            }
+        }
+
+        private static void GetPresetRigParameters(BroadcastCameraPreset preset,
+            float baseHeight, float baseNear, float baseFar, float baseFov, float baseMaxYaw, float baseBallFromTop,
+            out float height, out float near, out float far, out float fov, out float maxYaw,
+            out float minPitch, out float maxPitch, out float ballFromTop)
+        {
+            switch (preset)
+            {
+                case BroadcastCameraPreset.EaTele:
+                    height = BroadcastRig.EaTeleHeight;
+                    near = BroadcastRig.EaTeleNearSetback;
+                    far = BroadcastRig.EaTeleFarSetback;
+                    fov = BroadcastRig.EaTeleFov;
+                    maxYaw = BroadcastRig.EaTeleMaxYawDegrees;
+                    minPitch = BroadcastRig.EaTeleMinPitchDegrees;
+                    maxPitch = BroadcastRig.EaTeleMaxPitchDegrees;
+                    ballFromTop = BroadcastRig.EaTeleBallScreenFromTop;
+                    break;
+                case BroadcastCameraPreset.CoOpWide:
+                    height = baseHeight + 5.0f;
+                    near = baseNear + 4.0f;
+                    far = baseFar + 4.0f;
+                    fov = Mathf.Clamp(baseFov + 3.0f, 20f, 48f);
+                    maxYaw = baseMaxYaw * 0.75f;
+                    minPitch = 18f;
+                    maxPitch = 30f;
+                    ballFromTop = baseBallFromTop;
+                    break;
+                case BroadcastCameraPreset.Dynamic:
+                    height = 14.5f;
+                    near = 22.0f;
+                    far = 8.5f;
+                    fov = 21.0f;
+                    maxYaw = 29f;
+                    minPitch = 14.0f;
+                    maxPitch = 30.5f;
+                    ballFromTop = 0.57f;
+                    break;
+                default: // BroadcastTele (exact baseline defaults)
+                    height = baseHeight;
+                    near = baseNear;
+                    far = baseFar;
+                    fov = baseFov;
+                    maxYaw = baseMaxYaw;
+                    minPitch = BroadcastRig.MinPitchDegrees;
+                    maxPitch = BroadcastRig.MaxPitchDegrees;
+                    ballFromTop = baseBallFromTop;
+                    break;
+            }
         }
     }
 }

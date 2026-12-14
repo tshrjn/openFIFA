@@ -40,14 +40,27 @@ namespace OpenFifa.Gameplay
         private readonly List<Renderer> _nearOccluders = new List<Renderer>();
         public float Excitement => _target;
 
-        private Material _structure, _lamp, _halo;
+        private Material _structure, _roofMat, _lamp, _halo, _coneMat, _flagMat, _flashMat;
         private readonly Material[] _crowd = new Material[CrowdVariation.PhaseGroups];
         private readonly Material[] _led = new Material[LedBoardSchedule.PhaseGroups];
         private float _goalStart = -1000f;
-        private Texture2D _palette, _crowdTex, _ledTex, _haloTex;
+        private Texture2D _palette, _crowdTex, _ledTex, _haloTex, _beamTex, _flashTex, _flagsTex;
         private readonly List<Mesh> _meshes = new List<Mesh>();
         private uint _seed;
         private float _target, _excitement;
+        private Color _homeColor = new Color(0.75f, 0.1f, 0.15f), _awayColor = new Color(0.1f, 0.3f, 0.8f);
+        private string _homeName, _awayName;
+        private StadiumTimeOfDay _timeOfDay = StadiumTimeOfDay.Daylight;
+
+        private Renderer _conesRenderer;
+        private Mesh _flagsMesh;
+        private Vector3[] _flagBaseVerts, _flagWorkVerts;
+        private Vector3[] _flagOutDirs;
+        private float[] _flagPhases;
+        private ParticleSystem _flashPs;
+        private float _flashAccum;
+        private readonly List<Vector3> _flashSpots = new List<Vector3>(48);
+        private readonly List<Light> _pylonFillLights = new List<Light>(4);
 
         /// <summary>Builds the stadium under <paramref name="parent"/> for the given pitch and club colours.</summary>
         public static ProceduralStadium Build(Transform parent, PitchSpec pitch, Color home, Color away)
@@ -76,9 +89,68 @@ namespace OpenFifa.Gameplay
         /// <summary>Repaints crowd shirts, seats, fascias and LED panels for new club colours.</summary>
         public void SetTeamColours(Color home, Color away)
         {
+            _homeColor = home;
+            _awayColor = away;
             StadiumTextures.FillPalette(_palette, home, away);
             StadiumTextures.FillCrowd(_crowdTex, home, away, _seed);
-            StadiumTextures.FillLed(_ledTex, home, away);
+            StadiumTextures.FillLed(_ledTex, home, away, _homeName, _awayName);
+            if (_flagsTex != null) StadiumTextures.FillCrowdFlagsAtlas(_flagsTex, home, away);
+        }
+
+        /// <summary>Sets Home and Away club names shown on the perimeter and upper-tier LED ribbons.</summary>
+        public void SetClubNames(string homeName, string awayName)
+        {
+            if (_homeName == homeName && _awayName == awayName) return;
+            _homeName = homeName;
+            _awayName = awayName;
+            if (_ledTex != null) StadiumTextures.FillLed(_ledTex, _homeColor, _awayColor, _homeName, _awayName);
+        }
+
+        /// <summary>Adjusts stadium floodlights, halos, LED luminance, and volumetric light-cones for <paramref name="timeOfDay"/>.</summary>
+        public void SetTimeOfDay(StadiumTimeOfDay timeOfDay)
+        {
+            _timeOfDay = timeOfDay;
+            var preset = BroadcastLighting.GetPreset(timeOfDay);
+
+            // Lamps & Halos
+            float lampBoost = timeOfDay == StadiumTimeOfDay.Daylight ? 1.15f : (timeOfDay == StadiumTimeOfDay.Dusk ? 4.2f : 5.8f);
+            Color lampCol = timeOfDay == StadiumTimeOfDay.Night
+                ? new Color(0.92f, 0.96f, 1.0f) * lampBoost
+                : new Color(1.0f, 0.97f, 0.88f) * lampBoost;
+            if (_lamp != null) SetMap(_lamp, Texture2D.whiteTexture, lampCol);
+
+            float haloAlpha = timeOfDay == StadiumTimeOfDay.Daylight ? 0.16f : (timeOfDay == StadiumTimeOfDay.Dusk ? 0.78f : 1.0f);
+            if (_halo != null) SetMap(_halo, _haloTex, new Color(0.85f * haloAlpha, 0.86f * haloAlpha, 0.82f * haloAlpha, 1f));
+
+            // Volumetric floodlight light-cones
+            bool showCones = preset.VolumetricConeAlpha > 0.01f;
+            if (_conesRenderer != null)
+            {
+                _conesRenderer.enabled = showCones;
+                if (showCones && _coneMat != null)
+                {
+                    Color bc = preset.FloodlightBeamColor;
+                    float a = preset.VolumetricConeAlpha;
+                    SetMap(_coneMat, _beamTex, new Color(bc.r * a, bc.g * a, bc.b * a, a));
+                }
+            }
+
+            // Corner stadium fill lights (non-shadow-casting so shadow atlas budget stays clean)
+            for (int i = 0; i < _pylonFillLights.Count; i++)
+            {
+                var fl = _pylonFillLights[i];
+                if (fl == null) continue;
+                fl.enabled = preset.FloodlightStrength > 0.05f;
+                fl.intensity = preset.FloodlightStrength * (timeOfDay == StadiumTimeOfDay.Night ? 180f : 90f);
+                fl.color = timeOfDay == StadiumTimeOfDay.Night
+                    ? new Color(0.90f, 0.95f, 1.0f)
+                    : new Color(1.0f, 0.93f, 0.80f);
+            }
+
+            // LED brightness pops cleanly against Daylight, Dusk & Night stadium contrast
+            float ledBoost = timeOfDay == StadiumTimeOfDay.Daylight ? 1.40f : (timeOfDay == StadiumTimeOfDay.Dusk ? 1.65f : 1.95f);
+            for (int g = 0; g < _led.Length; g++)
+                if (_led[g] != null) SetMap(_led[g], _ledTex, new Color(ledBoost, ledBoost, ledBoost));
         }
 
         private void Update()
@@ -98,6 +170,67 @@ namespace OpenFifa.Gameplay
                 LedBoardSchedule.Offset(t, t - _goalStart, g, out float lu, out float lv);
                 SetOffset(_led[g], lu, lv);
             }
+            UpdateCrowdFlags(t);
+            UpdateFlashbulbs(t, Time.unscaledDeltaTime);
+        }
+
+        private void UpdateCrowdFlags(float t)
+        {
+            if (_flagsMesh == null || _flagBaseVerts == null || _flagWorkVerts == null) return;
+            float amp = Mathf.Lerp(0.14f, 0.42f, _excitement);
+            float speed = Mathf.Lerp(3.2f, 6.8f, _excitement);
+            int flagCount = _flagPhases.Length;
+            // Each flag has 4 base vertices (0: bottom-left, 1: bottom-right, 2: top-right, 3: top-left) x 2 faces = 8 verts
+            for (int f = 0; f < flagCount; f++)
+            {
+                int b = f * 8;
+                float ph = _flagPhases[f];
+                Vector3 outDir = _flagOutDirs[f];
+                float swayTop = Mathf.Sin(t * speed + ph) * amp;
+                float swayCorner = Mathf.Cos(t * (speed * 0.83f) + ph * 1.3f) * (amp * 0.7f);
+                float bob = Mathf.Abs(Mathf.Sin(t * (speed * 0.55f) + ph)) * (0.28f * _excitement);
+
+                for (int k = 0; k < 4; k++)
+                {
+                    Vector3 v = _flagBaseVerts[b + k];
+                    bool top = k == 2 || k == 3;
+                    bool right = k == 1 || k == 2;
+                    if (top) v += outDir * swayTop + Vector3.up * bob;
+                    if (right) v += outDir * swayCorner;
+                    if (!top && k == 1) v += Vector3.up * (bob * 0.5f);
+                    _flagWorkVerts[b + k] = v;
+                    _flagWorkVerts[b + 4 + k] = v;
+                }
+            }
+            _flagsMesh.vertices = _flagWorkVerts;
+        }
+
+        private void UpdateFlashbulbs(float t, float dt)
+        {
+            if (_flashPs == null || _flashSpots.Count == 0 || dt <= 0f) return;
+            bool goalActive = LedBoardSchedule.GoalActive(t - _goalStart);
+            float rate = goalActive ? 52f : (_excitement > 0.7f ? Mathf.Lerp(16f, 44f, (_excitement - 0.7f) / 0.3f) : 0f);
+            if (rate <= 0f) return;
+
+            _flashAccum += rate * dt;
+            int emitCount = Mathf.Min(12, Mathf.FloorToInt(_flashAccum));
+            if (emitCount <= 0) return;
+            _flashAccum -= emitCount;
+
+            for (int i = 0; i < emitCount; i++)
+            {
+                Vector3 baseSpot = _flashSpots[Random.Range(0, _flashSpots.Count)];
+                Vector3 pos = transform.TransformPoint(baseSpot + new Vector3(Random.Range(-1.8f, 1.8f), Random.Range(-0.8f, 1.4f), Random.Range(-1.8f, 1.8f)));
+                var ep = new ParticleSystem.EmitParams
+                {
+                    position = pos,
+                    velocity = Vector3.zero,
+                    startSize = Random.Range(0.55f, 1.15f),
+                    startLifetime = Random.Range(0.08f, 0.16f),
+                    startColor = new Color(0.95f, 0.98f, 1.0f, 1f),
+                };
+                _flashPs.Emit(ep, 1);
+            }
         }
 
         private static void SetOffset(Material m, float du, float dv)
@@ -111,7 +244,7 @@ namespace OpenFifa.Gameplay
         private void OnDestroy()
         {
             foreach (var m in _meshes) if (m != null) Destroy(m);
-            foreach (var o in new Object[] { _structure, _lamp, _halo, _palette, _crowdTex, _ledTex, _haloTex })
+            foreach (var o in new Object[] { _structure, _roofMat, _lamp, _halo, _coneMat, _flagMat, _flashMat, _palette, _crowdTex, _ledTex, _haloTex, _beamTex, _flashTex, _flagsTex })
                 if (o != null) Destroy(o);
             foreach (var m in _crowd) if (m != null) Destroy(m);
             foreach (var m in _led) if (m != null) Destroy(m);
@@ -134,16 +267,26 @@ namespace OpenFifa.Gameplay
             if (m.HasProperty(ColorId)) m.SetColor(ColorId, c);
         }
 
-        private static Material Lit(string name, Texture t, float smoothness)
+        private static Material Lit(string name, Texture t, float smoothness, float metallic = 0f, bool matte = true)
         {
             var m = new Material(LitShader()) { name = name };
             SetMap(m, t, Color.white);
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
-            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
-            if (m.HasProperty("_SpecularHighlights")) m.SetFloat("_SpecularHighlights", 0f);
-            if (m.HasProperty("_EnvironmentReflections")) m.SetFloat("_EnvironmentReflections", 0f);
-            m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
-            m.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (matte)
+            {
+                if (m.HasProperty("_SpecularHighlights")) m.SetFloat("_SpecularHighlights", 0f);
+                if (m.HasProperty("_EnvironmentReflections")) m.SetFloat("_EnvironmentReflections", 0f);
+                m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                m.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            }
+            else
+            {
+                if (m.HasProperty("_SpecularHighlights")) m.SetFloat("_SpecularHighlights", 1f);
+                if (m.HasProperty("_EnvironmentReflections")) m.SetFloat("_EnvironmentReflections", 1f);
+                m.DisableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                m.DisableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            }
             return m;
         }
 
@@ -157,7 +300,15 @@ namespace OpenFifa.Gameplay
         /// <summary>Additive glow (URP Unlit, transparent, One One, no z-write, double sided); alpha-blended on the Sprites fallback.</summary>
         private static Material Additive(string name, Texture t, Color c)
         {
-            var m = Unlit(name, t, c);
+            var template = Resources.Load<Material>("OpenFootball/ShaderKeep/KeepUnlitAdditive");
+            Material m;
+            if (template != null)
+            {
+                m = new Material(template) { name = name };
+                SetMap(m, t, c);
+                return m;
+            }
+            m = Unlit(name, t, c);
             if (m.HasProperty("_Surface"))
             {
                 m.SetFloat("_Surface", 1f);
@@ -177,7 +328,7 @@ namespace OpenFifa.Gameplay
 
         // ------------------------------------------------------------------ build
 
-        private StadiumMeshBuffer _misc, _roof, _lamps, _halos;
+        private StadiumMeshBuffer _misc, _roof, _lamps, _halos, _cones;
         private readonly List<StadiumMeshBuffer> _nearParts = new List<StadiumMeshBuffer>();
         private readonly List<string> _nearNames = new List<string>();
         private StadiumMeshBuffer[] _ledBufs;
@@ -190,13 +341,20 @@ namespace OpenFifa.Gameplay
             _crowdTex = StadiumTextures.NewCrowd();
             _ledTex = StadiumTextures.NewLed();
             _haloTex = StadiumTextures.NewHalo();
+            _beamTex = StadiumTextures.NewLightBeam();
+            _flashTex = StadiumTextures.NewFlash();
+            _flagsTex = StadiumTextures.NewCrowdFlagsAtlas();
             SetTeamColours(home, away);
 
-            _structure = Lit("Stadium Structure", _palette, 0.15f);
-            for (int g = 0; g < _crowd.Length; g++) _crowd[g] = Lit("Stadium Crowd " + g, _crowdTex, 0f);
-            for (int g = 0; g < _led.Length; g++) _led[g] = Unlit("Stadium LED " + g, _ledTex, new Color(1.25f, 1.25f, 1.25f));
+            _structure = Lit("Stadium Structure", _palette, 0.24f, metallic: 0.08f, matte: false);
+            _roofMat = Lit("Stadium Roof", _palette, 0.38f, metallic: 0.22f, matte: false);
+            for (int g = 0; g < _crowd.Length; g++) _crowd[g] = Lit("Stadium Crowd " + g, _crowdTex, 0f, matte: true);
+            for (int g = 0; g < _led.Length; g++) _led[g] = Unlit("Stadium LED " + g, _ledTex, new Color(1.40f, 1.40f, 1.40f));
             _lamp = Unlit("Stadium Lamps", Texture2D.whiteTexture, new Color(5f, 4.85f, 4.4f));
             _halo = Additive("Stadium Halo", _haloTex, new Color(0.85f, 0.82f, 0.75f, 1f));
+            _coneMat = Additive("Stadium Volumetric Cones", _beamTex, new Color(0.85f, 0.92f, 1f, 0.75f));
+            _flagMat = Lit("Stadium Crowd Flags", _flagsTex, 0.05f);
+            _flashMat = Additive("Stadium Crowd Flashes", _flashTex, Color.white);
 
             _misc = new StadiumMeshBuffer();
             _roof = new StadiumMeshBuffer();
@@ -204,6 +362,7 @@ namespace OpenFifa.Gameplay
             for (int g = 0; g < _ledBufs.Length; g++) _ledBufs[g] = new StadiumMeshBuffer();
             _lamps = new StadiumMeshBuffer();
             _halos = new StadiumMeshBuffer();
+            _cones = new StadiumMeshBuffer();
 
             for (int s = 0; s < 4; s++) BuildStand((StandSide)s);
             BuildCorners();
@@ -211,8 +370,10 @@ namespace OpenFifa.Gameplay
             BuildNearSideFurniture();
             BuildPylons();
             BuildApron();
+            BuildCrowdFlags();
+            BuildFlashbulbs();
 
-            Emit("Roofs", ShadowCastingMode.Off, true, (_roof, _structure));
+            Emit("Roofs", ShadowCastingMode.Off, true, (_roof, _roofMat));
             Emit("Stadium Misc", ShadowCastingMode.Off, true, (_misc, _structure));
             for (int i = 0; i < _nearParts.Count; i++)
             {
@@ -224,6 +385,14 @@ namespace OpenFifa.Gameplay
             Emit("LED Boards", ShadowCastingMode.Off, false, ledParts);
             Emit("Lamps", ShadowCastingMode.Off, false, (_lamps, _lamp));
             Emit("Light Halos", ShadowCastingMode.Off, false, (_halos, _halo));
+
+            var conesGo = Emit("FloodlightCones", ShadowCastingMode.Off, false, (_cones, _coneMat));
+            if (conesGo != null)
+            {
+                _conesRenderer = conesGo.GetComponent<Renderer>();
+                _conesRenderer.enabled = false;
+            }
+            SetTimeOfDay(StadiumTimeOfDay.Daylight);
         }
 
         private GameObject Emit(string name, ShadowCastingMode shadows, bool receive, params (StadiumMeshBuffer buf, Material mat)[] parts)
@@ -726,7 +895,190 @@ namespace OpenFifa.Gameplay
                     _lamps.Quad(F(x0, y0, -0.02f), F(x1, y0, -0.02f), F(x1, y1, -0.02f), F(x0, y1, -0.02f), face, Vector2.zero);
                 }
                 Halo(head + face * 0.6f, face, side, 22f);
+                BuildVolumetricCone(head + face * 0.6f, face, side, up);
+
+                // Non-shadow-casting floodlight SpotLight for real specular sheen on wet turf & dusk/night players
+                var flGo = new GameObject($"FloodlightSpot_{sx}_{sz}");
+                flGo.transform.SetParent(transform, false);
+                flGo.transform.position = head + face * 1.2f;
+                flGo.transform.rotation = Quaternion.LookRotation(face, up);
+                var fl = flGo.AddComponent<Light>();
+                fl.type = LightType.Spot;
+                fl.range = 160f;
+                fl.spotAngle = 82f;
+                fl.innerSpotAngle = 38f;
+                fl.shadows = LightShadows.None;
+                fl.enabled = false;
+                _pylonFillLights.Add(fl);
             }
+        }
+
+        private void BuildVolumetricCone(Vector3 origin, Vector3 dir, Vector3 side, Vector3 up)
+        {
+            const float length = 62f;
+            const float nearHalf = 4.2f;
+            const float farHalf = 22.0f;
+            Vector3 end = origin + dir * length;
+
+            // 3 intersecting soft-faded light fan sheets around the cone axis -> reads softly from any angle
+            float[] angles = { 0f, 60f, 120f };
+            for (int i = 0; i < angles.Length; i++)
+            {
+                float rad = angles[i] * Mathf.Deg2Rad;
+                Vector3 axis = (side * Mathf.Cos(rad) + up * Mathf.Sin(rad)).normalized;
+                Vector3 n = Vector3.Cross(dir, axis).normalized;
+                Vector3 a0 = origin - axis * nearHalf;
+                Vector3 a1 = origin + axis * nearHalf;
+                Vector3 b1 = end + axis * farHalf;
+                Vector3 b0 = end - axis * farHalf;
+                _cones.Quad(a0, a1, b1, b0, n,
+                    new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f));
+            }
+        }
+
+        private void BuildCrowdFlags()
+        {
+            var flagEntries = new List<(Vector3 pos, Vector3 right, Vector3 outward, bool home, float phase)>();
+            // Place waving supporter flags along HomeEnd, AwayEnd, and Far stands (never Near stand so camera sightline stays clear)
+            AddStandFlags(flagEntries, StandSide.HomeEnd, true, 6);
+            AddStandFlags(flagEntries, StandSide.AwayEnd, false, 6);
+            AddStandFlags(flagEntries, StandSide.Far, true, 6);
+
+            int n = flagEntries.Count;
+            _flagBaseVerts = new Vector3[n * 8];
+            _flagWorkVerts = new Vector3[n * 8];
+            _flagOutDirs = new Vector3[n];
+            _flagPhases = new float[n];
+
+            var normals = new Vector3[n * 8];
+            var uvs = new Vector2[n * 8];
+            var tris = new int[n * 12];
+
+            for (int i = 0; i < n; i++)
+            {
+                var e = flagEntries[i];
+                _flagOutDirs[i] = -e.outward;
+                _flagPhases[i] = e.phase;
+
+                float w = 1.65f, h = 1.15f;
+                Vector3 bl = e.pos - e.right * (w * 0.5f);
+                Vector3 br = e.pos + e.right * (w * 0.5f);
+                Vector3 tr = br + Vector3.up * h - e.outward * 0.12f;
+                Vector3 tl = bl + Vector3.up * h - e.outward * 0.12f;
+
+                int cell = (e.home ? 0 : 1) + ((i & 1) == 0 ? 0 : 2);
+                float u0 = (cell % 2) * 0.5f + 0.02f, u1 = (cell % 2) * 0.5f + 0.48f;
+                float v0 = (cell / 2) * 0.5f + 0.02f, v1 = (cell / 2) * 0.5f + 0.48f;
+
+                int b = i * 8;
+                _flagBaseVerts[b + 0] = _flagBaseVerts[b + 4] = bl;
+                _flagBaseVerts[b + 1] = _flagBaseVerts[b + 5] = br;
+                _flagBaseVerts[b + 2] = _flagBaseVerts[b + 6] = tr;
+                _flagBaseVerts[b + 3] = _flagBaseVerts[b + 7] = tl;
+
+                Vector3 nf = -e.outward;
+                for (int k = 0; k < 4; k++) normals[b + k] = nf;
+                for (int k = 0; k < 4; k++) normals[b + 4 + k] = -nf;
+
+                uvs[b + 0] = uvs[b + 4] = new Vector2(u0, v0);
+                uvs[b + 1] = uvs[b + 5] = new Vector2(u1, v0);
+                uvs[b + 2] = uvs[b + 6] = new Vector2(u1, v1);
+                uvs[b + 3] = uvs[b + 7] = new Vector2(u0, v1);
+
+                int t = i * 12;
+                tris[t + 0] = b + 0; tris[t + 1] = b + 1; tris[t + 2] = b + 2;
+                tris[t + 3] = b + 0; tris[t + 4] = b + 2; tris[t + 5] = b + 3;
+                tris[t + 6] = b + 4; tris[t + 7] = b + 6; tris[t + 8] = b + 5;
+                tris[t + 9] = b + 4; tris[t + 10] = b + 7; tris[t + 11] = b + 6;
+            }
+
+            System.Array.Copy(_flagBaseVerts, _flagWorkVerts, _flagBaseVerts.Length);
+            _flagsMesh = new Mesh
+            {
+                name = "CrowdFlags",
+                vertices = _flagWorkVerts,
+                normals = normals,
+                uv = uvs,
+                triangles = tris,
+            };
+            _flagsMesh.bounds = new Bounds(new Vector3(0f, 12f, 0f), new Vector3(160f, 40f, 200f));
+            _meshes.Add(_flagsMesh);
+
+            var go = new GameObject("Crowd Flags");
+            go.transform.SetParent(transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = _flagsMesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = _flagMat;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = true;
+            TriangleCount += tris.Length / 3;
+            DrawCalls += 1;
+        }
+
+        private void AddStandFlags(List<(Vector3 pos, Vector3 right, Vector3 outward, bool home, float phase)> list,
+            StandSide side, bool defaultHome, int count)
+        {
+            var prof = Layout.Profile(side);
+            float halfE = Layout.HalfExtent(side) * 0.8f;
+            Vector3 outward = Out(side);
+            Vector3 along = Alg(side);
+            for (int i = 0; i < count; i++)
+            {
+                float frac = count > 1 ? (i / (float)(count - 1)) * 2f - 1f : 0f;
+                float a = frac * halfE;
+                bool upper = (i & 1) == 1;
+                var tier = upper ? prof.Upper : prof.Lower;
+                int row = upper ? Mathf.Clamp(3, 0, tier.Rows - 1) : Mathf.Clamp(5, 0, tier.Rows - 1);
+                float d = tier.RowFront(row) + 0.35f;
+                float h = tier.TreadHeight(row) + 0.9f;
+                bool isHome = side == StandSide.Far ? (i < count / 2) : defaultHome;
+                list.Add((W(side, d, a, h), along, outward, isHome, (int)side * 1.9f + i * 1.13f));
+            }
+        }
+
+        private void BuildFlashbulbs()
+        {
+            _flashSpots.Clear();
+            foreach (var side in new[] { StandSide.Far, StandSide.HomeEnd, StandSide.AwayEnd })
+            {
+                var prof = Layout.Profile(side);
+                float halfE = Layout.HalfExtent(side) * 0.85f;
+                for (int tierIdx = 0; tierIdx < 2; tierIdx++)
+                {
+                    var tier = tierIdx == 0 ? prof.Lower : prof.Upper;
+                    int row = Mathf.Clamp(tier.Rows / 2, 0, tier.Rows - 1);
+                    for (int k = 0; k < 7; k++)
+                    {
+                        float a = Mathf.Lerp(-halfE, halfE, k / 6f);
+                        _flashSpots.Add(W(side, tier.RowFront(row) + 0.2f, a, tier.TreadHeight(row) + 1.15f));
+                    }
+                }
+            }
+
+            var go = new GameObject("CrowdFlashes");
+            go.transform.SetParent(transform, false);
+            _flashPs = go.AddComponent<ParticleSystem>();
+            var main = _flashPs.main;
+            main.playOnAwake = false;
+            main.loop = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 120;
+            main.startSpeed = 0f;
+            var emission = _flashPs.emission;
+            emission.enabled = false;
+            var colLife = _flashPs.colorOverLifetime;
+            colLife.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(new Color(0.8f, 0.92f, 1f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.2f), new GradientAlphaKey(0f, 1f) }
+            );
+            colLife.color = grad;
+            var psr = _flashPs.GetComponent<ParticleSystemRenderer>();
+            psr.sharedMaterial = _flashMat;
+            psr.renderMode = ParticleSystemRenderMode.Billboard;
+            psr.shadowCastingMode = ShadowCastingMode.Off;
+            psr.receiveShadows = false;
         }
 
         private void BuildApron()

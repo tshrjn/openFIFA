@@ -22,6 +22,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
     /// </summary>
     public sealed class SinglePlayerInput : IHumanInputSource
     {
+        public const string PresetPrefKey = "controls.preset";
+
         public readonly ControlSettings Settings;
         public readonly GamepadControlResolver Gamepad;
         public readonly TouchControlScheme Touch;
@@ -32,6 +34,18 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private readonly GamepadEdgeQueue _padQueue = new GamepadEdgeQueue();
         private InputDevice _padDevice;
         private int _padFrame = -1;
+        private string _lastPrefsPreset = "Classic";
+        private ControlVec2 _pendingKeyboardFlick;
+
+        /// <summary>Current gamepad/keyboard control preset (Classic or Alternate).</summary>
+        public ControlPreset Preset
+        {
+            get => Gamepad.Preset;
+            set => Gamepad.Preset = value ?? ControlPreset.Classic();
+        }
+
+        /// <summary>Edge queue used to preserve fast button taps (such as Timed Finishing) between render and sim ticks.</summary>
+        public GamepadEdgeQueue EdgeQueue => _padQueue;
 
         /// <summary>True when the last read used touch (no gamepad connected).</summary>
         public bool UsingTouch { get; private set; }
@@ -43,7 +57,54 @@ namespace OpenFifa.Gameplay.SinglePlayer
         {
             Settings = new ControlSettings { AssistLevel = assistLevel };
             Gamepad = new GamepadControlResolver(ControlPreset.Classic(), Settings);
+            ReloadPresetFromPrefs();
             Touch = new TouchControlScheme(TouchLayout.ForAspect(Screen.height > 0 ? Screen.width / (float)Screen.height : 4f / 3f), Settings);
+        }
+
+        /// <summary>Switches between Classic and Alternate presets and persists to PlayerPrefs ("controls.preset").</summary>
+        public void SetPreset(string presetName)
+        {
+            bool alternate = string.Equals(presetName, "Alternate", System.StringComparison.OrdinalIgnoreCase);
+            Gamepad.Preset = alternate ? ControlPreset.Alternate() : ControlPreset.Classic();
+            _lastPrefsPreset = Gamepad.Preset.Name;
+            try
+            {
+                PlayerPrefs.SetString(PresetPrefKey, _lastPrefsPreset);
+            }
+            catch (System.Exception) { }
+        }
+
+        /// <summary>Loads the preset from PlayerPrefs ("controls.preset") and applies it.</summary>
+        public void ReloadPresetFromPrefs()
+        {
+            try
+            {
+                string saved = PlayerPrefs.GetString(PresetPrefKey, "Classic");
+                _lastPrefsPreset = string.IsNullOrEmpty(saved) ? "Classic" : saved;
+                bool alternate = string.Equals(_lastPrefsPreset, "Alternate", System.StringComparison.OrdinalIgnoreCase);
+                Gamepad.Preset = alternate ? ControlPreset.Alternate() : ControlPreset.Classic();
+            }
+            catch (System.Exception)
+            {
+                _lastPrefsPreset = "Classic";
+                Gamepad.Preset = ControlPreset.Classic();
+            }
+        }
+
+        private void SyncPresetIfPrefsChanged()
+        {
+            try
+            {
+                string saved = PlayerPrefs.GetString(PresetPrefKey, "Classic");
+                if (string.IsNullOrEmpty(saved)) saved = "Classic";
+                if (!string.Equals(saved, _lastPrefsPreset, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    _lastPrefsPreset = saved;
+                    bool alternate = string.Equals(saved, "Alternate", System.StringComparison.OrdinalIgnoreCase);
+                    Gamepad.Preset = alternate ? ControlPreset.Alternate() : ControlPreset.Classic();
+                }
+            }
+            catch (System.Exception) { }
         }
 
         /// <summary>True when a gamepad is connected; the touch overlay is hidden then.</summary>
@@ -60,6 +121,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// </summary>
         public void PollFrame(bool simAdvancing)
         {
+            SyncPresetIfPrefsChanged();
             PollButtons(simAdvancing);
             if (!TouchPath)
             {
@@ -74,6 +136,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         public ControlIntent Read(SinglePlayerMatchSession session, HumanSlot slot, in ControlContext ctx)
         {
+            SyncPresetIfPrefsChanged();
             LastContext = ctx;
             ControlIntent intent;
             var pad = UnityEngine.InputSystem.Gamepad.current;
@@ -95,7 +158,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 // Desktop without a pad: keyboard mapped to a virtual gamepad. Touch overlay is still shown for mouse testing.
                 UsingTouch = Touchscreen.current != null;
                 if (_padFrame != Time.frameCount) PollButtons(true);
-                intent = Gamepad.Tick(_padQueue.Drain(), ctx);
+                GamepadFrame drained = _padQueue.Drain();
+                if (drained.RightStick.SqrMagnitude < 0.01f && _pendingKeyboardFlick.SqrMagnitude > 0.01f)
+                    drained.RightStick = _pendingKeyboardFlick;
+                _pendingKeyboardFlick = default;
+                intent = Gamepad.Tick(drained, ctx);
             }
             Last = intent;
             return intent;
@@ -110,7 +177,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
             // Once per frame: pushing the same wasPressedThisFrame twice would deliver the press twice.
             if (_padFrame == Time.frameCount)
             {
-                if (!simAdvancing) _padQueue.DiscardEdges();
+                if (!simAdvancing)
+                {
+                    _padQueue.DiscardEdges();
+                    _pendingKeyboardFlick = default;
+                }
                 return;
             }
             _padFrame = Time.frameCount;
@@ -119,6 +190,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (!ReferenceEquals(device, _padDevice))
             {
                 _padQueue.Reset();
+                _pendingKeyboardFlick = default;
                 _padDevice = device;
             }
             if (device == null) return;
@@ -127,7 +199,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 ? ReadGamepad(pad, out pressed, out released)
                 : ReadKeyboard(Keyboard.current, out pressed, out released);
             _padQueue.PushFrame(state, pressed, released);
-            if (!simAdvancing) _padQueue.DiscardEdges();
+            if (pad == null && state.RightStick.SqrMagnitude > 0.01f)
+                _pendingKeyboardFlick = state.RightStick;
+            if (!simAdvancing)
+            {
+                _padQueue.DiscardEdges();
+                _pendingKeyboardFlick = default;
+            }
         }
 
         private static void Edge(ButtonControl c, GamepadButton bit, ref GamepadButton pressed, ref GamepadButton released)
@@ -172,9 +250,24 @@ namespace OpenFifa.Gameplay.SinglePlayer
             Edge(kb.qKey, GamepadButton.LeftShoulder, ref pressed, ref released);
             Edge(kb.zKey, GamepadButton.RightShoulder, ref pressed, ref released);
             Edge(kb.escapeKey, GamepadButton.Start, ref pressed, ref released);
+            Edge(kb.tabKey, GamepadButton.Select, ref pressed, ref released);
+            Edge(kb.upArrowKey, GamepadButton.DpadUp, ref pressed, ref released);
+            Edge(kb.downArrowKey, GamepadButton.DpadDown, ref pressed, ref released);
+            Edge(kb.leftArrowKey, GamepadButton.DpadLeft, ref pressed, ref released);
+            Edge(kb.rightArrowKey, GamepadButton.DpadRight, ref pressed, ref released);
             Edge(kb.cKey, GamepadButton.LeftTrigger, ref pressed, ref released);
             Edge(kb.leftShiftKey, GamepadButton.RightTrigger, ref pressed, ref released);
-            return ReadKeyboard(kb);
+            GamepadFrame frame = ReadKeyboard(kb);
+            // If I/J/K/L was tapped and released within a single render frame, still emit the flick vector.
+            if (frame.RightStick.SqrMagnitude < 0.01f)
+            {
+                float frx = (kb.lKey.wasPressedThisFrame ? 1f : 0f) - (kb.jKey.wasPressedThisFrame ? 1f : 0f);
+                float fry = (kb.iKey.wasPressedThisFrame ? 1f : 0f) - (kb.kKey.wasPressedThisFrame ? 1f : 0f);
+                var flick = new ControlVec2(frx, fry);
+                if (flick.SqrMagnitude > 1f) flick = flick.Normalized;
+                frame.RightStick = flick;
+            }
+            return frame;
         }
 
         public static GamepadFrame ReadGamepad(UnityEngine.InputSystem.Gamepad pad)
@@ -203,7 +296,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             };
         }
 
-        /// <summary>WASD move, Shift sprint, Space pass, F shoot, R through, E lob/cross, Q switch, C jockey/shield, Tab tactics.</summary>
+        /// <summary>WASD move, IJKL right-stick skills, Arrows tactics, Shift sprint, Space pass, F shoot, R through/GK rush, E lob/cross, Q/Z shoulders, C jockey/shield.</summary>
         public static GamepadFrame ReadKeyboard(Keyboard kb)
         {
             if (kb == null) return default;
@@ -211,6 +304,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
             float y = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f);
             var stick = new ControlVec2(x, y);
             if (stick.SqrMagnitude > 1f) stick = stick.Normalized;
+            float rx = (kb.lKey.isPressed ? 1f : 0f) - (kb.jKey.isPressed ? 1f : 0f);
+            float ry = (kb.iKey.isPressed ? 1f : 0f) - (kb.kKey.isPressed ? 1f : 0f);
+            var rightStick = new ControlVec2(rx, ry);
+            if (rightStick.SqrMagnitude > 1f) rightStick = rightStick.Normalized;
             GamepadButton b = GamepadButton.None;
             if (kb.spaceKey.isPressed) b |= GamepadButton.South;
             if (kb.fKey.isPressed) b |= GamepadButton.East;
@@ -219,7 +316,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (kb.qKey.isPressed) b |= GamepadButton.LeftShoulder;
             if (kb.zKey.isPressed) b |= GamepadButton.RightShoulder;
             if (kb.escapeKey.isPressed) b |= GamepadButton.Start;
-            return new GamepadFrame(b, stick)
+            if (kb.tabKey.isPressed) b |= GamepadButton.Select;
+            if (kb.upArrowKey.isPressed) b |= GamepadButton.DpadUp;
+            if (kb.downArrowKey.isPressed) b |= GamepadButton.DpadDown;
+            if (kb.leftArrowKey.isPressed) b |= GamepadButton.DpadLeft;
+            if (kb.rightArrowKey.isPressed) b |= GamepadButton.DpadRight;
+            return new GamepadFrame(b, stick, rightStick)
             {
                 LeftTrigger = kb.cKey.isPressed ? 1f : 0f,
                 RightTrigger = kb.leftShiftKey.isPressed ? 1f : 0f,

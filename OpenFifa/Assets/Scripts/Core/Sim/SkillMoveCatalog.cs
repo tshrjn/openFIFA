@@ -31,9 +31,12 @@ namespace OpenFifa.Core
         public readonly float TackleEvasion;
         /// <summary>How convincing the fake is (scales the defender's bite chance logit).</summary>
         public readonly float FakeStrength;
+        /// <summary>Vertical velocity (m/s) on release for aerial flicks (e.g. Rainbow Flick).</summary>
+        public readonly float ReleaseLift;
 
         public SkillMoveProfile(int stars, float duration, float fakeAt, float exitDeg, float turnStart, float setupSpeed,
-            float exitSpeed, float spin, bool keepFacing, float ballLead, float push, float evasion, float fake)
+            float exitSpeed, float spin, bool keepFacing, float ballLead, float push, float evasion, float fake,
+            float releaseLift = 0f)
         {
             RequiredStars = stars;
             Duration = duration;
@@ -48,6 +51,7 @@ namespace OpenFifa.Core
             ReleasePush = push;
             TackleEvasion = evasion;
             FakeStrength = fake;
+            ReleaseLift = releaseLift;
         }
 
         public bool HasFake => FakeAt >= 0f;
@@ -71,6 +75,11 @@ namespace OpenFifa.Core
         private static readonly SkillMoveProfile HeelChopP = new SkillMoveProfile(3, 0.45f, 0.25f, 120f, 0.40f, 0.30f, 0.70f, 0f, false, 0.55f, 1.5f, 0.1f, 1.1f);
         private static readonly SkillMoveProfile RouletteP = new SkillMoveProfile(4, 0.70f, 0.35f, 80f, 0.30f, 0.40f, 0.60f, 1f, false, 0.50f, 1.4f, 0.6f, 0.8f);
         private static readonly SkillMoveProfile FakeShotP = new SkillMoveProfile(2, 0.50f, 0.35f, 70f, 0.55f, 0.25f, 0.70f, 0f, false, 0.60f, 1.6f, -0.1f, 1.4f);
+        private static readonly SkillMoveProfile LaCroquetaP = new SkillMoveProfile(4, 0.45f, 0.25f, 45f, 0.20f, 0.45f, 0.82f, 0f, true, 0.55f, 1.6f, 0.55f, 1.1f);
+        private static readonly SkillMoveProfile ElasticoP = new SkillMoveProfile(5, 0.50f, 0.35f, 65f, 0.50f, 0.45f, 0.88f, 0f, false, 0.65f, 1.9f, 0.45f, 1.6f);
+        private static readonly SkillMoveProfile BerbaSpinP = new SkillMoveProfile(4, 0.62f, 0.32f, 90f, 0.35f, 0.30f, 0.75f, 1f, false, 0.55f, 1.5f, 0.55f, 1.0f);
+        private static readonly SkillMoveProfile HeelToHeelP = new SkillMoveProfile(3, 0.42f, 0.25f, 30f, 0.35f, 0.50f, 0.92f, 0f, false, 0.80f, 2.2f, 0.25f, 0.9f);
+        private static readonly SkillMoveProfile RainbowFlickP = new SkillMoveProfile(5, 0.58f, 0.30f, 30f, 0.35f, 0.40f, 0.85f, 0f, false, 0.65f, 1.8f, 0.80f, 1.0f, 4.2f);
 
         public static SkillMoveProfile Get(SkillMoveKind kind)
         {
@@ -83,6 +92,11 @@ namespace OpenFifa.Core
                 case SkillMoveKind.HeelChop: return HeelChopP;
                 case SkillMoveKind.Roulette: return RouletteP;
                 case SkillMoveKind.FakeShot: return FakeShotP;
+                case SkillMoveKind.LaCroqueta: return LaCroquetaP;
+                case SkillMoveKind.Elastico: return ElasticoP;
+                case SkillMoveKind.BerbaSpin: return BerbaSpinP;
+                case SkillMoveKind.HeelToHeel: return HeelToHeelP;
+                case SkillMoveKind.RainbowFlick: return RainbowFlickP;
                 default: return None;
             }
         }
@@ -92,7 +106,8 @@ namespace OpenFifa.Core
         /// <summary>
         /// The move a player with <paramref name="stars"/> skill stars actually performs when he asks for
         /// <paramref name="kind"/>: the move itself if he has the stars, else the nearest simpler move of the same
-        /// family (roulette -> ball roll, heel chop -> drag back, everything -> body feint).
+        /// family (roulette/la croqueta -> ball roll, heel chop/berba spin -> drag back, elastico -> la croqueta -> stepover,
+        /// rainbow flick -> heel chop, everything -> body feint).
         /// </summary>
         public static SkillMoveKind Gate(SkillMoveKind kind, int stars)
         {
@@ -102,8 +117,18 @@ namespace OpenFifa.Core
             {
                 switch (kind)
                 {
-                    case SkillMoveKind.Roulette: kind = SkillMoveKind.BallRoll; break;
-                    case SkillMoveKind.HeelChop: kind = SkillMoveKind.DragBack; break;
+                    case SkillMoveKind.Roulette:
+                    case SkillMoveKind.LaCroqueta:
+                        kind = SkillMoveKind.BallRoll; break;
+                    case SkillMoveKind.BerbaSpin:
+                    case SkillMoveKind.RainbowFlick:
+                        kind = SkillMoveKind.HeelChop; break;
+                    case SkillMoveKind.Elastico:
+                        kind = SkillMoveKind.LaCroqueta; break;
+                    case SkillMoveKind.HeelToHeel:
+                        kind = SkillMoveKind.Stepover; break;
+                    case SkillMoveKind.HeelChop:
+                        kind = SkillMoveKind.DragBack; break;
                     default: kind = SkillMoveKind.BodyFeint; break;
                 }
             }
@@ -114,17 +139,26 @@ namespace OpenFifa.Core
         /// <summary>
         /// Right-stick flick to move, relative to the carrier's facing. <paramref name="relativeDeg"/> is the flick
         /// direction minus the facing (positive = to his right):
-        /// forward = stepover, forward diagonal = body feint, side = ball roll (roulette while sprinting),
-        /// back diagonal = heel chop, straight back = drag back. The result is not gated yet (see <see cref="Gate"/>).
+        /// forward = stepover (heel-to-heel while sprinting), forward diagonal = body feint (elastico while sprinting),
+        /// side = ball roll (roulette while sprinting, la croqueta while agile-strafing),
+        /// back diagonal = heel chop (berba spin while sprinting), straight back = drag back (rainbow flick while sprinting).
+        /// The result is not gated yet (see <see cref="Gate"/>).
         /// </summary>
-        public static SkillMoveKind FromFlick(float relativeDeg, bool sprint)
+        public static SkillMoveKind FromFlick(float relativeDeg, bool sprint) =>
+            FromFlick(relativeDeg, sprint, false);
+
+        public static SkillMoveKind FromFlick(float relativeDeg, bool sprint, bool agileStrafe)
         {
             float a = SimMath.Abs(relativeDeg);
-            if (a <= 22.5f) return SkillMoveKind.Stepover;
-            if (a <= 67.5f) return SkillMoveKind.BodyFeint;
-            if (a <= 112.5f) return sprint ? SkillMoveKind.Roulette : SkillMoveKind.BallRoll;
-            if (a <= 157.5f) return SkillMoveKind.HeelChop;
-            return SkillMoveKind.DragBack;
+            if (a <= 22.5f) return sprint ? SkillMoveKind.HeelToHeel : SkillMoveKind.Stepover;
+            if (a <= 67.5f) return sprint ? SkillMoveKind.Elastico : SkillMoveKind.BodyFeint;
+            if (a <= 112.5f)
+            {
+                if (agileStrafe) return SkillMoveKind.LaCroqueta;
+                return sprint ? SkillMoveKind.Roulette : SkillMoveKind.BallRoll;
+            }
+            if (a <= 157.5f) return sprint ? SkillMoveKind.BerbaSpin : SkillMoveKind.HeelChop;
+            return sprint ? SkillMoveKind.RainbowFlick : SkillMoveKind.DragBack;
         }
     }
 }

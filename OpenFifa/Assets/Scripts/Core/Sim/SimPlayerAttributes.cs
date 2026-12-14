@@ -61,13 +61,17 @@ namespace OpenFifa.Core
         public SimAccelerationType AccelerationType => AccelerationTypeOverride ?? DeriveAccelerationType();
 
         /// <summary>
-        /// FC 26-style derivation (approximate, from public descriptions): short, agile players with high
-        /// acceleration are Explosive; tall, strong players are Lengthy; everyone else is Controlled.
+        /// 7-tier AcceleRATE derivation from acceleration, agility-vs-strength spread, and height.
         /// </summary>
         public SimAccelerationType DeriveAccelerationType()
         {
-            if (Acceleration >= 80 && Agility - Strength >= 20 && Height <= 1.82f) return SimAccelerationType.Explosive;
-            if (Acceleration >= 55 && Strength - Agility >= 4 && Height >= 1.83f) return SimAccelerationType.Lengthy;
+            int diff = Agility - Strength;
+            if (Acceleration >= 80 && diff >= 20 && Height <= 1.82f) return SimAccelerationType.Explosive;
+            if (Acceleration >= 75 && diff >= 12 && Height <= 1.85f) return SimAccelerationType.MostlyExplosive;
+            if (Acceleration >= 68 && diff >= 4 && Height <= 1.88f) return SimAccelerationType.ControlledExplosive;
+            if (Acceleration >= 55 && -diff >= 14 && Height >= 1.85f) return SimAccelerationType.Lengthy;
+            if (Acceleration >= 55 && -diff >= 8 && Height >= 1.83f) return SimAccelerationType.MostlyLengthy;
+            if (Acceleration >= 50 && -diff >= 4 && Height >= 1.81f) return SimAccelerationType.ControlledLengthy;
             return SimAccelerationType.Controlled;
         }
 

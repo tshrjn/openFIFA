@@ -155,9 +155,15 @@ namespace OpenFifa.Core
                 speed[n] = cfg.MaxSpeed;
                 dist[n] = 0f;
                 n++;
+                BallSimConfig buildCfg = cfg;
+                if (cfg.WindVelocity.SqrMagnitude > 0f)
+                {
+                    buildCfg = cfg.Clone();
+                    buildCfg.WindVelocity = SimVec3.Zero;
+                }
                 while (n < cap)
                 {
-                    BallIntegrator.Step(ref ball, cfg, FreeFlight, DefaultDt);
+                    BallIntegrator.Step(ref ball, buildCfg, FreeFlight, DefaultDt);
                     speed[n] = ball.Velocity.Flat.Magnitude;
                     dist[n] = ball.Position.Z;
                     n++;

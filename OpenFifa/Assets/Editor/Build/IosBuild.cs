@@ -25,6 +25,8 @@ namespace OpenFifa.Editor
     ///   -ipadMarketingVersion 0.1.0   [IPAD_MARKETING_VERSION] CFBundleShortVersionString; default: PlayerSettings
     ///   -ipadBundleId com.x.y         [IPAD_BUNDLE_ID]     default com.tshrjn.openfootball (ios-factory convention)
     ///   -appleTeamId ABCDE12345       [APPLE_TEAM_ID]      written as DEVELOPMENT_TEAM; may also be passed to xcodebuild
+    ///   -ipadRosterPacks include      [IPAD_ROSTER_PACKS]  "exclude" removes StreamingAssets/Rosters/Packs from the export,
+    ///                                                      so the app ships only the fictional league (opd) and defaults to it
     /// An option given with an empty value (e.g. an unquoted empty CI variable) falls back to its env var / default
     /// and never consumes the option after it.
     /// Device exports go to &lt;outDir&gt;/device, simulator exports to &lt;outDir&gt;/simulator.
@@ -42,6 +44,9 @@ namespace OpenFifa.Editor
 
         /// <summary>Settings captured by <see cref="Run"/>; restored exactly once, by the finally or by <see cref="Fail"/>.</summary>
         private static IosSettingsSnapshot s_pendingRestore;
+
+        /// <summary>True when this run strips the league packs from each export (-ipadRosterPacks exclude).</summary>
+        private static bool s_excludeRosterPacks;
 
         [MenuItem("OpenFootball/Build/iPad (Device Xcode project)")]
         public static void ExportDevice() => Run(new[] { IosExportKind.Device });
@@ -91,6 +96,11 @@ namespace OpenFifa.Editor
             }
             var marketingVersion = Option("ipadMarketingVersion", "IPAD_MARKETING_VERSION", "");
             var teamId = Option("appleTeamId", "APPLE_TEAM_ID", "");
+            var rosterPacks = Option("ipadRosterPacks", "IPAD_ROSTER_PACKS", "include");
+            if (!RosterPackExport.TryParseExclude(rosterPacks, out s_excludeRosterPacks))
+            {
+                Fail($"-ipadRosterPacks '{rosterPacks}' must be include or exclude");
+            }
 
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS &&
                 !EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS))
@@ -203,7 +213,19 @@ namespace OpenFifa.Editor
             var summary = report.summary;
             Debug.Log($"[IosBuild] {ctx.Kind}: {summary.result}, {summary.totalErrors} errors, " +
                       $"{summary.totalWarnings} warnings, {summary.totalTime}");
-            return summary.result == BuildResult.Succeeded;
+            if (summary.result != BuildResult.Succeeded) return false;
+            if (s_excludeRosterPacks)
+            {
+                var streamingAssets = Path.Combine(ctx.OutputPath, RosterPackExport.IosRawDataDir);
+                var removed = RosterPackExport.StripPacks(streamingAssets, out var error);
+                if (removed < 0)
+                {
+                    Debug.LogError("[IosBuild] " + error);
+                    return false;
+                }
+                Debug.Log($"[IosBuild] {ctx.Kind}: removed {removed} league pack(s); the app ships only the fictional league");
+            }
+            return true;
         }
 
         private static string Option(string arg, string env, string fallback)

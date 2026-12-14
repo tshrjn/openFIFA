@@ -37,6 +37,14 @@ namespace OpenFifa.Core
         /// <summary>Build-up: the ball is won back in the attacking third. Player = the winner.</summary>
         PressWon,
         /// <summary>Build-up: one side has kept the ball for a long spell (see SimCommentaryAdapter.PossessionSpellSeconds).</summary>
-        PossessionSpell
+        PossessionSpell,
+        /// <summary>Carrier pulls off a skilful dribble move (MatchEventType.SkillMove).</summary>
+        SkillMove,
+        /// <summary>Thunderous strike on goal (Shot speed >= 25 m/s).</summary>
+        PowerShot,
+        /// <summary>Tactical mentality or formation adjustment during play.</summary>
+        TacticShift,
+        /// <summary>Pre-match stadium broadcast introduction before kick-off.</summary>
+        PreMatchIntro
     }
 }

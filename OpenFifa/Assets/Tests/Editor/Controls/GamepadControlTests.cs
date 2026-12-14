@@ -38,14 +38,14 @@ namespace OpenFifa.Tests.Editor
         }
 
         [Test]
-        public void Classic_ShotModifiers_ResolveChipFinesseAndDriven()
+        public void Classic_ShotModifiers_ResolveChipFinesseAndPowerShot()
         {
             var r = new GamepadControlResolver(ControlPreset.Classic());
             Assert.AreEqual(ControlAction.ChipShot,
                 PressAndRelease(r, GamepadButton.East, GamepadButton.LeftShoulder, 0.1f).Action);
             Assert.AreEqual(ControlAction.FinesseShot,
                 PressAndRelease(r, GamepadButton.East, GamepadButton.RightShoulder, 0.1f).Action);
-            Assert.AreEqual(ControlAction.DrivenShot,
+            Assert.AreEqual(ControlAction.PowerShot,
                 PressAndRelease(r, GamepadButton.East, GamepadButton.LeftShoulder | GamepadButton.RightShoulder, 0.1f).Action);
         }
 
@@ -172,13 +172,13 @@ namespace OpenFifa.Tests.Editor
         }
 
         [Test]
-        public void Alternate_ShotModifiers_ResolveFinesseDrivenAndChip()
+        public void Alternate_ShotModifiers_ResolveFinessePowerShotAndChip()
         {
             var r = new GamepadControlResolver(ControlPreset.Alternate());
             Assert.AreEqual(ControlAction.Shoot, PressAndRelease(r, GamepadButton.West, GamepadButton.None, 0.1f).Action);
             Assert.AreEqual(ControlAction.FinesseShot,
                 PressAndRelease(r, GamepadButton.West, GamepadButton.LeftShoulder, 0.1f).Action);
-            Assert.AreEqual(ControlAction.DrivenShot,
+            Assert.AreEqual(ControlAction.PowerShot,
                 PressAndRelease(r, GamepadButton.West, GamepadButton.RightShoulder, 0.1f).Action);
             Assert.AreEqual(ControlAction.ChipShot,
                 PressAndRelease(r, GamepadButton.West, GamepadButton.LeftShoulder | GamepadButton.RightShoulder, 0.1f).Action);
@@ -409,6 +409,75 @@ namespace OpenFifa.Tests.Editor
             Assert.IsTrue(r.Tick(new GamepadFrame(GamepadButton.None) { RightTrigger = 0.7f }, ControlContext.Attack(Dt)).Sprint);
             Assert.IsTrue(r.Tick(new GamepadFrame(GamepadButton.None) { RightTrigger = 0.36f }, ControlContext.Attack(2 * Dt)).Sprint);
             Assert.IsFalse(r.Tick(new GamepadFrame(GamepadButton.None) { RightTrigger = 0.2f }, ControlContext.Attack(3 * Dt)).Sprint);
+        }
+
+        [Test]
+        public void SuperCancel_LtPlusRtInAttack_CancelsChargeAndSetsFlag()
+        {
+            var r = new GamepadControlResolver();
+            r.Tick(new GamepadFrame(GamepadButton.East), ControlContext.Attack(0f, canStrike: false));
+            Assert.IsTrue(r.IsCharging);
+            var cancelled = r.Tick(new GamepadFrame(GamepadButton.LeftTrigger | GamepadButton.RightTrigger), ControlContext.Attack(Dt, canStrike: false));
+            Assert.IsTrue(cancelled.SuperCancel);
+            Assert.IsFalse(r.IsCharging);
+            Assert.IsFalse(cancelled.KickBuffered);
+            Assert.AreEqual(0, (int)(cancelled.Held & ControlHeld.Shield));
+        }
+
+        [Test]
+        public void TimedFinishPressed_DuringShotWindup_FiresWithoutChargingNewShot()
+        {
+            var r = new GamepadControlResolver();
+            var tap = r.Tick(new GamepadFrame(GamepadButton.East), ControlContext.Attack(0.2f, canStrike: false, crossingZone: false, inShotWindup: true));
+            Assert.IsTrue(tap.TimedFinishPressed);
+            Assert.IsFalse(r.IsCharging);
+        }
+
+        [Test]
+        public void ShootThenLeftTrigger_WithFinesseAngle_IsTrivelaShot()
+        {
+            var r = new GamepadControlResolver(ControlPreset.Classic());
+            var straight = new ControlVec2(0f, 1f);
+            var angled = new ControlVec2(0.8f, 0.6f);
+            r.Tick(new GamepadFrame(GamepadButton.None, straight), ControlContext.Attack(0f));
+            r.Tick(new GamepadFrame(GamepadButton.East, straight), ControlContext.Attack(Dt));
+            r.Tick(new GamepadFrame(GamepadButton.East | GamepadButton.LeftTrigger, angled), ControlContext.Attack(0.1f));
+            var fired = r.Tick(new GamepadFrame(GamepadButton.LeftTrigger, angled), ControlContext.Attack(0.12f));
+            Assert.AreEqual(ControlAction.TrivelaShot, fired.Action);
+        }
+
+        [Test]
+        public void Defence_KeeperRushAndSprintJockey_SetFlags()
+        {
+            var r = new GamepadControlResolver();
+            var rush = r.Tick(new GamepadFrame(GamepadButton.North), ControlContext.Defence(0f));
+            Assert.IsTrue(rush.KeeperRush);
+            Assert.IsTrue((rush.Held & ControlHeld.KeeperRush) != 0);
+
+            var sj = r.Tick(new GamepadFrame(GamepadButton.LeftTrigger | GamepadButton.RightTrigger), ControlContext.Defence(Dt));
+            Assert.IsTrue(sj.SprintJockey);
+            Assert.IsTrue((sj.Held & ControlHeld.SprintJockey) != 0);
+            Assert.AreEqual(ControlAction.Jockey, sj.Action);
+        }
+
+        [Test]
+        public void Attack_ControlledSprint_AgileStrafe_TriggerRun_CallShort_PassAndGo()
+        {
+            var r = new GamepadControlResolver(ControlPreset.Classic());
+            var cs = r.Tick(new GamepadFrame(GamepadButton.RightShoulder), ControlContext.Attack(0f));
+            Assert.IsTrue(cs.ControlledSprint);
+            Assert.IsTrue(cs.CallShort);
+            Assert.IsTrue((cs.Held & ControlHeld.ControlledSprint) != 0);
+
+            var agile = r.Tick(new GamepadFrame(GamepadButton.LeftShoulder), ControlContext.Attack(Dt));
+            Assert.IsTrue(agile.AgileStrafe);
+            Assert.IsTrue(agile.TriggerRun);
+            Assert.IsTrue((agile.Held & ControlHeld.AgileStrafe) != 0);
+
+            // LB + Pass -> Pass with PassAndGo flag
+            var png = PressAndRelease(r, GamepadButton.South, GamepadButton.LeftShoulder, 0.1f);
+            Assert.AreEqual(ControlAction.Pass, png.Action);
+            Assert.IsTrue(png.PassAndGo);
         }
 }
 }

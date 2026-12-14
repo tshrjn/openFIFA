@@ -1,11 +1,12 @@
 namespace OpenFifa.Core
 {
-    /// <summary>Facial hair painted on the head.</summary>
+    /// <summary>Facial hair rendered on the head.</summary>
     public enum FacialHair
     {
         None = 0,
         Stubble = 1,
         Beard = 2,
-        Goatee = 3
+        Goatee = 3,
+        Moustache = 4
     }
 }

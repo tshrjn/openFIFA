@@ -160,7 +160,14 @@
         {"text": "How has that not gone in? Brilliant save.", "minQuality": 0.45},
         {"text": "A tame one from distance, gathered easily.", "maxQuality": 0.08, "tone": "neutral"},
         {"text": "{name} goes for it, and it's saved!", "nameTone": "excited"},
-        "Denied! The shot from {name}"
+        "Denied! The shot from {name}",
+        "Fingertip save! Brilliant reach at full stretch!",
+        "Parried clear by the goalkeeper at the crucial moment!",
+        "A commanding stop, diving low to his right!",
+        "Denied by an outstretched palm!",
+        {"text": "Point-blank reflex stop! How did he keep that out?", "minQuality": 0.4},
+        "Strong wrists to beat the ball away from danger!",
+        "The keeper reads the curler and plucks it cleanly!"
       ]
     },
     {
@@ -175,7 +182,13 @@
         "Saved! They'll wonder if that was the last of it.",
         "A huge stop in the dying minutes!",
         "Denied late on! The keeper stands firm!",
-        "Kept out! Agony for the attackers."
+        "Kept out! Agony for the attackers.",
+        "Heroic goalkeeping in the dying seconds!",
+        "A match-saving intervention right at the death!",
+        "He throws himself at it and keeps his side alive!",
+        "Denied at the eleventh hour by a breathtaking stop!",
+        "The keeper refuses to be beaten so late on!",
+        "What nerve to stand tall and parry that away!"
       ]
     },
     {
@@ -225,7 +238,15 @@
         "Agonising! It clips the outside of the post.",
         "Unlucky! That deserved better than the post.",
         "{name} hits the woodwork!",
-        "Off the bar from {name}"
+        "Off the bar from {name}",
+        "Clangs right off the upright!",
+        "The woodwork comes to the rescue once more!",
+        "Millimetres away from a sensational goal!",
+        "Struck the ironwork with a ferocious thud!",
+        {"text": "From long range, and it rattles the crossbar!", "minDistance": 22},
+        "Rebounds straight back off the goalpost!",
+        "{name} was inches away from glory there!",
+        "A fraction lower and the net was bulging for {name}"
       ]
     },
     {
@@ -243,7 +264,14 @@
         "{name} finds the net!",
         "{name} scores! What a moment for him!",
         "A cool finish from {name}",
-        "Goal! And it's {name}"
+        "Goal! And it's {name}",
+        "Buried in the bottom corner! What a clinical strike!",
+        "Rifled home! That moved like a blur!",
+        "Swept into the net with ruthless precision!",
+        "Unstoppable finish, and the crowd loses its mind!",
+        "Goal! Carved them wide open and punished them!",
+        "{name} lashes it past the keeper!",
+        "Pure class from {team}!"
       ]
     },
     {
@@ -259,7 +287,12 @@
         "Goal! The keeper didn't move as that flew in off the forehead!",
         "{name} heads it in!",
         "{name}! Towering header!",
-        "A brave header from {name}"
+        "A brave header from {name}",
+        "Planted firmly into the corner with his forehead!",
+        "Hung in the air like a salmon and powered it home!",
+        "Bullet header! Not a prayer for the goalkeeper!",
+        "Timed his run onto the cross and glanced it beyond reach!",
+        "Towering leap and an emphatic finish from {name}"
       ]
     },
     {
@@ -275,7 +308,16 @@
         "Did that really go in? It did! What a hit!",
         "{name} from distance! Spectacular!",
         "{name}! Where did that come from?",
-        "A wonder strike from {name}"
+        "A wonder strike from {name}",
+        "An absolute thunderbolt from thirty yards!",
+        "Picked out the postage stamp from miles out!",
+        "Swerving, dipping, and straight into the top corner!",
+        "That was hit with pure fury! Unsaveable!",
+        "What a screamer! The net nearly tore off its hooks!",
+        "From downtown, and it flies like an arrow!",
+        "A scorching drive from deep! Goal of the month right there!",
+        "Curled majestically beyond the keeper's fingertips!",
+        "What an audacious rocket from {name}!"
       ]
     },
     {
@@ -307,7 +349,12 @@
         "That's a picture-perfect free kick!",
         "{name} with a free kick to remember!",
         "{name} curls it in!",
-        "A set-piece masterclass from {name}"
+        "A set-piece masterclass from {name}",
+        "Like a laser over the defensive wall and into the roof of the net!",
+        "Whipped with vicious curl past the diving keeper!",
+        "Precision from the dead ball! Straight into the top corner!",
+        "Dead-ball artistry at its absolute finest!",
+        "Set-piece perfection delivered by {name}"
       ]
     },
     {
@@ -323,7 +370,12 @@
         "They broke at speed and it ends in the net!",
         "{name} finishes off the break!",
         "{name}! The counter-attack is complete!",
-        "Swept home on the break by {name}"
+        "Swept home on the break by {name}",
+        "Blistering speed on the transition, finished clinically!",
+        "From box to box in three devastating passes!",
+        "Ruthless counter-attacking football!",
+        "Caught high up the pitch and sliced open at pace!",
+        "A devastating breakaway finished off by {name}"
       ]
     },
     {
@@ -372,7 +424,13 @@
         "{name}! The equaliser!",
         "Back on level terms, thanks to {name}",
         "{team} are level!",
-        "Back on terms! It's all square for {team}!"
+        "Back on terms! It's all square for {team}!",
+        "Right back in it! An emphatic equaliser!",
+        "Honours even once again! What a contest this is!",
+        "Level terms! Neither side willing to yield an inch!",
+        "Dragged back level with sheer determination!",
+        "Nothing separates them now! The noise is deafening!",
+        "Momentum flips in an instant, thanks to {name}"
       ]
     },
     {
@@ -390,7 +448,13 @@
         "{name}! The comeback has its hero!",
         "Inspired by {name}",
         "What a fightback from {team}!",
-        "{team} have dragged themselves back into it!"
+        "{team} have dragged themselves back into it!",
+        "Unbelievable resilience! They have completed an extraordinary comeback!",
+        "From the brink of defeat to complete euphoria!",
+        "What a turnaround! Every doubter silenced!",
+        "They refused to accept defeat and now they lead!",
+        "Spirit, belief, and a stunning fightback!",
+        "What heart from {team}!"
       ]
     },
     {
@@ -407,7 +471,15 @@
         "{name} wins it at the death!",
         "{name}! Surely that's the winner!",
         "A last-gasp winner from {name}",
-        "Surely that wins it for {team}!"
+        "Surely that wins it for {team}!",
+        "Scenes of sheer delirium! A dramatic late winner!",
+        "At the very death, they have stolen all the glory!",
+        "Stoppage-time magic! They refused to settle for a point!",
+        "An unforgettable strike right when it mattered most!",
+        "The roof has just come off this stadium!",
+        "Clinical at the death! Surely there is no way back now!",
+        "{name} writes his name into club folklore!",
+        "Bedlam in the stands for {team}!"
       ]
     },
     {
@@ -569,7 +641,14 @@
         {"text": "All square at the break.", "result": "draw"},
         {"text": "Half time, and one side will be happier than the other.", "result": "win"},
         {"text": "They lead at the interval.", "result": "win"},
-        "Forty-five minutes gone, forty-five to play."
+        "Forty-five minutes gone, forty-five to play.",
+        "The referee brings a lively first forty-five to a close.",
+        "Half-time arrives with plenty to ponder in both dressing rooms.",
+        "The whistle sounds for the interval after an absorbing opening period.",
+        {"text": "All even at half-time, and this match is finely balanced.", "result": "draw"},
+        {"text": "Deadlocked at the break, with everything still to play for.", "result": "draw"},
+        {"text": "Advantage established at half-time, though the job is only half done.", "result": "win"},
+        {"text": "A slender cushion heading down the tunnel at the break.", "result": "win"}
       ]
     },
     {
@@ -585,7 +664,15 @@
         {"text": "Full time, and the winners celebrate.", "result": "win", "tone": "excited"},
         {"text": "That's the final whistle, and three points are secured.", "result": "win"},
         {"text": "It's over, and there's a clear winner today.", "result": "win"},
-        "The final whistle, and the players exchange handshakes."
+        "The final whistle, and the players exchange handshakes.",
+        "And that is the final whistle on a memorable contest!",
+        "Full-time! Everything left out there on the turf today.",
+        "The referee calls time, and both sets of players applaud the support.",
+        {"text": "Nothing could split them over ninety minutes. A point apiece.", "result": "draw"},
+        {"text": "A hard-fought stalemate, and neither side can feel cheated.", "result": "draw"},
+        {"text": "Victory sealed at the final whistle! A superb display.", "result": "win", "tone": "excited"},
+        {"text": "All three points wrapped up after a disciplined performance.", "result": "win"},
+        {"text": "Loud cheers around the ground as the winners salute the fans.", "result": "win", "tone": "excited"}
       ]
     },
     {
@@ -600,7 +687,13 @@
         "Full time! They'll talk about this comeback for years!",
         "It's all over, and the comeback kings celebrate!",
         "From behind to victory! Full time!",
-        "The whistle goes, and the turnaround is complete!"
+        "The whistle goes, and the turnaround is complete!",
+        "Final whistle! From adversity to a famous triumph!",
+        "An astonishing turnaround sealed at the sound of the whistle!",
+        "They trailed, they fought back, and they claim all the spoils!",
+        "What character to overturn a deficit and walk off victorious!",
+        "Unforgettable scenes at full-time after a breathtaking rally!",
+        "The comeback victory is complete! Joy across the stadium!"
       ]
     },
     {
@@ -793,7 +886,13 @@
         "The full-backs have been getting forward at every opportunity.",
         "I expect a change or two from the bench.",
         "Fitness could become a factor after the break.",
-        "It's been cagey, but there's a goal in this game."
+        "It's been cagey, but there's a goal in this game.",
+        "Both midfields have worked tirelessly, and spaces are beginning to appear.",
+        "Whoever wins the second balls after the restart will dictate the tempo.",
+        "A couple of tactical tweaks at the break could swing this wide open.",
+        "The wingers have looked dangerous every time they've isolated the full-backs.",
+        "Managing energy levels in the final half-hour will be crucial here.",
+        "Expect higher pressing early in the second half."
       ]
     },
     {
@@ -809,7 +908,13 @@
         "The substitutions changed this game.",
         "One or two moments of quality decided it.",
         "They'll be glad to hear that final whistle.",
-        "A match that had a bit of everything."
+        "A match that had a bit of everything.",
+        "Execution in both boxes proved decisive when the pressure mounted.",
+        "A terrific advert for attacking, front-foot football today.",
+        "Tactical discipline off the ball laid the platform for everything.",
+        "The spine of the team stood strong under heavy late pressure.",
+        "That finish will give the squad huge momentum going into the next fixture.",
+        "Full credit to the coaching staff for getting the game plan spot on."
       ]
     },
     {
@@ -902,7 +1007,15 @@
         {"text": "I don't know how he's got a hand to that.", "minQuality": 0.35},
         {"text": "Honestly, that's a world-class stop.", "minQuality": 0.45},
         {"text": "From that range, it's a comfortable one for him.", "minDistance": 24},
-        "Needed to be more precise there. Too close to the keeper."
+        "Needed to be more precise there. Too close to the keeper.",
+        "Look at the footwork before the dive. That's top-class goalkeeping.",
+        "He didn't commit too early, stayed balanced, and made the stop.",
+        "Big hands when the pressure was at its highest.",
+        "Getting a strong wrist behind a strike moving that quickly is huge.",
+        "That save gives the whole back four a lift.",
+        {"text": "Pure instinct from six yards out. Magnificent.", "minQuality": 0.4},
+        "He narrowed the angle so quickly the forward had nowhere to go.",
+        "Every defender owes the goalkeeper a thank-you after that one."
       ]
     },
     {
@@ -917,7 +1030,15 @@
         "Sometimes it's just not your day.",
         "Great technique. The frame of the goal had other ideas.",
         "Lovely strike. The post won't let it in.",
-        "Inches. That's football."
+        "Inches. That's football.",
+        "You can hear the ring off the post from up here.",
+        "Any closer and that's nestled inside the side netting.",
+        "The goalkeeper was completely beaten by the pace on it.",
+        "Half a boot-width to the inside and that's a certain goal.",
+        "Sometimes the frame of the goal is the keeper's best friend.",
+        "Brilliant balance to strike it cleanly, just robbed by the iron.",
+        "The defenders let out a collective sigh of relief there.",
+        "That deserved to ripple the net. Fierce strike."
       ]
     },
     {
@@ -1041,7 +1162,13 @@
         "What a time to score. Absolute drama.",
         "The other dressing room will be devastated.",
         "Late goals like that define a season.",
-        "Look at the bench. Pure joy."
+        "Look at the bench. Pure joy.",
+        "Ice in the veins to stay composed when the clock is practically up.",
+        "Look at the sprint from the dugout. Every ounce of effort paid off.",
+        "Fatigue opened up a half-yard of space and they took full advantage.",
+        "That is the kind of moment supporters remember for decades.",
+        "Heartbreak for the visitors after defending so bravely for ninety minutes.",
+        "You could sense one last twist was coming in this match."
       ]
     },
     {
@@ -1154,7 +1281,15 @@
         "Technique like that is practised a thousand times.",
         "He saw the space and just let fly.",
         "Right into the top corner. Unstoppable.",
-        "From that distance, it takes real belief."
+        "From that distance, it takes real belief.",
+        "The sheer velocity off his boot gave the keeper zero chance.",
+        "Once he shifted it onto his strong foot, you knew he was letting fly.",
+        "Nobody stepped out to close the shooting lane, and they paid dearly.",
+        "Look at the late dip on the ball. Magnificent technique.",
+        "You can have two keepers in goal and neither reaches that.",
+        "Strike of a lifetime. Clean through the laces.",
+        "The audacity to even take that on from that distance!",
+        "Pure electricity around the ground after a goal like that."
       ]
     },
     {
@@ -1185,6 +1320,216 @@
         "Poacher's goal. They all count.",
         "The keeper did well to get anything on the first one.",
         "Simple finish, but look at the movement to get there."
+      ]
+    },
+    {
+      "id": "skill_move", "event": "SkillMove", "voice": "pbp", "priority": 24, "interruptible": true, "cooldown": 16, "maxCrowd": 0.78, "tone": "excited", "nameTone": "excited",
+      "lines": [
+        "Silk on the ball! Look at that turn!",
+        "A sharp stepover sends the marker chasing shadows!",
+        "Audacious flair in tight space!",
+        "Quick feet, dazzling balance, and he skips away!",
+        "That's pure street football out on the grass!",
+        "A slick roulette leaves the defender flat-footed!",
+        "Showcasing supreme close control under pressure!",
+        "Magic in his boots! Clean past the first challenge!",
+        "A cheeky nutmeg attempt draws gasps from the stands!",
+        "Sharp body feint and instant acceleration!",
+        "{name} dances away from danger!",
+        "{name} unleashes a dazzling piece of skill!",
+        "{name} turns on a sixpence!",
+        "Sublime footwork by {name}",
+        "Pure artistry from {name}",
+        "Flair and confidence oozing from {name}"
+      ]
+    },
+    {
+      "id": "power_shot", "event": "PowerShot", "voice": "pbp", "priority": 57, "interruptible": true, "resolution": true, "tone": "excited", "nameTone": "excited",
+      "lines": [
+        "Unleashed with ferocious power!",
+        "Put his laces right through that one!",
+        "A blistering strike off the boot!",
+        "Crack! Struck with venomous pace!",
+        "He hits it like a cannonball!",
+        "A thunderous drive at goal!",
+        "Sweet connection! That flew off the instep!",
+        "Fired with real venom toward the target!",
+        {"text": "Piledriver from distance! Hang onto your hats!", "minDistance": 22},
+        {"text": "Screamer struck from outside the area!", "minDistance": 22},
+        "{name} hammers it toward goal!",
+        "{name} unleashes a thunderbolt!",
+        "{name} strikes it with tremendous power!",
+        "Ferocious hit from {name}",
+        "Crushing drive by {name}",
+        "What velocity on the strike from {name}"
+      ]
+    },
+    {
+      "id": "power_shot.late_chance", "event": "PowerShot", "voice": "pbp", "context": "late_chance", "priority": 60, "interruptible": true, "resolution": true, "tone": "excited", "nameTone": "excited",
+      "lines": [
+        "Thrown everything behind a thunderous late strike!",
+        "A desperate cannonball with seconds left!",
+        "Swings his boot with everything he has left!",
+        "Fired at full force in the dying moments!",
+        "One thunderous late roll of the dice!",
+        "Put every ounce of power behind that late effort!",
+        "Unbelievable venom so late in the match!",
+        "He hammers it toward goal in stoppage time!",
+        "{name} unleashes a late rocket!",
+        "{name} goes for broke with a fierce drive!",
+        "Furious late strike from {name}",
+        "A blistering late hit by {name}"
+      ]
+    },
+    {
+      "id": "tactic_shift", "event": "TacticShift", "voice": "pbp", "priority": 22, "interruptible": true, "cooldown": 25, "maxCrowd": 0.75, "tone": "neutral", "nameTone": "neutral",
+      "lines": [
+        "A clear tactical adjustment from the touchline now.",
+        "Word comes down from the dugout to alter the shape.",
+        "They are pushing their defensive line noticeably higher.",
+        "A more compact block now as they look to lock down midfield.",
+        "Switching the tempo and pressing with greater urgency.",
+        "The full-backs are tucking in slightly to protect the channels.",
+        "Committing more bodies forward into the final third.",
+        "Adjusting the midfield triangle to regain control.",
+        "They're dropping into a disciplined defensive shape.",
+        "You can see the captain relaying the new instructions.",
+        "{team} tweak their tactical approach.",
+        "{team} change gear in how they set up without the ball.",
+        "Fresh tactical orders on the pitch for {team}",
+        "A bold shift in mentality from {team}"
+      ]
+    },
+    {
+      "id": "analyst.tactic_shift", "event": "TacticShift", "voice": "analyst", "priority": 24, "interruptible": true, "live": true, "cooldown": 25, "maxCrowd": 0.75, "tone": "neutral",
+      "lines": [
+        "Smart coaching there. They noticed the space opening between the lines.",
+        "Changing the pressing trigger makes a huge difference against a back three.",
+        "They're narrowing off the central corridor to force play out wide.",
+        "Pushing the wingers higher pins the opposition full-backs back.",
+        "Look how much quicker they transition into a mid-block now.",
+        "Sometimes shifting the shape by ten yards solves everything.",
+        "A proactive move from the bench before things drift away.",
+        "They need extra legs around the box, and this tweak gives them that.",
+        "Credit to the manager for reading the flow of the game early.",
+        "That adjustment frees up the creative playmaker in half-spaces.",
+        "Now we'll see if the opposition can adapt to the new formation.",
+        "Wise game management, tightening up the flanks right now."
+      ]
+    },
+    {
+      "id": "pre_match_intro", "event": "PreMatchIntro", "voice": "pbp", "priority": 45, "interruptible": true, "tone": "neutral", "nameTone": "neutral",
+      "lines": [
+        "Welcome everyone to a magnificent stadium atmosphere ahead of today's match.",
+        "The stands are packed, the floodlights gleam, and anticipation fills the air.",
+        "A crisp surface underfoot and an electric roar waiting to erupt.",
+        "Everything is set for a compelling ninety minutes of top-flight football.",
+        "Two proud sides are out on the grass, final preparations nearly complete.",
+        "Hello and welcome to our live broadcast coverage on a huge matchday.",
+        "Flags waving in every tier as the players gather in their huddles.",
+        "There is real edge in the air before the referee checks his watch.",
+        "Big stakes, rich quality on show, and a capacity crowd ready for action.",
+        "The captains shake hands at the centre circle as kickoff approaches.",
+        "We are moments away from the opening whistle in front of a vibrant crowd.",
+        "A classic fixture awaits under the stadium roof today.",
+        "{team} look sharp and focused ahead of the opening whistle.",
+        "Plenty of expectation today surrounding {team}!",
+        "A huge opening test awaits {team}.",
+        "All eyes on {team}!"
+      ]
+    },
+    {
+      "id": "analyst.pre_match_intro", "event": "PreMatchIntro", "voice": "analyst", "priority": 35, "interruptible": true, "tone": "neutral",
+      "lines": [
+        "You can feel the intensity already. Starting fast in the first ten minutes is key.",
+        "The battle for central midfield control will dictate everything today.",
+        "Watch the wide areas; both sides love overlapping full-backs.",
+        "With this atmosphere, whoever handles the early pressure best will thrive.",
+        "Both managers have picked attacking line-ups, so expect plenty of chances.",
+        "Set-piece concentration could easily separate two evenly matched teams.",
+        "Clinical finishing in the final third will tell the story today.",
+        "The pitch looks quick, which suits crisp one-touch passing.",
+        "Look for early diagonal balls to test the back line's positioning.",
+        "Discipline and compact defending will be vital in a fixture of this size.",
+        "Every duel matters when margins at the top are this tight.",
+        "It promises to be a tactical and physical examination from minute one."
+      ]
+    },
+    {
+      "id": "pa_goal", "event": "Goal", "voice": "pa", "priority": 50, "interruptible": false, "resolution": true, "tone": "excited",
+      "lines": [
+        "Goal! What a strike for the home supporters!",
+        "Goal! The stadium scoreboard has been updated!",
+        "Ladies and gentlemen, a magnificent goal has just been scored!",
+        "Goal! Make some noise inside the ground!",
+        "A fantastic finish into the back of the net! Goal!",
+        "Attention supporters: that is a goal!",
+        "Goal! An unforgettable moment here at the stadium!",
+        "Goal! Let's hear the roar across every stand!",
+        "Confirmed goal! What a finish down on the pitch!",
+        "Goal! Raising the roof in front of a packed house!",
+        "Goal! Another clinical strike in today's match!",
+        "Goal! Pure celebration inside the arena!"
+      ]
+    },
+    {
+      "id": "pa_halftime", "event": "HalfTime", "voice": "pa", "priority": 50, "interruptible": false, "tone": "neutral",
+      "lines": [
+        "Attention supporters: the referee has blown for half-time.",
+        "That concludes the first half of today's fixture. Please enjoy the interval.",
+        "Half-time here at the stadium. Refreshments are open on all concourses.",
+        "Ladies and gentlemen, we have reached the half-time break.",
+        "The first forty-five minutes are complete. Play will resume shortly.",
+        "Supporters, thank you for your terrific backing during the first half.",
+        "We pause now for the half-time interval. Stay in your seats for second-half action.",
+        "Half-time whistle sounded. Both squads are heading back to the dressing rooms.",
+        "That is the end of the first period. We return soon for the second half.",
+        "Half-time announcement: thank you for joining us for today's match."
+      ]
+    },
+    {
+      "id": "pa_added_time", "event": "Lull", "voice": "pa", "priority": 40, "interruptible": true, "tone": "neutral",
+      "lines": [
+        "The fourth official has indicated added time at the end of this half.",
+        "Attention supporters: stoppage time has now been signalled by the officials.",
+        "Minimum additional minutes will now be played before the whistle.",
+        "There will be added time indicated on the fourth official's board.",
+        "Entering stoppage time now; please remain behind the safety barriers.",
+        "Additional time has been announced to complete this half.",
+        "We are now into time added on by the match referee.",
+        "Stoppage minutes are underway; keep the support loud until the whistle.",
+        "The electronic board shows added time still to be played.",
+        "Final moments approaching as added time begins."
+      ]
+    },
+    {
+      "id": "pa_yellow_card", "event": "YellowCard", "voice": "pa", "priority": 40, "interruptible": true, "tone": "neutral",
+      "lines": [
+        "Caution issued by the match referee. Yellow card shown.",
+        "Official notice: a yellow card caution has been recorded.",
+        "The referee has shown a yellow card following that challenge.",
+        "Disciplinary update: a player has entered the referee's book.",
+        "Yellow card issued on the pitch by the match official.",
+        "Attention supporters: the referee has administered a yellow card.",
+        "A formal caution has been handed out following that infringement.",
+        "The match official raises the yellow card for a late challenge.",
+        "Note for the stadium log: yellow card caution issued.",
+        "Play pauses briefly as a yellow card is displayed by the referee."
+      ]
+    },
+    {
+      "id": "pa_red_card", "event": "RedCard", "voice": "pa", "priority": 50, "interruptible": false, "tone": "neutral",
+      "lines": [
+        "Dismissal! The referee has shown a straight red card.",
+        "Official announcement: a player has been sent off from the field of play.",
+        "Red card shown! The offending player must leave the pitch immediately.",
+        "Disciplinary notice: following a red card, the side is reduced to ten.",
+        "Attention inside the stadium: the match official has issued a red card.",
+        "Sending off! The referee has dismissed the player for that offence.",
+        "Red card confirmed! Play will resume once the player departs the pitch.",
+        "Major disciplinary decision: a red card has been brandished.",
+        "The referee raises the red card, ending the player's involvement today.",
+        "Dismissal confirmed by the referee. Ten players remain on the pitch."
       ]
     }
   ]

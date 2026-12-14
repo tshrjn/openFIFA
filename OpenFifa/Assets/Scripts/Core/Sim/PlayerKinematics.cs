@@ -28,18 +28,32 @@ namespace OpenFifa.Core
         }
 
         /// <summary>
-        /// Acceleration multiplier at speed fraction f (0 = standing, 1 = top speed) for each profile.
-        /// Explosive is front-loaded, Lengthy is back-loaded, Controlled sits between.
+        /// Smooth A-S acceleration multiplier at speed fraction <paramref name="f"/> (0 = standing, 1 = top speed)
+        /// across all 7 AcceleRATE tiers. Explosive front-loads burst; Lengthy retains pull near top speed.
         /// </summary>
         public static float AccelerationCurve(SimAccelerationType type, float f)
         {
             f = SimMath.Clamp01(f);
+            float u = f * f * (3f - 2f * f); // smooth C1 S-curve transition
+            float a0, a1;
             switch (type)
             {
-                case SimAccelerationType.Explosive: return 1.40f - 1.00f * f;
-                case SimAccelerationType.Lengthy: return 0.78f - 0.08f * f;
-                default: return 1.00f - 0.50f * f;
+                case SimAccelerationType.Explosive:
+                    a0 = 1.40f; a1 = 0.40f; break;
+                case SimAccelerationType.MostlyExplosive:
+                    a0 = 1.26f; a1 = 0.43f; break;
+                case SimAccelerationType.ControlledExplosive:
+                    a0 = 1.13f; a1 = 0.47f; break;
+                case SimAccelerationType.ControlledLengthy:
+                    a0 = 0.92f; a1 = 0.57f; break;
+                case SimAccelerationType.MostlyLengthy:
+                    a0 = 0.85f; a1 = 0.64f; break;
+                case SimAccelerationType.Lengthy:
+                    a0 = 0.78f; a1 = 0.70f; break;
+                default:
+                    a0 = 1.00f; a1 = 0.50f; break;
             }
+            return SimMath.Lerp(a0, a1, u);
         }
 
         /// <summary>

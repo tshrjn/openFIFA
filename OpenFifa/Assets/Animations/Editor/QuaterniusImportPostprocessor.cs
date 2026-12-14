@@ -56,6 +56,7 @@ namespace OpenFifa.Editor
             if (isAthlete)
             {
                 importer.importBlendShapeNormals = ModelImporterNormals.Calculate;
+                // Athlete garment meshes stay CPU-readable so TinyNedoJerseyCloth can build its cloth graph at startup.
                 importer.isReadable = true;
             }
             importer.importCameras = false;

@@ -53,8 +53,41 @@ namespace OpenFifa.Gameplay
         private static Texture2D _hairIdMask;
         private static bool _hairResourcesLoaded;
 
-        public static bool NeedsMesh(HairStyle style) =>
-            style == HairStyle.Short || style == HairStyle.Curly || style == HairStyle.Tied;
+        public static string ResourcePathFor(HairStyle style)
+        {
+            switch (style)
+            {
+                case HairStyle.Buzz:   return "Hair/Hair_BuzzFade";
+                case HairStyle.Short:  return "Hair/Hair_ShortCrop";
+                case HairStyle.Parted: return "Hair/Hair_Parted";
+                case HairStyle.Curly:  return "Hair/Hair_Curly";
+                case HairStyle.Afro:   return "Hair/Hair_Afro";
+                case HairStyle.Braids: return "Hair/Hair_Braids";
+                case HairStyle.Tied:   return "Hair/Hair_LongTied";
+                default:               return null;
+            }
+        }
+
+        public static bool NeedsMesh(HairStyle style, bool isAthlete = false) =>
+            isAthlete
+                ? style != HairStyle.Bald
+                : (style == HairStyle.Short || style == HairStyle.Curly || style == HairStyle.Tied
+                   || style == HairStyle.Parted || style == HairStyle.Afro || style == HairStyle.Braids);
+
+        private static HairStyle CanonicalMeshStyle(HairStyle style)
+        {
+            switch (style)
+            {
+                case HairStyle.Curly:
+                case HairStyle.Afro:
+                    return HairStyle.Curly;
+                case HairStyle.Tied:
+                case HairStyle.Braids:
+                    return HairStyle.Tied;
+                default:
+                    return HairStyle.Short;
+            }
+        }
 
         public static MeshRenderer Attach(GameObject model, HairStyle style, Color colour)
         {
@@ -205,14 +238,15 @@ namespace OpenFifa.Gameplay
             var colors = new List<Color>(2400);
             var tris = new List<int>(4800);
 
+            var canonical = CanonicalMeshStyle(style);
             int ponyOffset = -1;
-            if (style == HairStyle.Short)
+            if (canonical == HairStyle.Short)
             {
                 // High-res organically sculpted textured crop with barbershop ear arch + feathered forehead hairline wisps!
                 AddSculptedHairVolume(verts, normals, uvs, colors, tris, HairStyle.Short, 48, 22);
                 AddForeheadHairlineWisps(verts, normals, uvs, colors, tris, HairStyle.Short);
             }
-            else if (style == HairStyle.Curly)
+            else if (canonical == HairStyle.Curly)
             {
                 // High-res multi-scale sculpted tight afro-curl crown + barbershop temple/ear fade + delicate hairline coils!
                 AddSculptedHairVolume(verts, normals, uvs, colors, tris, HairStyle.Curly, 48, 24);
@@ -249,8 +283,9 @@ namespace OpenFifa.Gameplay
             var colors = new List<Color>(320);
             var tris = new List<int>(640);
 
-            AddSculptedHairVolume(verts, normals, uvs, colors, tris, style, 18, 10);
-            if (style == HairStyle.Tied)
+            var canonical = CanonicalMeshStyle(style);
+            AddSculptedHairVolume(verts, normals, uvs, colors, tris, canonical, 18, 10);
+            if (canonical == HairStyle.Tied)
             {
                 AddBunEllipsoid(verts, normals, uvs, colors, tris, new Vector3(0f, 0.280f, -0.118f), new Vector3(0.032f, 0.028f, 0.030f), 10, 7);
             }

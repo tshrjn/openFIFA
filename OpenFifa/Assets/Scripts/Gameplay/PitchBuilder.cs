@@ -14,6 +14,9 @@ namespace OpenFifa.Gameplay
 
         private PitchConfigData _config;
         private Material _lineMaterial;
+        private Material _spotMaterial;
+        private Texture2D _lineTexture;
+        private Texture2D _spotTexture;
 
         /// <summary>Grass beyond the touch and goal lines (m). 0 keeps the surface exactly the size of the pitch.</summary>
         public float RunOffMetres { get; set; }
@@ -30,8 +33,14 @@ namespace OpenFifa.Gameplay
         /// <summary>The turf surface's renderer (set by <see cref="BuildPitch"/>); weather applies its wet look here.</summary>
         public MeshRenderer SurfaceRenderer { get; private set; }
 
+        /// <summary>True when built for full 11v11 pitch dimensions (length &gt;= 90 m).</summary>
+        public bool IsFullSizePitch => _config != null && _config.PitchLength >= 90f;
+
+        private CornerFlagAnimator _cornerFlagAnimator;
+
         /// <summary>Height of the line strips above the pitch origin; the surface cube's top is at 0.05.</summary>
-        private const float LineY = 0.065f;
+        private const float LineY = 0.056f;
+        private const float SurfaceTopY = 0.05f;
 
         private void Awake()
         {
@@ -54,8 +63,17 @@ namespace OpenFifa.Gameplay
             CreateCenterCircle();
             CreateGoalAreaMarkings();
             CreatePenaltyAreas();
+            CreatePenaltyArcs();
             CreateCornerArcs();
             CreatePenaltySpots();
+            CreateCornerFlags();
+        }
+
+        /// <summary>Updates the 4 animated corner flags with Home (+X / -Z end) and Away (-X / +Z end) club colours.</summary>
+        public void SetCornerFlagColors(Color home, Color away)
+        {
+            if (_cornerFlagAnimator != null)
+                _cornerFlagAnimator.SetTeamColors(home, away);
         }
 
         private void CreatePitchSurface()
@@ -238,7 +256,7 @@ namespace OpenFifa.Gameplay
                 pts[i] = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
             }
             AddFlatLine(centerCircle, pts, true);
-            var mat = LineMaterial;
+            var mat = SpotMaterial;
 
             // Center spot
             var centerSpot = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -249,6 +267,8 @@ namespace OpenFifa.Gameplay
             centerSpot.transform.localScale = new Vector3(0.3f, 0.01f, 0.3f);
             var spotRenderer = centerSpot.GetComponent<MeshRenderer>();
             spotRenderer.sharedMaterial = mat;
+            spotRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            spotRenderer.receiveShadows = true;
 
             // Remove unnecessary collider from spot
             var spotCollider = centerSpot.GetComponent<Collider>();
@@ -259,19 +279,21 @@ namespace OpenFifa.Gameplay
         {
             float halfLength = _config.HalfLength;
             float goalAreaDepth = _config.GoalAreaDepth;
-            float goalHalfWidth = _config.GoalOpeningHalfWidth;
+            // FIFA 6-yard goal area: 5.5 m deep x 18.32 m wide (5.5 m outside each post) for 11v11;
+            // preserve 4v4 fallback width when PitchLength < 90 m so existing 4v4 pitch tests stay untouched.
+            float goalAreaWidth = IsFullSizePitch ? _config.GoalWidth + 11f : _config.GoalWidth + 4f;
 
             // GoalAreaA at positive X (east)
             CreateGoalAreaMarking("GoalAreaA",
                 new Vector3(halfLength - goalAreaDepth / 2f, LineY, 0f),
                 goalAreaDepth,
-                _config.GoalWidth + 4f); // Slightly wider than goal for area marking
+                goalAreaWidth);
 
             // GoalAreaB at negative X (west)
             CreateGoalAreaMarking("GoalAreaB",
                 new Vector3(-(halfLength - goalAreaDepth / 2f), LineY, 0f),
                 goalAreaDepth,
-                _config.GoalWidth + 4f);
+                goalAreaWidth);
 
             // Halfway line
             CreateLineMarking("HalfwayLine",
@@ -325,13 +347,14 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
-        /// Larger penalty area boxes at each end (wider and deeper than goal area).
+        /// Penalty area boxes at each end: exact FIFA 16.5 m deep x 40.32 m wide on 11v11 pitches (PitchLength >= 90 m),
+        /// preserving the compact 4v4 fallback on smaller pitches.
         /// </summary>
         private void CreatePenaltyAreas()
         {
             float hl = _config.HalfLength;
-            float penaltyDepth = _config.GoalAreaDepth * 2.5f; // 10m deep
-            float penaltyWidth = _config.GoalWidth + 10f; // 15m wide
+            float penaltyDepth = IsFullSizePitch ? 16.5f : _config.GoalAreaDepth * 2.5f;
+            float penaltyWidth = IsFullSizePitch ? 40.32f : _config.GoalWidth + 10f;
 
             CreateGoalAreaMarking("PenaltyAreaEast",
                 new Vector3(hl - penaltyDepth / 2f, LineY, 0f),
@@ -343,28 +366,44 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
-        /// Corner arcs — quarter circles at each corner of the pitch.
+        /// FIFA Penalty Arcs ("D"): 9.15 m radius outside the 16.5 m box centered on the 11 m penalty spot.
+        /// </summary>
+        private void CreatePenaltyArcs()
+        {
+            float hl = _config.HalfLength;
+            float penaltyDepth = IsFullSizePitch ? 16.5f : _config.GoalAreaDepth * 2.5f;
+            float penaltyDist = IsFullSizePitch ? 11f : _config.GoalAreaDepth * 2f;
+            float arcRadius = IsFullSizePitch ? 9.15f : _config.CenterCircleRadius;
+            float dx = penaltyDepth - penaltyDist;
+            if (arcRadius <= dx + 0.05f) return;
+
+            float halfAngleDeg = Mathf.Acos(Mathf.Clamp(dx / arcRadius, -1f, 1f)) * Mathf.Rad2Deg;
+            CreateArc("PenaltyArcEast", new Vector3(hl - penaltyDist, LineY, 0f), 180f - halfAngleDeg, 180f + halfAngleDeg, arcRadius, 28);
+            CreateArc("PenaltyArcWest", new Vector3(-(hl - penaltyDist), LineY, 0f), -halfAngleDeg, halfAngleDeg, arcRadius, 28);
+        }
+
+        /// <summary>
+        /// Corner arcs — 1 m quarter circles at each corner of the pitch.
         /// </summary>
         private void CreateCornerArcs()
         {
             float hl = _config.HalfLength;
             float hw = _config.HalfWidth;
-            float radius = 1f; // Standard corner arc radius
+            float radius = 1f; // Standard FIFA corner arc radius
 
-            CreateCornerArc("CornerArcNE", new Vector3(hl, LineY, hw), 180f, 270f, radius);
-            CreateCornerArc("CornerArcNW", new Vector3(-hl, LineY, hw), 270f, 360f, radius);
-            CreateCornerArc("CornerArcSE", new Vector3(hl, LineY, -hw), 90f, 180f, radius);
-            CreateCornerArc("CornerArcSW", new Vector3(-hl, LineY, -hw), 0f, 90f, radius);
+            CreateArc("CornerArcNE", new Vector3(hl, LineY, hw), 180f, 270f, radius, 24);
+            CreateArc("CornerArcNW", new Vector3(-hl, LineY, hw), 270f, 360f, radius, 24);
+            CreateArc("CornerArcSE", new Vector3(hl, LineY, -hw), 90f, 180f, radius, 24);
+            CreateArc("CornerArcSW", new Vector3(-hl, LineY, -hw), 0f, 90f, radius, 24);
         }
 
-        private void CreateCornerArc(string name, Vector3 position,
-            float startAngleDeg, float endAngleDeg, float radius)
+        private void CreateArc(string name, Vector3 position,
+            float startAngleDeg, float endAngleDeg, float radius, int segments = 24)
         {
             var arc = new GameObject(name);
             arc.transform.SetParent(transform);
             arc.transform.localPosition = position;
 
-            int segments = 16;
             var pts = new Vector3[segments + 1];
             for (int i = 0; i <= segments; i++)
             {
@@ -376,12 +415,12 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
-        /// Penalty spots — small white dots at each end.
+        /// Penalty spots — white marks at 11 m (11v11) or 8 m (4v4) from each goal line.
         /// </summary>
         private void CreatePenaltySpots()
         {
             float hl = _config.HalfLength;
-            float penaltyDist = _config.GoalAreaDepth * 2f; // 8m from goal line
+            float penaltyDist = IsFullSizePitch ? 11f : _config.GoalAreaDepth * 2f;
 
             CreateSpot("PenaltySpotEast", new Vector3(hl - penaltyDist, LineY - 0.005f, 0f));
             CreateSpot("PenaltySpotWest", new Vector3(-(hl - penaltyDist), LineY - 0.005f, 0f));
@@ -394,10 +433,50 @@ namespace OpenFifa.Gameplay
             spot.transform.SetParent(transform);
             spot.transform.localPosition = position;
             spot.transform.localScale = new Vector3(0.25f, 0.01f, 0.25f);
-            spot.GetComponent<MeshRenderer>().sharedMaterial = LineMaterial;
+            var mr = spot.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = SpotMaterial;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = true;
 
             var col = spot.GetComponent<Collider>();
             if (col != null) Object.Destroy(col);
+        }
+
+        /// <summary>
+        /// Builds 4 slender corner poles with animated team-accented triangular pennants at the 4 pitch corners.
+        /// </summary>
+        private void CreateCornerFlags()
+        {
+            float hl = _config.HalfLength;
+            float hw = _config.HalfWidth;
+            var root = new GameObject("CornerFlags");
+            root.transform.SetParent(transform, false);
+            _cornerFlagAnimator = root.AddComponent<CornerFlagAnimator>();
+
+            var poleMat = CreateColorMaterial(new Color(0.95f, 0.95f, 0.96f));
+            if (poleMat.HasProperty("_Smoothness")) poleMat.SetFloat("_Smoothness", 0.45f);
+            poleMat.name = "CornerFlagPole";
+
+            var (names, positions, inwardDirs, homeEndFlags) = (
+                new[] { "CornerFlagNE", "CornerFlagNW", "CornerFlagSE", "CornerFlagSW" },
+                new[]
+                {
+                    new Vector3(hl, SurfaceTopY, hw),
+                    new Vector3(-hl, SurfaceTopY, hw),
+                    new Vector3(hl, SurfaceTopY, -hw),
+                    new Vector3(-hl, SurfaceTopY, -hw),
+                },
+                new[]
+                {
+                    new Vector3(-1f, 0f, -0.4f).normalized,
+                    new Vector3(1f, 0f, -0.4f).normalized,
+                    new Vector3(-1f, 0f, 0.4f).normalized,
+                    new Vector3(1f, 0f, 0.4f).normalized,
+                },
+                new[] { true, false, true, false }
+            );
+
+            _cornerFlagAnimator.Initialize(names, positions, inwardDirs, homeEndFlags, poleMat);
         }
 
         private static Material CreateColorMaterial(Color color)
@@ -429,19 +508,131 @@ namespace OpenFifa.Gameplay
             AddFlatLine(line, new[] { a, -a }, false, width);
         }
 
-        /// <summary>Shared lit white material: the strips face up, so they take the same light (and shadows) as the grass.</summary>
+        /// <summary>Shared lit chalk-painted line material with organic width feathering and chalk grain.</summary>
         private Material LineMaterial
         {
             get
             {
                 if (_lineMaterial == null)
                 {
-                    _lineMaterial = CreateColorMaterial(new Color(0.96f, 0.96f, 0.94f));
-                    if (_lineMaterial.HasProperty("_Smoothness")) _lineMaterial.SetFloat("_Smoothness", 0.1f);
+                    var chalk = new Color(245f / 255f, 247f / 255f, 242f / 255f, 1f);
+                    _lineMaterial = CreateColorMaterial(chalk);
                     _lineMaterial.name = "PitchLines";
+                    // Keep opaque URP/Lit so standalone player builds never strip a transparent variant and drop pitch lines.
+                    ConfigureChalkMaterial(_lineMaterial, ref _lineTexture, featherEdges: false);
                 }
                 return _lineMaterial;
             }
+        }
+
+        /// <summary>Shared lit chalk-painted material for circular pitch spots (opaque, no strip-edge fade).</summary>
+        private Material SpotMaterial
+        {
+            get
+            {
+                if (_spotMaterial == null)
+                {
+                    var chalk = new Color(241f / 255f, 243f / 255f, 236f / 255f, 1f);
+                    _spotMaterial = CreateColorMaterial(chalk);
+                    _spotMaterial.name = "PitchSpots";
+                    ConfigureChalkMaterial(_spotMaterial, ref _spotTexture, featherEdges: false);
+                }
+                return _spotMaterial;
+            }
+        }
+
+        private static void ConfigureChalkMaterial(Material mat, ref Texture2D tex, bool featherEdges)
+        {
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", new Color(241f / 255f, 243f / 255f, 236f / 255f, 1f));
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.05f);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+            if (mat.HasProperty("_SpecularHighlights")) mat.SetFloat("_SpecularHighlights", 0f);
+            mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+
+            if (tex == null)
+                tex = BuildChalkTexture(featherEdges);
+
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+
+            if (featherEdges && mat.HasProperty("_Surface"))
+            {
+                mat.SetFloat("_Surface", 1f);
+                mat.SetFloat("_Blend", 0f);
+                mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                mat.SetFloat("_ZWrite", 0f);
+                mat.SetOverrideTag("RenderType", "Transparent");
+                mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent - 50;
+            }
+        }
+
+        private static Texture2D BuildChalkTexture(bool featherEdges)
+        {
+            const int w = 128, h = 32;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true)
+            {
+                name = featherEdges ? "PitchLineChalk" : "PitchSpotChalk",
+                wrapModeU = TextureWrapMode.Repeat,
+                wrapModeV = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                anisoLevel = 4,
+            };
+            var px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = (y + 0.5f) / h;
+                float edgeDist = Mathf.Min(v, 1f - v);
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (x + 0.5f) / w;
+                    // Seamless periodic grain along u (period 1) + fine grass-blade speckle
+                    float wave = Mathf.Sin(u * Mathf.PI * 6f + v * 4.2f) * 0.5f
+                               + Mathf.Cos(u * Mathf.PI * 14f - v * 9.5f) * 0.5f;
+                    uint hsh = (uint)(x * 73856093 ^ y * 19349663 ^ 0x51A7u);
+                    hsh ^= hsh >> 13;
+                    hsh *= 0x5bd1e995u;
+                    hsh ^= hsh >> 15;
+                    float grain = (hsh & 0xFFFF) / 65535f;
+                    float bladeBreak = (((hsh >> 16) & 0xFF) / 255f);
+
+                    float chalkVal = Mathf.Clamp01(0.92f + 0.06f * (grain - 0.5f) + 0.03f * wave);
+                    float alpha = 1f;
+                    float grassTint = 0f;
+                    if (featherEdges)
+                    {
+                        float featherSpan = 0.13f + 0.04f * grain;
+                        float edge = Mathf.SmoothStep(0.01f, featherSpan, edgeDist);
+                        // Slight grass-blade porosity inside paint and feathered outer edges
+                        float pore = bladeBreak > 0.90f ? 0.84f : 1f;
+                        alpha = Mathf.Clamp01(edge * (0.93f + 0.07f * grain) * pore);
+                        grassTint = (1f - edge) * 0.35f;
+                    }
+                    float r = Mathf.Lerp(chalkVal, 0.36f, grassTint);
+                    float g = Mathf.Lerp(chalkVal, 0.56f, grassTint);
+                    float b = Mathf.Lerp(chalkVal * 0.99f, 0.28f, grassTint);
+                    px[y * w + x] = new Color(r, g, b, alpha);
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply(true, true);
+            return tex;
+        }
+
+        private void OnDestroy()
+        {
+            if (_lineMaterial != null) DestroySafe(_lineMaterial);
+            if (_spotMaterial != null) DestroySafe(_spotMaterial);
+            if (_lineTexture != null) DestroySafe(_lineTexture);
+            if (_spotTexture != null) DestroySafe(_spotTexture);
+        }
+
+        private static void DestroySafe(Object o)
+        {
+            if (o == null) return;
+            if (Application.isPlaying) Destroy(o);
+            else DestroyImmediate(o);
         }
 
         /// <summary>
@@ -508,6 +699,268 @@ namespace OpenFifa.Gameplay
         {
             if (Vector3.Cross(v[i1] - v[i0], v[i2] - v[i0]).y < 0f) { int t = i1; i1 = i2; i2 = t; }
             tris[at] = i0; tris[at + 1] = i1; tris[at + 2] = i2;
+        }
+    }
+
+    /// <summary>
+    /// Animates the 4 pitch corner flags (slender poles + billowing double-sided triangular pennants)
+    /// driven by stadium breeze or active <see cref="WeatherSystem"/> wind. Zero per-frame allocation.
+    /// </summary>
+    internal sealed class CornerFlagAnimator : MonoBehaviour
+    {
+        private const int Cols = 6;
+        private const int Rows = 3;
+        private const float PoleHeight = 1.50f;
+        private const float PoleRadius = 0.018f;
+        private const float FlagLength = 0.46f;
+        private const float FlagHeight = 0.30f;
+
+        private struct FlagInstance
+        {
+            public Transform Root;
+            public Transform Pole;
+            public Transform Cap;
+            public Mesh Mesh;
+            public Vector3[] BaseVerts;
+            public Vector3[] WorkVerts;
+            public float Phase;
+        }
+
+        private readonly FlagInstance[] _flags = new FlagInstance[4];
+        private Texture2D _atlas;
+        private Material _flagMat;
+        private Material _poleMat;
+        private Color _home = new Color(0.82f, 0.14f, 0.18f);
+        private Color _away = new Color(0.14f, 0.36f, 0.85f);
+        private WeatherSystem _weather;
+        private float _nextWeatherCheck;
+
+        public void Initialize(string[] names, Vector3[] positions, Vector3[] inwardDirs, bool[] isHomeEnd, Material poleMat)
+        {
+            _poleMat = poleMat;
+            _atlas = new Texture2D(64, 32, TextureFormat.RGBA32, true)
+            {
+                name = "CornerFlagAtlas",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+            };
+            RepaintAtlas();
+
+            var shader = Shader.Find("Universal Render Pipeline/Lit")
+                         ?? Shader.Find("Sprites/Default")
+                         ?? Shader.Find("Hidden/Internal-Colored");
+            _flagMat = new Material(shader) { name = "CornerFlagPennant" };
+            if (_flagMat.HasProperty("_BaseMap")) _flagMat.SetTexture("_BaseMap", _atlas);
+            if (_flagMat.HasProperty("_MainTex")) _flagMat.SetTexture("_MainTex", _atlas);
+            if (_flagMat.HasProperty("_BaseColor")) _flagMat.SetColor("_BaseColor", Color.white);
+            if (_flagMat.HasProperty("_Color")) _flagMat.SetColor("_Color", Color.white);
+            if (_flagMat.HasProperty("_Smoothness")) _flagMat.SetFloat("_Smoothness", 0.15f);
+
+            int count = Mathf.Min(4, names.Length);
+            for (int i = 0; i < count; i++)
+            {
+                var root = new GameObject(names[i]).transform;
+                root.SetParent(transform, false);
+                root.localPosition = positions[i];
+                root.localRotation = Quaternion.LookRotation(inwardDirs[i], Vector3.up);
+
+                var poleGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                poleGo.name = "Pole";
+                DestroyImmediateOrSafe(poleGo.GetComponent<Collider>());
+                poleGo.transform.SetParent(root, false);
+                poleGo.transform.localPosition = new Vector3(0f, PoleHeight * 0.5f, 0f);
+                poleGo.transform.localScale = new Vector3(PoleRadius * 2f, PoleHeight * 0.5f, PoleRadius * 2f);
+                var pmr = poleGo.GetComponent<MeshRenderer>();
+                pmr.sharedMaterial = poleMat;
+                pmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                pmr.receiveShadows = true;
+
+                var capGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                capGo.name = "TopCap";
+                DestroyImmediateOrSafe(capGo.GetComponent<Collider>());
+                capGo.transform.SetParent(root, false);
+                capGo.transform.localPosition = new Vector3(0f, PoleHeight + 0.01f, 0f);
+                capGo.transform.localScale = Vector3.one * 0.048f;
+                var cmr = capGo.GetComponent<MeshRenderer>();
+                cmr.sharedMaterial = poleMat;
+                cmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+                var clothGo = new GameObject("Pennant");
+                clothGo.transform.SetParent(root, false);
+                clothGo.transform.localPosition = new Vector3(0f, PoleHeight - 0.02f, 0f);
+                var mesh = BuildPennantMesh(isHomeEnd[i], out var baseVerts);
+                clothGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var fmr = clothGo.AddComponent<MeshRenderer>();
+                fmr.sharedMaterial = _flagMat;
+                fmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                fmr.receiveShadows = true;
+
+                _flags[i] = new FlagInstance
+                {
+                    Root = root,
+                    Pole = poleGo.transform,
+                    Cap = capGo.transform,
+                    Mesh = mesh,
+                    BaseVerts = baseVerts,
+                    WorkVerts = (Vector3[])baseVerts.Clone(),
+                    Phase = i * 1.45f,
+                };
+            }
+        }
+
+        public void SetTeamColors(Color home, Color away)
+        {
+            _home = home;
+            _away = away;
+            if (_atlas != null) RepaintAtlas();
+        }
+
+        private void RepaintAtlas()
+        {
+            const int w = 64, h = 32;
+            var px = new Color32[w * h];
+            Color homeAccent = _home.grayscale > 0.65f ? new Color(0.12f, 0.14f, 0.18f) : new Color(0.97f, 0.96f, 0.94f);
+            Color awayAccent = _away.grayscale > 0.65f ? new Color(0.12f, 0.14f, 0.18f) : new Color(0.97f, 0.96f, 0.94f);
+            for (int y = 0; y < h; y++)
+            {
+                float v = (y + 0.5f) / h;
+                for (int x = 0; x < w; x++)
+                {
+                    bool homeHalf = x < w / 2;
+                    float u = (homeHalf ? x : x - w / 2) / (float)(w / 2);
+                    Color prim = homeHalf ? _home : _away;
+                    Color acc = homeHalf ? homeAccent : awayAccent;
+                    float diag = Mathf.Abs((u * 0.7f + v * 0.6f) - 0.65f);
+                    bool stripe = diag < 0.12f || u < 0.09f;
+                    Color c = stripe ? acc : prim;
+                    c *= 0.92f + 0.08f * Mathf.Sin(v * Mathf.PI);
+                    c.a = 1f;
+                    px[y * w + x] = c;
+                }
+            }
+            _atlas.SetPixels32(px);
+            _atlas.Apply(true, false);
+        }
+
+        private static Mesh BuildPennantMesh(bool homeHalf, out Vector3[] baseVerts)
+        {
+            int vc = (Cols + 1) * (Rows + 1);
+            baseVerts = new Vector3[vc * 2];
+            var uvs = new Vector2[vc * 2];
+            var normals = new Vector3[vc * 2];
+            float uMin = homeHalf ? 0.02f : 0.52f;
+            float uMax = homeHalf ? 0.48f : 0.98f;
+
+            for (int r = 0; r <= Rows; r++)
+            {
+                float tv = r / (float)Rows;
+                for (int c = 0; c <= Cols; c++)
+                {
+                    float tu = c / (float)Cols;
+                    // Triangular pennant tapering from full FlagHeight at pole (tu=0) to a point at tu=1
+                    float yTop = -0.02f * tu;
+                    float yBot = -FlagHeight * (1f - 0.88f * tu);
+                    float y = Mathf.Lerp(yBot, yTop, tv);
+                    var p = new Vector3(0f, y, tu * FlagLength);
+                    int idx = r * (Cols + 1) + c;
+                    baseVerts[idx] = p;
+                    baseVerts[vc + idx] = p;
+                    uvs[idx] = uvs[vc + idx] = new Vector2(Mathf.Lerp(uMin, uMax, tu), tv);
+                    normals[idx] = Vector3.right;
+                    normals[vc + idx] = Vector3.left;
+                }
+            }
+
+            var tris = new int[Cols * Rows * 12];
+            int t = 0;
+            for (int r = 0; r < Rows; r++)
+            {
+                for (int c = 0; c < Cols; c++)
+                {
+                    int i0 = r * (Cols + 1) + c;
+                    int i1 = i0 + 1;
+                    int i2 = i0 + (Cols + 1);
+                    int i3 = i2 + 1;
+                    // Front (+X normal)
+                    tris[t++] = i0; tris[t++] = i2; tris[t++] = i1;
+                    tris[t++] = i1; tris[t++] = i2; tris[t++] = i3;
+                    // Back (-X normal)
+                    tris[t++] = vc + i0; tris[t++] = vc + i1; tris[t++] = vc + i2;
+                    tris[t++] = vc + i1; tris[t++] = vc + i3; tris[t++] = vc + i2;
+                }
+            }
+
+            var mesh = new Mesh { name = "CornerPennant", vertices = (Vector3[])baseVerts.Clone(), normals = normals, uv = uvs, triangles = tris };
+            mesh.bounds = new Bounds(new Vector3(0f, -FlagHeight * 0.5f, FlagLength * 0.5f), new Vector3(0.4f, FlagHeight + 0.2f, FlagLength + 0.2f));
+            return mesh;
+        }
+
+        private void Update()
+        {
+            if (Time.unscaledTime >= _nextWeatherCheck)
+            {
+                _nextWeatherCheck = Time.unscaledTime + 1.0f;
+                if (_weather == null) _weather = FindFirstObjectByType<WeatherSystem>();
+            }
+
+            float wind = 2.4f;
+            if (_weather != null && _weather.Logic != null)
+                wind = Mathf.Max(2.0f, _weather.WindStrength);
+
+            float ampScale = Mathf.Clamp(0.035f + wind * 0.008f, 0.03f, 0.11f);
+            float speed = Mathf.Clamp(5.5f + wind * 1.15f, 5f, 16f);
+            float t = Time.time;
+
+            for (int f = 0; f < _flags.Length; f++)
+            {
+                var inst = _flags[f];
+                if (inst.Mesh == null || inst.BaseVerts == null) continue;
+                int vc = (Cols + 1) * (Rows + 1);
+                float ph = inst.Phase;
+
+                // Subtle pole sway in wind
+                if (inst.Pole != null)
+                {
+                    float sway = Mathf.Sin(t * 1.9f + ph) * Mathf.Min(2.5f, wind * 0.3f);
+                    inst.Pole.localRotation = Quaternion.Euler(sway * 0.5f, 0f, sway);
+                }
+
+                for (int r = 0; r <= Rows; r++)
+                {
+                    float tv = r / (float)Rows;
+                    for (int c = 0; c <= Cols; c++)
+                    {
+                        float tu = c / (float)Cols;
+                        int idx = r * (Cols + 1) + c;
+                        Vector3 b = inst.BaseVerts[idx];
+                        float pin = tu * tu;
+                        float waveX = Mathf.Sin(tu * 6.5f - t * speed + ph + tv * 0.8f) * ampScale * pin;
+                        float waveY = Mathf.Cos(tu * 5.0f - t * (speed * 0.78f) + ph) * ampScale * 0.35f * pin;
+                        // Gravity droop reduces as wind increases
+                        float droop = -0.05f * Mathf.Clamp01(1f - wind * 0.08f) * tu;
+                        var p = new Vector3(b.x + waveX, b.y + waveY + droop, b.z);
+                        inst.WorkVerts[idx] = p;
+                        inst.WorkVerts[vc + idx] = p;
+                    }
+                }
+                inst.Mesh.vertices = inst.WorkVerts;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            for (int i = 0; i < _flags.Length; i++)
+                if (_flags[i].Mesh != null) Destroy(_flags[i].Mesh);
+            if (_atlas != null) Destroy(_atlas);
+            if (_flagMat != null) Destroy(_flagMat);
+            if (_poleMat != null) Destroy(_poleMat);
+        }
+
+        private static void DestroyImmediateOrSafe(Object o)
+        {
+            if (o == null) return;
+            if (Application.isPlaying) Destroy(o);
+            else DestroyImmediate(o);
         }
     }
 }

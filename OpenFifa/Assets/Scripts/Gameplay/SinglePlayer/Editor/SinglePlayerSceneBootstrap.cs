@@ -65,6 +65,38 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
             }
         }
 
+        /// <summary>Re-imports Athlete.fbx, rebuilds animations/controller, ensures shader keeps, and saves SinglePlayerMatch.unity.</summary>
+        public static void RebuildAllAssetsBatch()
+        {
+            int code = 1;
+            try
+            {
+                EnsureShaderKeepMaterials();
+                AssetDatabase.ImportAsset(AthleteModelPath, ImportAssetOptions.ForceUpdate);
+                OpenFifa.Editor.FootballAnimationBuilder.BuildAll();
+                AssetDatabase.Refresh();
+                CreateScene();
+                Debug.Log(OpenFifa.Editor.AthleteImportReport.Report(AthleteModelPath));
+                var athlete = AssetDatabase.LoadAssetAtPath<GameObject>(AthleteModelPath);
+                if (athlete != null)
+                {
+                    foreach (var smr in athlete.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    {
+                        var m = smr.sharedMesh;
+                        if (m != null)
+                            Debug.Log($"[AthleteImport] {smr.name}: blendShapes={m.blendShapeCount}, tris={m.triangles.Length / 3}, verts={m.vertexCount}");
+                    }
+                }
+                AssetDatabase.SaveAssets();
+                code = 0;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[OpenFootball] asset rebuild failed: " + e);
+            }
+            EditorApplication.Exit(code);
+        }
+
         /// <summary>Builds the scene from scratch (idempotent) and saves it. Returns the scene path.</summary>
         public static string CreateScene()
         {
@@ -73,7 +105,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
             var camGo = new GameObject("Broadcast Camera");
             camGo.tag = "MainCamera";
             var cam = camGo.AddComponent<Camera>();
-            cam.fieldOfView = 27f;
+            cam.fieldOfView = BroadcastRig.EaTeleFov;
             var camData = camGo.AddComponent<UniversalAdditionalCameraData>();
             camData.renderPostProcessing = true;
             camGo.AddComponent<AudioListener>();
@@ -81,9 +113,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
 
             var sun = new GameObject("Sun").AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 1.2f;
-            sun.shadows = LightShadows.Soft;
-            sun.transform.rotation = Quaternion.Euler(40f, -75f, 0f);
+            BroadcastLighting.ConfigureSun(sun, StadiumTimeOfDay.Daylight, 1f, 1f, rotateSun: true);
 
             EnsureRendererSetup();
             EnsureShaderKeepMaterials();
@@ -93,10 +123,13 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
             volume.priority = 0f;
             volume.sharedProfile = EnsureVolumeProfile();
 
+            OpenFifa.Gameplay.SinglePlayer.UI.EaFcTheme.EnsureEventSystem();
+
             var root = new GameObject("SinglePlayerMatch");
             var controller = root.AddComponent<SinglePlayerMatchController>();
             root.AddComponent<SinglePlayerHud>();
             root.AddComponent<SinglePlayerHudCanvas>();
+            root.AddComponent<OpenFifa.Gameplay.SinglePlayer.UI.EaFcUiDirector>();
             root.AddComponent<SinglePlayerCapture>();
 
             // Use the mannequin only when the animator controller exists; otherwise the capsules read better than a T-pose.
@@ -172,45 +205,51 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
                 AssetDatabase.CreateAsset(profile, VolumeProfilePath);
             }
             bool changed = false;
-            if (!profile.Has<Tonemapping>())
+            var tone = profile.Has<Tonemapping>() ? GetComponentFromProfile<Tonemapping>(profile) : AddComponent<Tonemapping>(profile);
+            if (tone.mode.value != TonemappingMode.ACES || !tone.mode.overrideState) { tone.mode.Override(TonemappingMode.ACES); changed = true; }
+
+            bool addedColour = !profile.Has<ColorAdjustments>();
+            var colour = addedColour ? AddComponent<ColorAdjustments>(profile) : GetComponentFromProfile<ColorAdjustments>(profile);
+            if (addedColour || !Mathf.Approximately(colour.saturation.value, 8f) || !Mathf.Approximately(colour.contrast.value, 15f))
             {
-                var tone = AddComponent<Tonemapping>(profile);
-                tone.mode.Override(TonemappingMode.ACES);
+                colour.postExposure.Override(0.08f);
+                colour.contrast.Override(15f);
+                colour.saturation.Override(8f);
                 changed = true;
             }
-            if (!profile.Has<ColorAdjustments>())
+
+            bool addedWb = !profile.Has<WhiteBalance>();
+            var wb = addedWb ? AddComponent<WhiteBalance>(profile) : GetComponentFromProfile<WhiteBalance>(profile);
+            if (addedWb || !Mathf.Approximately(wb.temperature.value, 8f))
             {
-                var colour = AddComponent<ColorAdjustments>(profile);
-                colour.postExposure.Override(0.05f); // ACES darkens mid-tones; the trilight fill (BroadcastLighting) adds the rest
-                colour.contrast.Override(10f); // mild S-curve
-                colour.saturation.Override(-15f);
+                wb.temperature.Override(8f);
                 changed = true;
             }
-            if (!profile.Has<WhiteBalance>())
-            {
-                AddComponent<WhiteBalance>(profile).temperature.Override(12f); // warm afternoon grade
-                changed = true;
-            }
+
             if (!profile.Has<LiftGammaGain>())
             {
                 var lgg = AddComponent<LiftGammaGain>(profile);
-                lgg.lift.Override(new Vector4(1f, 0.995f, 0.98f, 0.02f)); // slight warm lift of the blacks
+                lgg.lift.Override(new Vector4(1f, 0.995f, 0.98f, 0.02f));
                 lgg.gain.Override(new Vector4(1f, 0.995f, 0.985f, 0f));
                 changed = true;
             }
-            if (!profile.Has<Vignette>())
+
+            bool addedVig = !profile.Has<Vignette>();
+            var vig = addedVig ? AddComponent<Vignette>(profile) : GetComponentFromProfile<Vignette>(profile);
+            if (addedVig || !Mathf.Approximately(vig.intensity.value, 0.13f))
             {
-                var vig = AddComponent<Vignette>(profile);
-                vig.intensity.Override(0.16f);
+                vig.intensity.Override(0.13f);
                 vig.smoothness.Override(0.45f);
                 changed = true;
             }
-            if (!profile.Has<Bloom>())
+
+            bool addedBloom = !profile.Has<Bloom>();
+            var bloom = addedBloom ? AddComponent<Bloom>(profile) : GetComponentFromProfile<Bloom>(profile);
+            if (addedBloom || !Mathf.Approximately(bloom.intensity.value, 0.40f))
             {
-                var bloom = AddComponent<Bloom>(profile);
-                bloom.threshold.Override(1.1f); // only HDR-bright lamps and halos, not white kits or lines
-                bloom.intensity.Override(0.35f);
-                bloom.scatter.Override(0.6f);
+                bloom.threshold.Override(1.05f);
+                bloom.intensity.Override(0.40f);
+                bloom.scatter.Override(0.62f);
                 changed = true;
             }
             if (changed)
@@ -220,6 +259,9 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
             }
             return profile;
         }
+
+        private static T GetComponentFromProfile<T>(VolumeProfile profile) where T : VolumeComponent
+            => profile.TryGet<T>(out var comp) ? comp : AddComponent<T>(profile);
 
         private static T AddComponent<T>(VolumeProfile profile) where T : VolumeComponent
         {
@@ -274,7 +316,23 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
                 m.renderQueue = (int)RenderQueue.Transparent;
                 AssetDatabase.CreateAsset(m, particlesPath);
             }
+            EnsureSimpleShaderKeep("OpenFifa/Eye", ShaderKeepFolder + "/KeepEye.mat", "KeepEye");
+            EnsureSimpleShaderKeep("OpenFifa/Hair", ShaderKeepFolder + "/KeepHair.mat", "KeepHair");
+            EnsureSimpleShaderKeep("OpenFifa/SkyDome", ShaderKeepFolder + "/KeepSkyDome.mat", "KeepSkyDome");
+            EnsureSimpleShaderKeep("OpenFifa/Turf", ShaderKeepFolder + "/KeepTurfCustom.mat", "KeepTurfCustom");
             AssetDatabase.SaveAssets();
+        }
+
+        private static void EnsureSimpleShaderKeep(string shaderName, string assetPath, string matName)
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(assetPath) != null) return;
+            var s = Shader.Find(shaderName);
+            if (s == null)
+            {
+                Debug.LogWarning("[OpenFootball] custom shader missing for Keep material: " + shaderName);
+                return;
+            }
+            AssetDatabase.CreateAsset(new Material(s) { name = matName }, assetPath);
         }
 
         private static RuntimeAnimatorController TryBuildAnimator()
