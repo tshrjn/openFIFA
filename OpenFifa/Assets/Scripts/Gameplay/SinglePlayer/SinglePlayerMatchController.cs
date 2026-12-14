@@ -437,12 +437,21 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 culler.Rig = BroadcastCamera;
             }
 
-            _ball = GameObject.CreatePrimitive(PrimitiveType.Sphere).transform;
-            _ball.name = "Ball";
-            SetBallRadius(new BallSimConfig().Radius);
-            Destroy(_ball.GetComponent<Collider>());
-            Tint(_ball.gameObject, Color.white);
-            ApplyBallPattern(_ball.gameObject);
+            var proBall = HyperrealAssetBinder.TryInstantiateMatchBall();
+            if (proBall != null)
+            {
+                _ball = proBall.transform;
+                SetBallRadius(new BallSimConfig().Radius);
+            }
+            else
+            {
+                _ball = GameObject.CreatePrimitive(PrimitiveType.Sphere).transform;
+                _ball.name = "Ball";
+                SetBallRadius(new BallSimConfig().Radius);
+                Destroy(_ball.GetComponent<Collider>());
+                Tint(_ball.gameObject, Color.white);
+                ApplyBallPattern(_ball.gameObject);
+            }
             BroadcastCamera.Ball = _ball;
             _ballShadow = BuildBallShadow("BallContactShadow", 3052);
             _ballSunShadow = BuildBallShadow("BallSunShadow", 3048);
@@ -864,10 +873,14 @@ namespace OpenFifa.Gameplay.SinglePlayer
             root.SetParent(transform, false);
             float z = side * pitch.HalfLength;
             float hw = pitch.GoalWidth * 0.5f, h = pitch.GoalHeight, r = 0.06f;
-            Post(root, new Vector3(-hw, h * 0.5f, z), new Vector3(r * 2f, h * 0.5f, r * 2f), Quaternion.identity);
-            Post(root, new Vector3(hw, h * 0.5f, z), new Vector3(r * 2f, h * 0.5f, r * 2f), Quaternion.identity);
-            Post(root, new Vector3(0f, h, z), new Vector3(r * 2f, hw, r * 2f), Quaternion.Euler(0f, 0f, 90f));
-            var netMat = BuildNet(root, side, z, hw, h);
+            bool hasProGoal = HyperrealAssetBinder.TryInstantiateGoalFrame(root, side, z, pitch.GoalWidth, pitch.GoalHeight) != null;
+            if (!hasProGoal)
+            {
+                Post(root, new Vector3(-hw, h * 0.5f, z), new Vector3(r * 2f, h * 0.5f, r * 2f), Quaternion.identity);
+                Post(root, new Vector3(hw, h * 0.5f, z), new Vector3(r * 2f, h * 0.5f, r * 2f), Quaternion.identity);
+                Post(root, new Vector3(0f, h, z), new Vector3(r * 2f, hw, r * 2f), Quaternion.Euler(0f, 0f, 90f));
+            }
+            var netMat = BuildNet(root, side, z, hw, h, includeBackFrame: !hasProGoal);
             var netTf = root.Find("Net");
             if (netTf != null) GoalNetDeformer.Attach(netTf.gameObject, _ball, side);
             _netMaterials.Add(netMat);
@@ -888,7 +901,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// keeper and the far pitch stay visible through it. Sprites/Default is in the always-included shader list, so
         /// it blends in the player build without depending on a URP keyword variant being kept; it renders both faces.
         /// </summary>
-        private static Material BuildNet(Transform root, int side, float z, float hw, float h)
+        private static Material BuildNet(Transform root, int side, float z, float hw, float h, bool includeBackFrame = true)
         {
             float zt = z + side * NetTopDepth, zb = z + side * NetBottomDepth;
             var verts = new List<Vector3>();
@@ -920,6 +933,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
+
+            if (!includeBackFrame) return mat;
 
             // Back frame: the top back bar and the ground bars that hold the net (thin, grey).
             var frame = new Color(0.78f, 0.78f, 0.8f);

@@ -71,11 +71,22 @@ namespace OpenFifa.Gameplay
             var normal = MakeTexture("TurfNormal", nw, nh, true, TextureWrapMode.Clamp, q.TurfBaseAniso, false,
                 TurfMath.BaseNormalMap(nw, nh, surfaceLength, surfaceWidth, fieldLength, fieldWidth, eff, ax));
 
-            byte[] detailBytes = TurfMath.DetailAlbedo(ds, eff);
-            ApplyMicroBladeSpeckle(detailBytes, ds, eff.Seed);
-            var detail = MakeTexture("TurfDetail", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, compress, detailBytes);
-            var detailN = MakeTexture("TurfDetailNormal", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, false,
-                TurfMath.DetailNormal(ds, eff, ax, 2.6f));
+            Texture2D detail, detailN;
+            float detailTileMetres = eff.DetailTileMetres;
+            if (HyperrealAssetBinder.TryLoadTurfBladeDetailMaps(out var bakedDetail, out var bakedDetailN))
+            {
+                detail = bakedDetail;
+                detailN = bakedDetailN;
+                detailTileMetres = 1.6f; // 1m x 1m physical 3D ryegrass Cycles bake tiled crisply without repetition
+            }
+            else
+            {
+                byte[] detailBytes = TurfMath.DetailAlbedo(ds, eff);
+                ApplyMicroBladeSpeckle(detailBytes, ds, eff.Seed);
+                detail = MakeTexture("TurfDetail", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, compress, detailBytes);
+                detailN = MakeTexture("TurfDetailNormal", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, false,
+                    TurfMath.DetailNormal(ds, eff, ax, 2.6f));
+            }
 
             SetTex(mat, "_BaseMap", baseMap);
             SetTex(mat, "_MainTex", baseMap);
@@ -88,7 +99,7 @@ namespace OpenFifa.Gameplay
             SetTex(mat, "_DetailNormalMap", detailN);
             SetFloat(mat, "_DetailAlbedoMapScale", 1.25f);
             SetFloat(mat, "_DetailNormalMapScale", 0.85f);
-            TurfMath.DetailTiling(surfaceLength, surfaceWidth, eff.DetailTileMetres, out float tx, out float ty);
+            TurfMath.DetailTiling(surfaceLength, surfaceWidth, detailTileMetres, out float tx, out float ty);
             if (mat.HasProperty("_DetailAlbedoMap")) mat.SetTextureScale("_DetailAlbedoMap", new Vector2(tx, ty));
             if (mat.HasProperty("_DetailNormalMap")) mat.SetTextureScale("_DetailNormalMap", new Vector2(tx, ty));
             SetFloat(mat, "_Metallic", 0f);

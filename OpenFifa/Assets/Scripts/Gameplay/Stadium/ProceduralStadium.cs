@@ -377,9 +377,11 @@ namespace OpenFifa.Gameplay
             Emit("Stadium Misc", ShadowCastingMode.Off, true, (_misc, _structure));
             for (int i = 0; i < _nearParts.Count; i++)
             {
+                if (_nearParts[i] == null) continue; // replaced by hyperreal dugout prefab already added to _nearOccluders
                 var go = Emit(_nearNames[i], ShadowCastingMode.Off, true, (_nearParts[i], _structure));
                 _nearOccluders.Add(go != null ? go.GetComponent<Renderer>() : null);
             }
+            BuildPitchsideBroadcastCameras();
             var ledParts = new (StadiumMeshBuffer, Material)[_led.Length];
             for (int g = 0; g < _led.Length; g++) ledParts[g] = (_ledBufs[g], _led[g]);
             Emit("LED Boards", ShadowCastingMode.Off, false, ledParts);
@@ -821,7 +823,19 @@ namespace OpenFifa.Gameplay
             int n = 0;
             foreach (var ac in Layout.DugoutCentres)
             {
-                var b = NearPart("Dugout " + n++);
+                string dName = "Dugout " + n++;
+                float dMid = d0 + sp.DugoutDepth * 0.5f;
+                var proDugout = HyperrealAssetBinder.TryInstantiateDugout(
+                    transform, dName, W(s, dMid, ac, 0f),
+                    Quaternion.LookRotation(Out(s), Vector3.up), sp.DugoutWidth);
+                if (proDugout != null)
+                {
+                    _nearParts.Add(null);
+                    _nearNames.Add(dName);
+                    _nearOccluders.Add(proDugout.GetComponentInChildren<Renderer>());
+                    continue;
+                }
+                var b = NearPart(dName);
                 float a0 = ac - sp.DugoutWidth * 0.5f, a1 = ac + sp.DugoutWidth * 0.5f;
                 Box(b, s, d1 - 0.12f, d1, a0, a1, 0f, hh, glass, front: true, back: true, top: false, ends: false);
                 Box(b, s, d0 - 0.2f, d1, a0, a1, hh, hh + 0.15f, white, bottom: true);
@@ -840,6 +854,22 @@ namespace OpenFifa.Gameplay
             Box(canopy, s, c0, c1, t1, t1 + 0.15f, 0f, th, glass, back: false);
             // The tunnel floor stays: it is flat and never in the way.
             FaceH(_misc, s, 0.015f, c0, c1, t0, t1, true, C(StadiumCell.ConcreteDark));
+        }
+
+        private void BuildPitchsideBroadcastCameras()
+        {
+            // Place pitchside broadcast box-lens cameras behind each goal corner aiming toward the penalty spot.
+            var ends = new[] { StandSide.HomeEnd, StandSide.AwayEnd };
+            for (int i = 0; i < ends.Length; i++)
+            {
+                var end = ends[i];
+                var camPos = W(end, 2.8f, Layout.HalfExtent(end) * 0.45f, 0f);
+                var lookTarget = W(end, -8.0f, 0f, 1.2f);
+                var dir = lookTarget - camPos;
+                dir.y = 0f;
+                var rot = dir.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : Quaternion.identity;
+                HyperrealAssetBinder.TryInstantiateBroadcastCamera(transform, "BroadcastCamera_" + end, camPos, rot);
+            }
         }
 
         private StadiumMeshBuffer NearPart(string name)
