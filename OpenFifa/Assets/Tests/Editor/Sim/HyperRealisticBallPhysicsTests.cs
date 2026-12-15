@@ -285,7 +285,8 @@ namespace OpenFifa.Tests.Editor.Sim
 
             float pureRollSpin = driven.Velocity.Flat.Magnitude / ball.Radius;
             float drivenRollSpin = SimMath.Sqrt(driven.Spin.X * driven.Spin.X + driven.Spin.Z * driven.Spin.Z);
-            Assert.AreEqual(pureRollSpin * 0.82f, drivenRollSpin, 0.5f, "driven pass launches with 0.82x under-rolling spin");
+            Assert.AreEqual(pureRollSpin * ac.DrivenPassLaunchSpinFraction, drivenRollSpin, 0.5f,
+                $"driven pass launches with {ac.DrivenPassLaunchSpinFraction:F2}x under-rolling spin");
 
             var b = new SimBall
             {

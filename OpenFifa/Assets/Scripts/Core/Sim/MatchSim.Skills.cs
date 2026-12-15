@@ -108,7 +108,7 @@ namespace OpenFifa.Core
             if (prof.HasFake && u < prof.FakeAt)
             {
                 // Selling the fake: the hips and shoulders dip toward the other side.
-                sway = (float)System.Math.Sin(System.Math.PI * u / prof.FakeAt);
+                sway = SimMath.SinDeterministic(SimMath.Pi * u / prof.FakeAt);
                 vel += SimMath.FromYaw(p.SkillEntryYaw - side * 1.5707964f) * (0.9f * sway);
             }
 

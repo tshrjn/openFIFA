@@ -360,6 +360,16 @@ namespace OpenFifa.Core
                     req.TargetPoint = new SimVec3(_s.Ball.Position.X + aim.X * t, 0f, goalZ);
                     req.HasTarget = true;
                 }
+                // Direct free kicks from 17-33 m automatically engage the over-the-wall DippingFreeKick solver in gameplay.
+                if (restart == RestartType.DirectFreeKick && style == KickStyle.Default && req.HasTarget)
+                {
+                    float dGoal = SimMath.FlatDistance(req.TargetPoint, _s.Ball.Position);
+                    if (dGoal >= 17f && dGoal <= 33f)
+                    {
+                        style = KickStyle.DippingFreeKick;
+                        req.Style = style;
+                    }
+                }
             }
 
             TimedFinishGrade grade = PlayerIntent.IsShotAction(act) && !throwIn ? p.TimedFinishGrade : TimedFinishGrade.None;
@@ -370,11 +380,11 @@ namespace OpenFifa.Core
             {
                 SimVec3 transferred = outVel + _s.Ball.Velocity.Flat * ac.VolleyBallVelocityTransfer;
                 if (SimVec3.Dot(transferred.Flat, outVel.Flat) > 0f) outVel = transferred;
-                if (_s.Ball.Velocity.Y > 0.3f && h < 0.65f)
+                if (_s.Ball.Velocity.Y > ac.HalfVolleyMinRisingVy && h < ac.HalfVolleyMaxHeight)
                 {
                     SimVec3 flatDir = outVel.Flat.Normalized;
                     if (flatDir.SqrMagnitude > 0.5f)
-                        k.Spin += SimVec3.Cross(SimVec3.Up, flatDir) * 8f;
+                        k.Spin += SimVec3.Cross(SimVec3.Up, flatDir) * ac.HalfVolleyTopSpinBonus;
                 }
             }
 
@@ -383,21 +393,40 @@ namespace OpenFifa.Core
                 outVel *= TimedFinishing.PaceScale(grade);
                 k.Spin *= TimedFinishing.SpinScale(grade);
             }
-            outVel = SimVec3.ClampMagnitude(outVel, _cfg.Ball.MaxSpeed);
+            float outSpeed = outVel.Magnitude;
+            if (header)
+            {
+                outVel = SimVec3.ClampMagnitude(outVel, SimMath.Min(_cfg.Ball.MaxSpeed, ac.HeaderMaxSpeed));
+            }
+            else if (PlayerIntent.IsShotAction(act) && !throwIn)
+            {
+                float capped = KickSolver.SoftCapSpeed(outSpeed, ac.ShotSoftCapStart, SimMath.Min(_cfg.Ball.MaxSpeed, ac.ShotSpeedHardCap));
+                if (outSpeed > 1e-4f && capped < outSpeed) outVel *= (capped / outSpeed);
+            }
+            else
+            {
+                outVel = SimVec3.ClampMagnitude(outVel, _cfg.Ball.MaxSpeed);
+            }
             k.Spin = SimVec3.ClampMagnitude(k.Spin, _cfg.Ball.MaxSpin);
 
             SimVec3 bp = _s.Ball.Position;
-            if (throwIn) bp = new SimVec3(bp.X, 1.9f, bp.Z);
-            else if (holding) bp = new SimVec3(bp.X, 1.0f, bp.Z);
+            if (throwIn) bp = new SimVec3(bp.X, ac.ThrowInReleaseHeight, bp.Z);
+            else if (holding) bp = new SimVec3(bp.X, ac.GkReleaseHeight, bp.Z);
             _s.Ball.Position = bp;
             _s.Ball.Velocity = outVel;
             _s.Ball.Spin = k.Spin;
             _s.Ball.InNet = 0;
             _s.Ball.ClearKnuckle();
-            if (k.Knuckle)
+            float launchSpeed = outVel.Magnitude;
+            float maxKnuckleSpinRad = SimMath.TwoPi * _cfg.Ball.KnuckleMaxSpinRevPerSec;
+            // Emergent knuckleball physics: any high-speed, near-zero-spin airborne foot strike (< KnuckleMaxSpinRevPerSec,
+            // >= EmergentKnuckleMinSpeed) enters the vortex-shedding regime automatically, in addition to KickStyle.Knuckle.
+            bool emergentKnuckle = !header && !throwIn && outVel.Y > ac.EmergentKnuckleMinVy
+                && launchSpeed >= ac.EmergentKnuckleMinSpeed && k.Spin.Magnitude < maxKnuckleSpinRad;
+            if (k.Knuckle || emergentKnuckle)
             {
-                // Per-strike phase: each knuckle shot wobbles its own way, identically in replays and predictions.
-                _s.Ball.KnuckleSeed = 0.05f + 0.95f * _s.Rng.NextFloat();
+                // Per-strike phase in [0, 1): each knuckle shot wobbles symmetrically left/right & up/down.
+                _s.Ball.KnuckleSeed = _s.Rng.NextFloat();
                 _s.Ball.KnuckleOrigin = bp;
             }
             _s.Ball.Grounded = bp.Y <= r + 1e-3f && outVel.Y <= 0.01f;
@@ -407,6 +436,8 @@ namespace OpenFifa.Core
             _s.LastTouchPlayer = id;
             _s.LastTouchTeam = p.Team;
             _s.KickSerial++;
+            _s.LastKickTick = _s.Tick;
+            _s.LastKickPosition = bp;
             p.ControlBlockedUntilTick = _s.Tick + _cfg.SecondsToTicks(ac.KickerControlCooldown);
             if (holding) ProtectKeeperRelease(p.Team, bp);
 
@@ -433,7 +464,7 @@ namespace OpenFifa.Core
                 _s.Shooter = id;
                 _s.PassLive = false;
                 if (p.Team == SimTeam.Home) _s.HomeShots++; else _s.AwayShots++;
-                Emit(MatchEventType.Shot, id, -1, p.Team, bp, speed, xg, header ? 1 : 0, act, style);
+                Emit(MatchEventType.Shot, id, -1, p.Team, bp, speed, xg, grade != TimedFinishGrade.None ? (int)grade : (header ? 1 : 0), act, style);
                 if (grade != TimedFinishGrade.None)
                     Emit(MatchEventType.TimedFinish, id, -1, p.Team, bp, speed, xg, (int)grade, act, style);
             }
@@ -456,7 +487,7 @@ namespace OpenFifa.Core
                 && TeamOf(requested) == team && !_s.Players[requested].SentOff)
                 return requested;
 
-            float cosCone = (float)System.Math.Cos(_cfg.Actions.PassAssistConeDeg * SimMath.Deg2Rad);
+            float cosCone = SimMath.CosDeterministic(_cfg.Actions.PassAssistConeDeg * SimMath.Deg2Rad);
             int best = -1;
             float bestScore = float.MinValue;
             int first = FirstId(team);

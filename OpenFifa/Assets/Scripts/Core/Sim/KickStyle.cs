@@ -26,5 +26,6 @@ namespace OpenFifa.Core
         Knuckle = 5,
         Trivela = 6,
         PowerShot = 7,
+        DippingFreeKick = 8,
     }
 }

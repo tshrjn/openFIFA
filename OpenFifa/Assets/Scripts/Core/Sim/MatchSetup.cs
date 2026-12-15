@@ -21,6 +21,12 @@ namespace OpenFifa.Core
         public SimVec3[] AwayFormation = DefaultFormation();
         public SimTeam FirstKickOff = SimTeam.Home;
 
+        /// <summary>Weather condition for headless/lockstep deterministic wind and surface water-film setup.</summary>
+        public WeatherType Weather = WeatherType.Clear;
+
+        /// <summary>When true, an explicit pitch surface override on <see cref="MatchSimConfig.Ball"/> is preserved even under rain/snow weather (only weather wind is applied).</summary>
+        public bool ExplicitSurfaceOverride;
+
         /// <summary>Slot of the kick-off taker in each squad (default: a striker).</summary>
         public int KickOffTakerSlot = 10;
 

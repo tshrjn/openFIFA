@@ -43,7 +43,7 @@ namespace OpenFifa.Tests.Editor.Sim
                 IntentAction act = k == 0 ? IntentAction.Lob : (k == 1 ? IntentAction.Cross : IntentAction.Pass);
                 bool throwIn = k == 2;
                 float e = (k == 0 ? ac.LobElevationDeg : (k == 1 ? ac.CrossElevationDeg : 25f)) * SimMath.Deg2Rad;
-                float spin = k == 0 ? -8f : (k == 1 ? -5f : 0f);
+                float spin = k == 0 ? -ac.LobBackSpin : (k == 1 ? -ac.CrossBackSpin : 0f);
                 for (float d = 3f; d <= 70f; d += 0.73f)
                 {
                     float exactSpeed = KickSolver.LoftedSpeed(throwIn ? SimMath.Max(d, 5f) : d, e, spin, ball);

@@ -16,17 +16,32 @@ namespace OpenFifa.Core
             float bdt = _cfg.BallDt;
             for (int sub = 0; sub < _cfg.BallSubsteps; sub++)
             {
+                bool wasInNet = _s.Ball.InNet != 0;
                 SimVec3 p0 = _s.Ball.Position;
-                BallStepFlags f = BallIntegrator.Step(ref _s.Ball, _cfg.Ball, _cfg.Pitch, bdt);
+                SimVec3 v0 = _s.Ball.Velocity;
+                float simTime = (_s.Tick * _cfg.BallSubsteps + sub) * bdt;
+                BallStepFlags f = BallIntegrator.Step(ref _s.Ball, _cfg.Ball, _cfg.Pitch, bdt, simTime);
                 if ((f & BallStepFlags.HitPost) != 0)
                     Emit(MatchEventType.PostHit, _s.LastTouchPlayer, -1, _s.LastTouchTeam, _s.Ball.Position, _s.Ball.Velocity.Magnitude);
                 if ((f & BallStepFlags.HitCrossbar) != 0)
                     Emit(MatchEventType.CrossbarHit, _s.LastTouchPlayer, -1, _s.LastTouchTeam, _s.Ball.Position, _s.Ball.Velocity.Magnitude);
-                if (_s.Ball.InNet != 0) break;
-                if (_s.Phase != SimMatchPhase.InPlay) continue;
-                CollideBallWithBodies(p0);
-                if (_s.Owner < 0) TrySaves();
-                if (_s.KeeperHolding) break;
+
+                if (!wasInNet && _s.Phase == SimMatchPhase.InPlay)
+                {
+                    // Swept body & goalkeeper checks ALWAYS run over [p0, p1] even if the ball crossed the
+                    // goal line inside this substep (prevents 38 m/s tunneling past a keeper or goal-line defender).
+                    bool crossedIntoNet = _s.Ball.InNet != 0;
+                    SimVec3 sweepP1 = crossedIntoNet ? p0 + v0 * bdt : _s.Ball.Position;
+                    SimVec3 sweepVel = crossedIntoNet ? v0 : _s.Ball.Velocity;
+                    int prevTouch = _s.LastTouchPlayer;
+                    CollideBallWithBodies(p0, sweepP1, sweepVel);
+                    bool bodyBlocked = _s.LastTouchPlayer != prevTouch;
+                    if (_s.Owner < 0 && !bodyBlocked) TrySaves(p0, sweepP1, sweepVel);
+                    bool intercepted = _s.KeeperHolding || _s.LastTouchPlayer != prevTouch;
+                    if (crossedIntoNet && intercepted && SimMath.Abs(_s.Ball.Position.Z) < _cfg.Pitch.HalfLength + _cfg.Ball.Radius)
+                        _s.Ball.InNet = 0;
+                }
+                if (_s.Ball.InNet != 0 || _s.KeeperHolding) break;
             }
         }
 
@@ -68,15 +83,15 @@ namespace OpenFifa.Core
         }
 
         /// <summary>
-        /// Keepers get one save attempt per kick, resolved when the ball reaches its closest approach (it crosses the
-        /// keeper's plane during the next ball substep). The ball must then be within reach along the dive: the
-        /// lateral offset from the keeper perpendicular to the ball's path, plus any height above a standing reach.
-        /// A catch leaves the ball at the catch point (it is gathered smoothly afterwards); a parry deflects it from
-        /// there; a beaten keeper cannot also grab the ball on the same kick.
+        /// Keepers get one save attempt per kick, resolved via continuous swept segment-vs-keeper-plane intersection
+        /// over [p0, p1] so even a 38 m/s thunderbolt can never tunnel past a goal-line keeper. Enforces
+        /// biomechanical reaction latency + time-gated dive reach and differentiates three physical glove outcomes:
+        /// Clean Catch (1), Outward Glove-Plane Strong Parry (0), and Bar/Post-Clearing Fingertip Tip (2).
         /// </summary>
-        private void TrySaves()
+        private void TrySaves(SimVec3 p0, SimVec3 p1, SimVec3 vRef)
         {
             float bdt = _cfg.BallDt;
+            var ac = _cfg.Actions;
             for (int t = 0; t < 2; t++)
             {
                 SimTeam team = t == 0 ? SimTeam.Home : SimTeam.Away;
@@ -88,51 +103,117 @@ namespace OpenFifa.Core
                 SimPlayerAttributes ka = AttributesOf(gk);
                 if (!ka.IsGoalkeeper || !InOwnPenaltyArea(team, k.Position)) continue;
 
-                SimBall b = _s.Ball;
-                if (!HeadingAtGoal(team, b)) continue;
+                // Evaluate heading-at-goal using the pre-net start point p0 & vRef so a 38 m/s ball crossing
+                // the goal line inside the substep is still intercepted at the keeper's plane!
+                var probe = new SimBall { Position = p0, Velocity = vRef };
+                if (!HeadingAtGoal(team, probe)) continue;
 
-                // Closest approach: wait until the ball crosses the keeper's plane within the next substep.
-                SimVec3 flatV = b.Velocity.Flat;
+                // Continuous swept intersection across the keeper's plane along [p0, p1] (zero 38 m/s tunneling).
+                SimVec3 flatV = vRef.Flat;
                 float flatSpeed = flatV.Magnitude;
+                if (flatSpeed < 1e-3f) continue;
                 SimVec3 dir = flatV / flatSpeed;
-                SimVec3 rel = (k.Position - b.Position).Flat;
-                float along = SimVec3.Dot(rel, dir);
-                if (along > 0.35f * flatSpeed * bdt) continue;
-                if (along < -0.5f) continue; // already past him
-                float tCa = SimMath.Max(0f, along) / flatSpeed;
-                SimVec3 ca = b.Position + b.Velocity * tCa + new SimVec3(0f, -0.5f * _cfg.Ball.Gravity * tCa * tCa, 0f);
+                SimVec3 rel0 = (k.Position - p0).Flat;
+                SimVec3 rel1 = (k.Position - p1).Flat;
+                float along0 = SimVec3.Dot(rel0, dir);
+                float along1 = SimVec3.Dot(rel1, dir);
+                float lookAhead = 0.35f * flatSpeed * bdt;
+                bool crossedDuringStep = along0 >= -0.05f && along1 <= lookAhead;
+                bool closeNow = along1 <= lookAhead && along1 >= -0.5f;
+                if (!crossedDuringStep && !closeNow) continue;
+
+                SimVec3 ca;
+                if (crossedDuringStep && along0 > along1 + 1e-5f)
+                {
+                    float frac = SimMath.Clamp01(along0 / (along0 - along1));
+                    ca = p0 + (p1 - p0) * frac;
+                }
+                else
+                {
+                    float tCa = SimMath.Max(0f, along1) / flatSpeed;
+                    ca = p1 + vRef * tCa + new SimVec3(0f, -0.5f * _cfg.Ball.Gravity * tCa * tCa, 0f);
+                }
 
                 // This is the keeper's one chance at this kick, whether or not it is in reach.
                 if (t == 0) _s.HomeSaveSerial = _s.KickSerial; else _s.AwaySaveSerial = _s.KickSerial;
-                float reach = _cfg.Actions.GkStandingReach + _cfg.Actions.GkDiveReachRange * SimPlayerAttributes.N(ka.GkDiving);
-                float lateral = SimMath.Abs(dir.X * rel.Z - dir.Z * rel.X) + SimMath.Max(0f, ca.Y - 2.0f);
-                if (ca.Y > _cfg.Actions.GkMaxReachHeight || lateral > reach) continue;
-
-                float speed = b.Velocity.Magnitude;
-                float p = 0.35f + 0.6f * SimPlayerAttributes.N(ka.GkReflexes)
-                          - SimMath.Max(0f, speed - 15f) * 0.02f - (lateral / reach) * _cfg.Actions.GkSaveStretchPenalty;
-                if (lateral <= _cfg.Actions.GkStandingReach) p += _cfg.Actions.GkSaveStandingBonus;
-                p = SimMath.Clamp(p, 0.03f, 0.97f);
-                if (_s.Rng.NextFloat() >= p)
+                float divingN = SimPlayerAttributes.N(ka.GkDiving);
+                float reflexesN = SimPlayerAttributes.N(ka.GkReflexes);
+                float handlingN = SimPlayerAttributes.N(ka.GkHandling);
+                float maxReach = ac.GkStandingReach + ac.GkDiveReachRange * divingN;
+                float diveSpeed = ac.GkDiveSpeedBase + ac.GkDiveSpeedSkillRange * divingN;
+                float diveAccel = ac.GkDiveAccelerationBase + ac.GkDiveAccelerationSkillRange * divingN;
+                float reach = maxReach;
+                float lowBallDepth = SimMath.Max(0f, ac.GkLowDiveThresholdHeight - ca.Y);
+                if (_s.LastKickTick >= 0)
                 {
-                    // Beaten: he cannot claim the ball as it goes past (it may still hit his body).
-                    k.ControlBlockedUntilTick = _s.Tick + _cfg.SecondsToTicks(0.3f);
+                    // True elapsed flight time from kick tick (fallback to kinematic time only on same-tick contact).
+                    float tFlight = _s.Tick > _s.LastKickTick
+                        ? (_s.Tick - _s.LastKickTick) * _cfg.Dt
+                        : SimMath.FlatDistance(_s.LastKickPosition, ca) / SimMath.Max(1f, vRef.Magnitude);
+                    // Getting down to low corner shots costs extra drop/dive time just like stretching to top corners.
+                    float tLowPenalty = lowBallDepth > 0f
+                        ? ac.GkLowDiveTimePenalty * (lowBallDepth / SimMath.Max(0.1f, ac.GkLowDiveThresholdHeight))
+                        : 0f;
+                    float tReact = ac.GkReactionTimeBase - ac.GkReactionTimeSkillReduction * reflexesN + tLowPenalty;
+                    float tMove = SimMath.Max(0f, tFlight - tReact);
+                    // Finite leg push-off dive acceleration (0.5*a*t^2 up to v_max, then constant v_max).
+                    float tAccel = diveSpeed / SimMath.Max(1f, diveAccel);
+                    float diveTravel = tMove <= tAccel
+                        ? (0.5f * diveAccel * tMove * tMove)
+                        : (0.5f * diveAccel * tAccel * tAccel + diveSpeed * (tMove - tAccel));
+                    reach = SimMath.Min(maxReach, ac.GkStandingReach + diveTravel);
+                }
+
+                // 2D Euclidean shoulder-to-ball dive-arc reach with symmetric low-ball dive-down vertical penalty.
+                SimVec3 relCa = (k.Position - ca).Flat;
+                float latDist = SimMath.Abs(dir.X * relCa.Z - dir.Z * relCa.X);
+                float vertOver = SimMath.Max(0f, ca.Y - ac.GkShoulderHeight);
+                float vertUnder = lowBallDepth * ac.GkLowDiveVerticalPenalty;
+                float vertEff = vertOver + vertUnder;
+                float arcDist = SimMath.Sqrt(latDist * latDist + vertEff * vertEff);
+                if (ca.Y > ac.GkMaxReachHeight || arcDist > reach) continue;
+
+                float speed = vRef.Magnitude;
+                float stretchRatio = SimMath.Clamp01(arcDist / SimMath.Max(0.1f, reach));
+                // Monotonic kinematic reach-timing margin with small stochastic skill noise (+/- GkSaveSkillNoise).
+                float noise = (_s.Rng.NextFloat() - 0.5f) * 2f * ac.GkSaveSkillNoise;
+                float reachMargin = (1f - stretchRatio)
+                    + ac.GkReachReflexBonus * reflexesN
+                    - SimMath.Max(0f, speed - ac.GkReachSpeedPenaltyStart) * ac.GkReachSpeedPenaltySlope
+                    + noise;
+                if (arcDist <= ac.GkStandingReach) reachMargin += ac.GkReachStandingBonus;
+                if (reachMargin < ac.GkReachMinMargin)
+                {
+                    // Beaten: keeper's glove arrives after the ball passes his plane.
+                    k.ControlBlockedUntilTick = _s.Tick + _cfg.SecondsToTicks(ac.GkBeatenCooldownSeconds);
                     continue;
                 }
 
                 int shooter = _s.ShotLive ? _s.Shooter : _s.LastTouchPlayer;
-                float pCatch = SimPlayerAttributes.N(ka.GkHandling) * 0.95f - SimMath.Max(0f, speed - 14f) * 0.035f
-                               - (lateral > _cfg.Actions.GkStandingReach ? 0.25f : 0f)
-                               + SimMath.Max(0f, 12f - speed) * 0.05f; // slow balls are simply gathered
-                bool caught = _s.Rng.NextFloat() < pCatch;
-                Emit(MatchEventType.Save, gk, shooter, team, ca, speed, 0f, caught ? 1 : 0);
+                // Continuous smooth probability curve for Catch vs Strong Parry vs Fingertip Tip (zero hard step).
+                float mBallKg = SimMath.Max(1e-4f, _cfg.Ball.Mass);
+                float gripImpulseCap = mBallKg * ac.GkHandlingCatchSpeedMax
+                    * (ac.GkGripHandlingBase + ac.GkGripHandlingSkill * handlingN)
+                    * (1f - ac.GkGripStretchDrop * stretchRatio);
+                float ballMomentum = mBallKg * speed;
+                float pMomentum = SimMath.Clamp01(0.5f + (gripImpulseCap - ballMomentum) / SimMath.Max(1e-3f, ac.GkCatchProbTransitionBand * gripImpulseCap));
+                float pStretch = SimMath.Clamp01((ac.GkCatchMaxStretch - stretchRatio) / SimMath.Max(0.05f, ac.GkCatchStretchFadeWidth));
+                float catchProb = pMomentum * pStretch;
+                bool caught = catchProb > 0f && (catchProb >= 1f || _s.Rng.NextFloat() < catchProb);
+                bool fingertipTip = !caught && stretchRatio >= ac.GkFingertipStretchThreshold;
+                GkSaveKind saveKind = caught ? GkSaveKind.Catch : (fingertipTip ? GkSaveKind.FingertipTip : GkSaveKind.StrongParry);
+
+                Emit(MatchEventType.Save, gk, shooter, team, ca, speed, stretchRatio, (int)saveKind);
                 _s.PassLive = false;
                 _s.LastTouchPlayer = gk;
                 _s.LastTouchTeam = team;
                 _s.Ball.Position = new SimVec3(ca.X, SimMath.Max(ca.Y, _cfg.Ball.Radius), ca.Z);
                 _s.Ball.ClearKnuckle();
-                // A save is not a deliberate play: the offside mask stays (Law 11).
-                if (caught)
+                int goalSign = -AttackSign(team);
+                float side = ca.X >= k.Position.X ? 1f : -1f;
+                if (SimMath.Abs(ca.X - k.Position.X) < 0.05f) side = ca.X >= 0f ? 1f : -1f;
+
+                if (saveKind == GkSaveKind.Catch)
                 {
                     _s.ShotLive = false;
                     _s.PenaltyKicker = -1;
@@ -145,17 +226,62 @@ namespace OpenFifa.Core
                 }
                 else
                 {
-                    // Parry: ShotLive stays, so a parry that still goes in is the shooter's goal.
+                    // Pure data-driven rigid-body latex-glove plane contact impulse (zero inline constants!):
+                    // Hand velocity vHand + dive-angled palmNormal + GkGloveRestitution + GkGloveFriction derive vOut & spin.
                     NoteTouch(gk);
-                    float side = ca.X >= k.Position.X ? 1f : -1f;
-                    float highBias = SimMath.Clamp01((ca.Y - _cfg.Pitch.GoalHeight * 0.7f) / SimMath.Max(0.1f, _cfg.Pitch.GoalHeight * 0.3f));
-                    float vz = -b.Velocity.Z * _cfg.Actions.GkParrySpeedFactor * (1f - 0.3f * highBias);
-                    float vx = b.Velocity.X * 0.4f + side * (2f + 4f * _s.Rng.NextFloat() + 1.5f * highBias);
-                    float vy = 1f + speed * 0.12f + 1.8f * highBias;
-                    _s.Ball.Velocity = new SimVec3(vx, vy, vz);
-                    _s.Ball.Spin = SimVec3.ClampMagnitude(new SimVec3(-vz * 0.25f, side * 12f, vx * 0.25f), _cfg.Ball.MaxSpin);
+                    bool isTip = saveKind == GkSaveKind.FingertipTip;
+                    bool overBar = ca.Y >= _cfg.Pitch.GoalHeight * ac.GkHighShotBarFraction;
+                    SimVec3 vHand = new SimVec3(
+                        side * diveSpeed * stretchRatio * ac.GkHandLateralSpeedFactor,
+                        isTip && overBar
+                            ? ac.GkHandTipOverBarVy
+                            : (ca.Y > ac.GkShoulderHeight ? ac.GkHandHighDiveVy * stretchRatio : ac.GkHandLowDiveVy),
+                        -goalSign * (isTip ? ac.GkHandTipForwardVz : ac.GkHandParryForwardVz));
+
+                    SimVec3 palmNormal;
+                    if (isTip)
+                    {
+                        palmNormal = overBar
+                            ? new SimVec3(side * ac.GkTipOverBarNormalX, ac.GkTipOverBarNormalY, -goalSign * ac.GkTipOverBarNormalZ).Normalized
+                            : new SimVec3(side * ac.GkTipWideNormalX, ac.GkTipWideNormalY, -goalSign * ac.GkTipWideNormalZ).Normalized;
+                    }
+                    else
+                    {
+                        float outRad = (ac.GkParryOutwardAngleDeg * ac.GkParryOutwardNormalScale) * SimMath.Deg2Rad;
+                        float sinOut = SimMath.SinDeterministic(outRad);
+                        float cosOut = SimMath.CosDeterministic(outRad);
+                        float highFloor = _cfg.Pitch.GoalHeight * ac.GkHighShotBarFraction;
+                        float highBias = SimMath.Clamp01((ca.Y - highFloor) / SimMath.Max(0.1f, _cfg.Pitch.GoalHeight - highFloor));
+                        palmNormal = new SimVec3(side * sinOut, ac.GkParryNormalLiftBase + ac.GkParryNormalLiftHigh * highBias, -goalSign * cosOut).Normalized;
+                    }
+
+                    SimVec3 vRel = vRef - vHand;
+                    float vn = SimVec3.Dot(vRel, palmNormal);
+                    SimVec3 vOut = vRef;
+                    SimVec3 spinOut = _s.Ball.Spin;
+                    if (vn < 0f)
+                    {
+                        float mBall = _cfg.Ball.Mass;
+                        float rBall = _cfg.Ball.Radius;
+                        float eGlove = isTip ? ac.GkGloveRestitution * ac.GkTipRestitutionScale : ac.GkGloveRestitution;
+                        float jn = mBall * (1f + eGlove) * (-vn);
+                        vOut = vRef + palmNormal * (jn / mBall);
+                        SimVec3 contactArm = palmNormal * -rBall;
+                        SimVec3 surfV = vRel + SimVec3.Cross(spinOut, contactArm);
+                        SimVec3 tang = surfV - palmNormal * SimVec3.Dot(surfV, palmNormal);
+                        float tangSpd = tang.Magnitude;
+                        if (tangSpd > 1e-4f)
+                        {
+                            float jToZero = tangSpd * mBall / (1f + mBall * rBall * rBall / _cfg.Ball.MomentOfInertia);
+                            float jt = SimMath.Min(ac.GkGloveFriction * jn, jToZero);
+                            BallIntegrator.ApplyContactImpulse(ref vOut, ref spinOut, (tang / tangSpd) * -jt, contactArm, _cfg.Ball);
+                        }
+                    }
+
+                    _s.Ball.Velocity = SimVec3.ClampMagnitude(vOut, _cfg.Ball.MaxSpeed);
+                    _s.Ball.Spin = SimVec3.ClampMagnitude(spinOut, _cfg.Ball.MaxSpin);
                     _s.Ball.Grounded = false;
-                    k.ControlBlockedUntilTick = _s.Tick + _cfg.SecondsToTicks(0.4f);
+                    k.ControlBlockedUntilTick = _s.Tick + _cfg.SecondsToTicks(ac.GkParryCooldownSeconds);
                     _s.KickSerial++;
                     if (t == 0) _s.HomeSaveSerial = _s.KickSerial; else _s.AwaySaveSerial = _s.KickSerial;
                 }
@@ -203,10 +329,9 @@ namespace OpenFifa.Core
         /// <see cref="UpdatePossession"/> (first touch). Keepers' hands are the save and pickup logic, which reach
         /// higher (<see cref="SimActionConfig.GkMaxReachHeight"/>). Swept over the substep, earliest contact wins.
         /// </summary>
-        private void CollideBallWithBodies(SimVec3 p0)
+        private void CollideBallWithBodies(SimVec3 p0, SimVec3 p1, SimVec3 vRef)
         {
             var ac = _cfg.Actions;
-            SimVec3 p1 = _s.Ball.Position;
             float r = _cfg.Ball.Radius;
             float br = ac.PlayerBodyRadius;
             float best = 2f;
@@ -238,8 +363,12 @@ namespace OpenFifa.Core
                 else
                 {
                     bool keeperHands = AttributesOf(i).IsGoalkeeper && InOwnPenaltyArea(pl.Team, pl.Position);
+                    // A goalkeeper with a pending save attempt handles the shot via TrySaves (hands/gloves), never as a passive outfield body block.
+                    if (keeperHands && SavePending(i)) continue;
                     float controlTop = keeperHands ? ac.GkMaxReachHeight : ac.ControlMaxHeight;
-                    bool canControl = !blocked && p1.Y <= controlTop;
+                    // High-speed airborne shots (>= HighSpeedBodyBlockMinSpeed) hitting a defender's body cannot be calmly trapped;
+                    // resolve them as swept body blocks so 38 m/s shots never tunnel through a goal-line defender!
+                    bool canControl = !blocked && p1.Y <= controlTop && !(p1.Y > r + 0.15f && vRef.Magnitude >= ac.HighSpeedBodyBlockMinSpeed);
                     if (canControl) continue;
                     a = new SimVec3(pl.Position.X, br, pl.Position.Z);
                     b = new SimVec3(pl.Position.X, SimMath.Max(br, ac.PlayerHeadHeight - br), pl.Position.Z);
@@ -250,7 +379,7 @@ namespace OpenFifa.Core
                 // Only an approaching ball bounces (relative to the player's motion).
                 SimVec3 pc = p0 + (p1 - p0) * h;
                 SimVec3 n = pc - SimGeometry.ClosestOnSegment(pc, a, b);
-                if (SimVec3.Dot(_s.Ball.Velocity - pl.Velocity, n) >= 0f) continue;
+                if (SimVec3.Dot(vRef - pl.Velocity, n) >= 0f) continue;
                 best = h;
                 hitId = i;
                 hitA = a;
@@ -264,11 +393,11 @@ namespace OpenFifa.Core
             SimVec3 q = SimGeometry.ClosestOnSegment(contact, hitA, hitB);
             SimVec3 d = contact - q;
             float dist = d.Magnitude;
-            SimVec3 nrm = dist > 1e-6f ? d / dist : -_s.Ball.Velocity.Normalized;
+            SimVec3 nrm = dist > 1e-6f ? d / dist : -vRef.Normalized;
             if (nrm.SqrMagnitude < 0.5f) nrm = SimVec3.Up;
-            SimVec3 vRel = _s.Ball.Velocity - hp.Velocity;
+            SimVec3 vRel = vRef - hp.Velocity;
             float vn = SimVec3.Dot(vRel, nrm);
-            SimVec3 vOut = _s.Ball.Velocity - nrm * ((1f + ac.BodyRestitution) * vn);
+            SimVec3 vOut = vRef - nrm * ((1f + ac.BodyRestitution) * vn);
             SimVec3 spinOut = _s.Ball.Spin;
             SimVec3 contactArm = nrm * -r;
             SimVec3 contactSurfV = vRel + SimVec3.Cross(spinOut, contactArm);
@@ -408,12 +537,14 @@ namespace OpenFifa.Core
         }
 
         /// <summary>
-        /// Sets the ball after a first touch with flat velocity <paramref name="flatV"/> and touch error
-        /// <paramref name="err"/>. A ball met in the air (chest, thigh, a bounce) is cushioned down from where it was
-        /// met, with a little backspin so it checks up at the feet; a heavy touch pops it up instead. A ground ball is
-        /// killed flat and rolling unless the touch is heavy enough to make it bobble.
+        /// Resolves a soft-body first-touch trap as a normal + tangential impulse on an anatomical body-part plane
+        /// (chest normal tilted back at <see cref="SimActionConfig.ChestTrapPlaneTiltDeg"/> with
+        /// <see cref="SimActionConfig.ChestTrapRestitution"/>, thigh normal at
+        /// <see cref="SimActionConfig.ThighTrapPlaneTiltDeg"/>, foot cushion at
+        /// <see cref="SimActionConfig.FootTrapPlaneTiltDeg"/>), conserving incoming directional momentum and applying
+        /// composure-scaled soft-body give relative to the receiving player's velocity.
         /// </summary>
-        private void ApplyFirstTouchHeight(SimVec3 flatV, float err)
+        private void ApplyFirstTouchHeight(SimVec3 flatV, SimVec3 playerVel, float err, float trapSkill = 0.7f, SimVec3 bodyFacing = default)
         {
             var ac = _cfg.Actions;
             float r = _cfg.Ball.Radius;
@@ -432,12 +563,55 @@ namespace OpenFifa.Core
                 return;
             }
 
-            float vy = aerial ? pop - ac.FirstTouchCushionDropSpeed : pop;
+            // Anatomical body-part plane normal + composure-scaled soft-body give (eEff = eTrap * (1 - give * skill)).
+            bool isChest = pos.Y >= ac.ChestTrapHeightMin;
+            bool isThigh = !isChest && pos.Y >= ac.ThighTrapHeightMin;
+            float eTrap = isChest ? ac.ChestTrapRestitution : (isThigh ? ac.ThighTrapRestitution : ac.FootTrapRestitution);
+            float tiltDeg = isChest ? ac.ChestTrapPlaneTiltDeg : (isThigh ? ac.ThighTrapPlaneTiltDeg : ac.FootTrapPlaneTiltDeg);
+            float give = 1f - ac.TrapComposureGiveFactor * SimMath.Clamp01(trapSkill);
+            float eEff = eTrap * give;
+
+            SimVec3 face = bodyFacing.Flat.SqrMagnitude > 0.25f ? bodyFacing.Flat.Normalized
+                : (flatV.Flat.SqrMagnitude > 0.04f ? flatV.Flat.Normalized : new SimVec3(0f, 0f, 1f));
+            float tiltRad = tiltDeg * SimMath.Deg2Rad;
+            // Body-part plane normal points upward-and-forward (chest tilts back gently to drop ball down; thigh tilts steeper up-forward).
+            SimVec3 planeNormal = new SimVec3(
+                face.X * SimMath.CosDeterministic(tiltRad),
+                SimMath.SinDeterministic(tiltRad),
+                face.Z * SimMath.CosDeterministic(tiltRad)).Normalized;
+
+            SimVec3 vIn = _s.Ball.Velocity;
+            float vn = SimVec3.Dot(vIn, planeNormal);
+            SimVec3 vOutNormal = vn < 0f ? planeNormal * (-eEff * vn) : SimVec3.Zero;
+            SimVec3 vInTang = vIn - planeNormal * vn;
+            float tangRetain = ac.TrapTangentialRetentionBase * give;
+            SimVec3 vImpulse = vOutNormal + vInTang * tangRetain;
+
+            // Combine vertical component from body-plane impulse + cushion drop + heavy-touch pop.
+            float vy = isChest
+                ? (vImpulse.Y - ac.FirstTouchCushionDropSpeed + pop * (1f - eTrap))
+                : (isThigh
+                    ? (vImpulse.Y + pop)
+                    : (aerial ? (vImpulse.Y - ac.FirstTouchCushionDropSpeed * 0.5f + pop) : pop));
+
+            SimVec3 finalFlat = new SimVec3(flatV.X, 0f, flatV.Z);
+            SimVec3 finalVel = new SimVec3(finalFlat.X, vy, finalFlat.Z);
+            // Elite composure & control kill aerial traps cleanly relative to the player's own velocity.
+            if (aerial && trapSkill >= 0.78f && err < 0.30f)
+            {
+                float maxRelAllowed = SimMath.Lerp(ac.TrapEliteMaxExitSpeed * 1.30f, ac.TrapEliteMaxExitSpeed, SimMath.Clamp01((trapSkill - 0.78f) / 0.14f));
+                SimVec3 relOut = finalVel - playerVel;
+                float relMag = relOut.Magnitude;
+                if (relMag > maxRelAllowed && relMag > 1e-4f)
+                    finalVel = playerVel + relOut * (maxRelAllowed / relMag);
+            }
+
+            float backSpin = isChest ? ac.FirstTouchCushionBackSpin * ac.TrapChestBackSpinScale : ac.FirstTouchCushionBackSpin;
             _s.Ball.Position = new SimVec3(pos.X, SimMath.Max(pos.Y, r), pos.Z);
-            _s.Ball.Velocity = new SimVec3(flatV.X, vy, flatV.Z);
-            float flat = flatV.Magnitude;
-            SimVec3 right = flat > 1e-4f ? SimVec3.Cross(SimVec3.Up, flatV / flat) : SimVec3.Zero;
-            _s.Ball.Spin = right * -ac.FirstTouchCushionBackSpin;
+            _s.Ball.Velocity = finalVel;
+            float flat = finalVel.Flat.Magnitude;
+            SimVec3 right = flat > 1e-4f ? SimVec3.Cross(SimVec3.Up, finalVel.Flat / flat) : SimVec3.Zero;
+            _s.Ball.Spin = right * -backSpin;
             _s.Ball.Grounded = false;
         }
 
@@ -490,6 +664,8 @@ namespace OpenFifa.Core
                 bool keeperHands = AttributesOf(i).IsGoalkeeper && InOwnPenaltyArea(p.Team, p.Position);
                 // A shot on its way to the keeper is resolved by the save at closest approach, not by a pickup.
                 if (keeperHands && SavePending(i)) continue;
+                // Outfield players cannot calmly auto-trap a blistering >= HighSpeedBodyBlockMinSpeed airborne shot in flight.
+                if (!keeperHands && h > _cfg.Ball.Radius + 0.15f && _s.Ball.Velocity.Magnitude >= ac.HighSpeedBodyBlockMinSpeed) continue;
                 float radius = keeperHands ? ac.ControlRadius * 1.5f : ac.ControlRadius;
                 float maxH = keeperHands ? ac.GkMaxReachHeight : ac.ControlMaxHeight;
                 if (d > radius || h > maxH || d >= ownerDist) continue;
@@ -573,14 +749,24 @@ namespace OpenFifa.Core
 
             if (!firstTouch) return;
 
-            // First touch: kill the incoming ball; error grows with relative speed beyond what control can absorb.
+            // Anatomical inelastic soft-body trap: chest (e=0.12) kills momentum cleanly with low vertical bounce,
+            // thigh (e=0.24) rebounds noticeably higher/firmer, foot cushion settles along the grass.
             SimVec3 rel = _s.Ball.Velocity - p.Velocity;
             float relSpeed = rel.Magnitude;
+            float ballY = _s.Ball.Position.Y;
+            bool isChest = ballY >= ac.ChestTrapHeightMin;
+            bool isThigh = !isChest && ballY >= ac.ThighTrapHeightMin;
+            float eTrap = isChest ? ac.ChestTrapRestitution : (isThigh ? ac.ThighTrapRestitution : ac.FootTrapRestitution);
+            float zoneErrScale = isChest ? ac.ChestTrapErrorScale : (isThigh ? ac.ThighTrapErrorScale : 1.0f);
+
             float control = SimPlayerAttributes.N(a.BallControl);
-            float clean = ac.FirstTouchCleanSpeedMin + ac.FirstTouchCleanSpeedRange * control;
+            float composure = SimPlayerAttributes.N(a.Composure);
+            float trapSkill = ac.TrapControlSkillWeight * control + ac.TrapComposureSkillWeight * composure;
+            float clean = ac.FirstTouchCleanSpeedMin + ac.FirstTouchCleanSpeedRange * trapSkill;
             float pressure = PressureOn(id);
+            float pressureScale = 1f + (0.65f - 0.35f * composure) * pressure;
             float err = (SimMath.Max(0f, relSpeed - clean) * ac.FirstTouchErrorPerSpeed
-                         + (1f - control) * 0.3f * _s.Rng.NextFloat()) * (1f + 0.5f * pressure);
+                         + (1f - trapSkill) * 0.45f * _s.Rng.NextFloat()) * pressureScale * zoneErrScale;
             float quality = SimMath.Clamp01(1f - err / 2.5f);
 
             SimVec3 stick = p.MoveIntent.Flat;
@@ -588,22 +774,19 @@ namespace OpenFifa.Core
             SimVec3 ahead = hasStick
                 ? stick.Normalized
                 : (p.Speed > 0.5f ? p.Velocity.Flat.Normalized : p.FacingDir);
-            SimVec3 v;
-            if (hasStick)
-            {
-                // Directional first touch: cushion smoothly along the receiver's stick direction instead of isotropic scatter.
-                SimVec3 carry = SimVec3.Lerp(p.Velocity.Flat, ahead * p.Speed, 0.45f + 0.35f * control);
-                float nudge = 0.55f + 0.35f * SimMath.Clamp01(stick.Magnitude);
-                float coneSigma = 0.55f - 0.35f * control;
-                SimVec3 scatterDir = SimMath.RotateY(ahead, _s.Rng.NextGaussian() * coneSigma);
-                v = carry + ahead * nudge + scatterDir * (err * 1.1f);
-            }
-            else
-            {
-                SimVec3 randomDir = SimMath.FromYaw(_s.Rng.Range(-SimMath.Pi, SimMath.Pi));
-                v = p.Velocity.Flat + ahead * 0.6f + randomDir * (err * 1.5f);
-            }
-            ApplyFirstTouchHeight(v, err);
+            // Anatomical body-part plane momentum transfer: preserve incoming horizontal direction on tangential
+            // carry while blending with directional cushion intent (all weights data-driven on SimActionConfig).
+            float carryBlend = ac.TrapCarryBlendBase + ac.TrapCarryBlendSkill * control;
+            SimVec3 carry = hasStick ? SimVec3.Lerp(p.Velocity.Flat, ahead * p.Speed, carryBlend) : p.Velocity.Flat;
+            float nudge = hasStick ? (ac.TrapNudgeBase + ac.TrapNudgeStick * SimMath.Clamp01(stick.Magnitude)) : ac.TrapNudgeBase;
+            float coneSigma = ac.TrapDirectionalSpreadMax * (1f - 0.65f * control);
+            SimVec3 scatterDir = SimMath.RotateY(ahead, _s.Rng.NextGaussian() * coneSigma);
+            float giveScale = 1f - ac.TrapComposureGiveFactor * trapSkill;
+            // Conserve sign of incoming horizontal ball momentum through body-part soft restitution eTrap * giveScale.
+            SimVec3 residualMomentum = rel.Flat * (eTrap * giveScale);
+            SimVec3 v = carry + ahead * nudge + residualMomentum
+                + scatterDir * (err * (hasStick ? ac.TrapScatterStickScale : ac.TrapScatterIdleScale));
+            ApplyFirstTouchHeight(v, p.Velocity, err, trapSkill, p.FacingDir);
             p.NextTouchTick = _s.Tick + _cfg.SecondsToTicks(0.25f + (1f - quality) * 0.3f);
             p.LastTouchYaw = SimMath.Yaw(ahead);
             p.LastTouchTick = _s.Tick;

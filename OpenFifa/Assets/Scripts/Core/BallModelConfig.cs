@@ -24,6 +24,12 @@ namespace OpenFifa.Core
         /// <summary>Ambient occlusion map texture path for panel crevice shadows.</summary>
         public string AOPath = "Textures/Ball/SoccerBall_AO";
 
+        /// <summary>Optional seamlessly tiled tangent-space micro-pebble detail normal map path.</summary>
+        public string DetailNormalPath = "";
+
+        /// <summary>Optional seamlessly tiled tangent-space rain-droplet detail normal map path for wet weather.</summary>
+        public string WetDetailNormalPath = "";
+
         /// <summary>
         /// Returns true if all five PBR texture paths are assigned and non-empty.
         /// </summary>
@@ -250,7 +256,10 @@ namespace OpenFifa.Core
         /// <summary>Material smoothness value (slight sheen).</summary>
         public float Smoothness = 0.4f;
 
-        /// <summary>URP Lit shader for PBR rendering.</summary>
+        /// <summary>URP material asset path relative to Assets folder (distinct stem from MatchBall_Pro.fbx to avoid Unity Resources.Load sub-asset collision).</summary>
+        public string MaterialPath = "Resources/Art/Ball/MatchBall_Pro_URP.mat";
+
+        /// <summary>URP shader name for PBR rendering.</summary>
         public string ShaderName = "Universal Render Pipeline/Lit";
 
         /// <summary>Whether the mesh pivot is at the center (required for correct rotation).</summary>
@@ -356,6 +365,55 @@ namespace OpenFifa.Core
         public bool IsVertexCountValid(int vertexCount)
         {
             return MeshConfig.IsVertexCountValid(vertexCount);
+        }
+
+        /// <summary>
+        /// Factory preset calibrated to the photoreal thermally-bonded 20-panel <c>MatchBall_Pro</c> asset
+        /// (SUBDIV=24 smooth sphere with modelled recessed valve plug, 4K PBR maps including packed MetallicSmoothness,
+        /// dry hexagonal micro-dimple &amp; wet rain-droplet DetailNormal maps tiled via URP <c>_DetailAlbedoMap_ST</c>,
+        /// Complex Lit clear coat, FIFA Quality Pro r = 0.11 m).
+        /// </summary>
+        public static BallModelConfig CreateMatchBallPro()
+        {
+            return new BallModelConfig
+            {
+                MaxTriangles = 20000,
+                TextureResolution = 4096,
+                AlbedoTextureName = "MatchBall_Albedo",
+                NormalMapName = "MatchBall_Normal",
+                SmoothnessMapName = "MatchBall_MetallicSmoothness",
+                Smoothness = 0.66f,
+                MaterialPath = "Resources/Art/Ball/MatchBall_Pro_URP.mat",
+                ShaderName = "Universal Render Pipeline/Complex Lit",
+                PivotAtCenter = true,
+                SphereColliderRadius = 0.11f,
+                RotationFromAngularVelocity = true,
+                ModelPath = "Resources/Art/Ball/MatchBall_Pro.fbx",
+                PBRTextures = new PBRTextureSet
+                {
+                    AlbedoPath = "Resources/Art/Ball/MatchBall_Albedo",
+                    NormalPath = "Resources/Art/Ball/MatchBall_Normal",
+                    MetallicPath = "Resources/Art/Ball/MatchBall_MetallicSmoothness",
+                    RoughnessPath = "Resources/Art/Ball/MatchBall_MetallicSmoothness",
+                    AOPath = "Resources/Art/Ball/MatchBall_AO",
+                    DetailNormalPath = "Resources/Art/Ball/MatchBall_DetailNormal",
+                    WetDetailNormalPath = "Resources/Art/Ball/MatchBall_WetDropletsNormal",
+                },
+                MeshConfig = new BallMeshConfig
+                {
+                    MaxVertexCount = 15000,
+                    MaxTriangleCount = 25000,
+                    UVMappingType = "Spherical",
+                    PanelCount = 20,
+                },
+                ColliderConfig = new BallColliderConfig
+                {
+                    Radius = 0.11f,
+                    Bounciness = 0.62f,
+                    StaticFriction = 0.45f,
+                    DynamicFriction = 0.40f,
+                },
+            };
         }
 
         /// <summary>

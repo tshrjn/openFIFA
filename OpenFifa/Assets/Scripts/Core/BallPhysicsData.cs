@@ -1,8 +1,8 @@
 namespace OpenFifa.Core
 {
     /// <summary>
-    /// Pure C# data class holding ball physics configuration values.
-    /// No Unity dependency — fully testable in EditMode.
+    /// Legacy Unity-Rigidbody ball configuration retained for backward compatibility with <c>US003_BallConfigTests</c>.
+    /// Live match simulation physics is governed exclusively by FIFA Quality Pro <see cref="BallSimConfig"/>.
     /// </summary>
     public class BallPhysicsData
     {

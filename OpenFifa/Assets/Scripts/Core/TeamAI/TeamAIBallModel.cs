@@ -83,7 +83,7 @@ namespace OpenFifa.Core
             n++;
             while (n < max)
             {
-                BallIntegrator.Step(ref b, Ball, FreeFlight, dt);
+                BallIntegrator.Step(ref b, Ball, FreeFlight, dt, ignoreWind: true);
                 _rollDist[n] = b.Position.Z;
                 _rollSpeed[n] = b.Velocity.Magnitude;
                 n++;
@@ -122,7 +122,7 @@ namespace OpenFifa.Core
             int steps = 0;
             for (; steps < 2400; steps++)
             {
-                BallStepFlags f = BallIntegrator.Step(ref b, Ball, FreeFlight, Dt);
+                BallStepFlags f = BallIntegrator.Step(ref b, Ball, FreeFlight, Dt, ignoreWind: true);
                 if ((f & (BallStepFlags.Bounced | BallStepFlags.StartedRolling)) != 0) { steps++; break; }
             }
             carry = b.Position.Z;
@@ -279,7 +279,8 @@ namespace OpenFifa.Core
         public SimVec3 Predict(SimVec3 pos, SimVec3 vel, SimVec3 spin, float t)
         {
             if (t <= 0f) return new SimVec3(pos.X, 0f, pos.Z);
-            if (IsGrounded(pos, vel))
+            bool calmWind = Ball.WindVelocity.SqrMagnitude <= 1e-6f && Ball.WindGustAmplitude <= 1e-6f;
+            if (calmWind && IsGrounded(pos, vel))
             {
                 float sx = vel.X, sz = vel.Z;
                 float s = (float)Math.Sqrt(sx * sx + sz * sz);

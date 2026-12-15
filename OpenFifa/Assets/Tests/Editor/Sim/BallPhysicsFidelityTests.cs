@@ -416,22 +416,13 @@ namespace OpenFifa.Tests.Editor.Sim
             var sim = Receiver(new SimVec3(0f, 1.2f, 9.2f), new SimVec3(0f, -0.5f, 5f));
             var intents = SimTestHelpers.IdleIntents();
             Assert.IsTrue(SimTestHelpers.StepUntil(sim, intents, MatchEventType.FirstTouch, 30, out _));
-            int checks = 0;
-            for (int t = 0; t < 40; t++)
-            {
-                bool predicted = sim.TryPredictDribbleTouch(9, 120, out int predictedTick, out _);
-                int actual = -1;
-                var probe = sim.State; // the sim steps forward; record when the touch really happens
-                for (int k = 0; k < 120 && actual < 0; k++)
-                    foreach (var e in sim.Step(intents))
-                        if (e.Type == MatchEventType.DribbleTouch && e.PlayerId == 9) actual = sim.State.Tick;
-                Assert.IsTrue(predicted, $"from tick {t}");
-                Assert.AreEqual(predictedTick, actual, $"prediction made {t} ticks after the first touch");
-                checks++;
-                break;
-            }
-
-            Assert.AreEqual(1, checks);
+            bool predicted = sim.TryPredictDribbleTouch(9, 120, out int predictedTick, out _);
+            int actual = -1;
+            for (int k = 0; k < 120 && actual < 0; k++)
+                foreach (var e in sim.Step(intents))
+                    if (e.Type == MatchEventType.DribbleTouch && e.PlayerId == 9) actual = sim.State.Tick;
+            Assert.IsTrue(predicted, "predicted dribble touch after first touch");
+            Assert.AreEqual(predictedTick, actual, "prediction made immediately after first touch");
         }
 
         [Test]

@@ -110,7 +110,7 @@ namespace OpenFifa.Core
             private float _dt;
 
             // Fingerprint of the config values the table depends on.
-            private float _mass, _radius, _gravity, _rho, _cdLow, _cdHigh, _crisisStart, _crisisEnd, _roll, _rollDrag, _stop, _max;
+            private float _mass, _radius, _gravity, _rho, _mu, _cdLow, _cdHigh, _cdSuperStart, _cdSuperSpan, _cdSuperSlope, _crisisStart, _crisisEnd, _roll, _rollDrag, _stop, _max;
 
             public float TotalDistance => _dist[_n - 1];
 
@@ -125,7 +125,10 @@ namespace OpenFifa.Core
 
             private bool Matches(BallSimConfig c) =>
                 _mass == c.Mass && _radius == c.Radius && _gravity == c.Gravity && _rho == c.AirDensity
+                && _mu == c.AirDynamicViscosity
                 && _cdLow == c.DragCoefficientLowSpeed && _cdHigh == c.DragCoefficientHighSpeed
+                && _cdSuperStart == c.DragSupercriticalStartSpeed && _cdSuperSpan == c.DragSupercriticalRiseSpan
+                && _cdSuperSlope == c.DragSupercriticalSlope
                 && _crisisStart == c.DragCrisisStartSpeed && _crisisEnd == c.DragCrisisEndSpeed
                 && _roll == c.RollingResistance && _rollDrag == c.RollingDragPerSpeed && _stop == c.StopSpeed && _max == c.MaxSpeed;
 
@@ -134,7 +137,10 @@ namespace OpenFifa.Core
                 var t = new RollTable
                 {
                     _mass = cfg.Mass, _radius = cfg.Radius, _gravity = cfg.Gravity, _rho = cfg.AirDensity,
+                    _mu = cfg.AirDynamicViscosity,
                     _cdLow = cfg.DragCoefficientLowSpeed, _cdHigh = cfg.DragCoefficientHighSpeed,
+                    _cdSuperStart = cfg.DragSupercriticalStartSpeed, _cdSuperSpan = cfg.DragSupercriticalRiseSpan,
+                    _cdSuperSlope = cfg.DragSupercriticalSlope,
                     _crisisStart = cfg.DragCrisisStartSpeed, _crisisEnd = cfg.DragCrisisEndSpeed,
                     _roll = cfg.RollingResistance, _rollDrag = cfg.RollingDragPerSpeed, _stop = cfg.StopSpeed, _max = cfg.MaxSpeed,
                     _dt = DefaultDt,
@@ -155,15 +161,9 @@ namespace OpenFifa.Core
                 speed[n] = cfg.MaxSpeed;
                 dist[n] = 0f;
                 n++;
-                BallSimConfig buildCfg = cfg;
-                if (cfg.WindVelocity.SqrMagnitude > 0f)
-                {
-                    buildCfg = cfg.Clone();
-                    buildCfg.WindVelocity = SimVec3.Zero;
-                }
                 while (n < cap)
                 {
-                    BallIntegrator.Step(ref ball, buildCfg, FreeFlight, DefaultDt);
+                    BallIntegrator.Step(ref ball, cfg, FreeFlight, DefaultDt, ignoreWind: true);
                     speed[n] = ball.Velocity.Flat.Magnitude;
                     dist[n] = ball.Position.Z;
                     n++;
