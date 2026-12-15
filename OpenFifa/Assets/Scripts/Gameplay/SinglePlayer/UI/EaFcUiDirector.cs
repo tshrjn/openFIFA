@@ -643,9 +643,8 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             else if (Controller.Session != null)
                 input.Settings.AssistLevel = Controller.Session.Profile.PassAssist;
 
-            float aspect = Screen.height > 0 ? Screen.width / (float)Screen.height : 4f / 3f;
             if (input.Touch.Layout == null || input.Touch.Layout.LeftHanded != Settings.LeftHandedTouch)
-                input.Touch.Layout = TouchLayout.ForAspect(aspect, Settings.LeftHandedTouch);
+                input.Touch.Layout = SinglePlayerInput.LayoutForScreen(Settings.LeftHandedTouch);
         }
 
         private void ConfigureStartedSession(SinglePlayerMatchSession s)
