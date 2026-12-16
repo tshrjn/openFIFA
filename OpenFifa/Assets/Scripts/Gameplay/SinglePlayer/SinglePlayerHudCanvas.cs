@@ -37,6 +37,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public const float SubtitleHeight = 34f;
 
         private SinglePlayerMatchController _c;
+        private CanvasScaler _scaler;
+        private float _canvasRefHeight = RefHeight;
+        private Vector2Int _scaledFor;
         private SinglePlayerHud _imgui;
         private EaFcUiDirector _director;
         private TMP_FontAsset _font;
@@ -137,6 +140,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 return;
             }
             if (Canvas == null) Build();
+            else if (_scaler != null && (Screen.width != _scaledFor.x || Screen.height != _scaledFor.y)) ApplyHandheldScale();
             if (!Canvas.gameObject.activeSelf) Canvas.gameObject.SetActive(true);
 
             // Hide HUD when SinglePlayerHud is disabled (KitCloseUps / LooksRun) or during Pause/HalfTime/FullTime/Replay overlays.
@@ -183,11 +187,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
             Canvas = go.AddComponent<Canvas>();
             Canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             Canvas.sortingOrder = 10;
-            var scaler = go.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1280f, RefHeight);
-            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-            scaler.matchWidthOrHeight = 1f;
+            _scaler = go.AddComponent<CanvasScaler>();
+            _scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            _scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            _scaler.matchWidthOrHeight = 1f;
+            ApplyHandheldScale();
 
             var safe = new GameObject("SafeArea", typeof(RectTransform));
             safe.transform.SetParent(go.transform, false);
@@ -203,6 +207,18 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
             ExternalDisplayManager.Instance?.RequestRoute();
             HudBuilt?.Invoke(this);
+        }
+
+        /// <summary>
+        /// On small handheld screens (iPhone in landscape) shrink the reference height so the whole HUD draws larger.
+        /// iPad and desktop keep the 720-unit design size. Re-run when the screen size changes.
+        /// </summary>
+        private void ApplyHandheldScale()
+        {
+            _scaledFor = new Vector2Int(Screen.width, Screen.height);
+            float scale = HudScale.ForScreen(Screen.width, Screen.height, Screen.dpi, Application.isMobilePlatform);
+            _canvasRefHeight = HudScale.ReferenceHeight(RefHeight, scale);
+            _scaler.referenceResolution = new Vector2(1280f * _canvasRefHeight / RefHeight, _canvasRefHeight);
         }
 
         private void BuildScorebug(RectTransform root)
@@ -615,7 +631,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             var st = session.Sim.State;
             bool live = st.Phase == SimMatchPhase.InPlay && !session.Paused && !session.IsFinished;
             float dt = Time.unscaledDeltaTime;
-            float canvasH = RefHeight, canvasW = SafeArea.Root.rect.width;
+            float canvasH = _canvasRefHeight, canvasW = SafeArea.Root.rect.width;
 
             float leftY = BottomInset + 8f, rightY = leftY;
             if (_imgui != null && _imgui.TouchOverlayVisible)
