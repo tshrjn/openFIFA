@@ -27,6 +27,6 @@ namespace OpenFifa.Core
         }
 
         /// <summary>Standard 11-a-side pitch (105 x 68 m, 7.32 x 2.44 m goals).</summary>
-        public static PitchSpec Standard => new PitchSpec(105f, 68f, 7.32f, 2.44f, 16.5f, 40.32f);
+        public static readonly PitchSpec Standard = new PitchSpec(105f, 68f, 7.32f, 2.44f, 16.5f, 40.32f);
     }
 }

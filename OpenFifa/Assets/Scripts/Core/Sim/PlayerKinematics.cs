@@ -95,7 +95,7 @@ namespace OpenFifa.Core
                 heading += SimMath.Clamp(delta, -maxTurn, maxTurn);
                 float remaining = SimMath.DeltaAngle(heading, desired);
                 // Plant and turn: the more misaligned, the more speed must be shed first.
-                float align = (float)System.Math.Cos(remaining);
+                float align = SimMath.CosDeterministic(remaining);
                 target *= align > 0f ? align : 0f;
             }
 

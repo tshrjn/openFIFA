@@ -43,6 +43,7 @@ namespace OpenFifa.Core
         public readonly float ThroughLeadDistance;
 
         // Master rolling run, one sample per integrator step: distance travelled and speed at time i * Dt.
+        private readonly SimActionConfig _actions;
         private readonly float[] _rollDist;
         private readonly float[] _rollSpeed;
         private readonly int _rollCount;
@@ -83,7 +84,7 @@ namespace OpenFifa.Core
             n++;
             while (n < max)
             {
-                BallIntegrator.Step(ref b, Ball, FreeFlight, dt);
+                BallIntegrator.Step(ref b, Ball, FreeFlight, dt, ignoreWind: true);
                 _rollDist[n] = b.Position.Z;
                 _rollSpeed[n] = b.Velocity.Magnitude;
                 n++;
@@ -92,9 +93,10 @@ namespace OpenFifa.Core
             _rollCount = n;
 
             // Build the sim's ground-roll table now so the first AI pass in a match allocates nothing.
+            _actions = actions;
             BallFlight.GroundPassTime(Ball, 1f, PassMaxSpeed);
 
-            // ---- Lofted sweeps ----
+            // ---- Lofted sweeps (exact KickSolver backspin/sidespin & deterministic SimMath trig!) ----
             float lobElev = actions.LobElevationDeg * SimMath.Deg2Rad;
             float crossElev = actions.CrossElevationDeg * SimMath.Deg2Rad;
             int count = (int)((Ball.MaxSpeed - 2f) / 0.25f) + 1;
@@ -105,24 +107,24 @@ namespace OpenFifa.Core
                 float v = 2f + 0.25f * i;
                 _lobSpeed[i] = v;
                 _crossSpeed[i] = v;
-                Flight(v, lobElev, -8f, out _lobCarry[i], out _lobTime[i]);
-                Flight(v, crossElev, -5f, out _crossCarry[i], out _crossTime[i]);
+                Flight(v, lobElev, new SimVec3(-actions.LobBackSpin, 0f, 0f), out _lobCarry[i], out _lobTime[i]);
+                Flight(v, crossElev, new SimVec3(-actions.CrossBackSpin, -actions.CrossSideSpin, actions.CrossSideSpin * actions.ObliqueScrewSpinRatio), out _crossCarry[i], out _crossTime[i]);
             }
         }
 
         /// <summary>Distance and time to the first ground contact for a launch from the grass along +Z.</summary>
-        private void Flight(float speed, float elevation, float topSpin, out float carry, out float time)
+        private void Flight(float speed, float elevation, SimVec3 spin, out float carry, out float time)
         {
             var b = new SimBall
             {
                 Position = new SimVec3(0f, Ball.Radius, 0f),
-                Velocity = new SimVec3(0f, speed * (float)Math.Sin(elevation), speed * (float)Math.Cos(elevation)),
-                Spin = new SimVec3(topSpin, 0f, 0f),
+                Velocity = new SimVec3(0f, speed * SimMath.SinDeterministic(elevation), speed * SimMath.CosDeterministic(elevation)),
+                Spin = spin,
             };
             int steps = 0;
             for (; steps < 2400; steps++)
             {
-                BallStepFlags f = BallIntegrator.Step(ref b, Ball, FreeFlight, Dt);
+                BallStepFlags f = BallIntegrator.Step(ref b, Ball, FreeFlight, Dt, ignoreWind: true);
                 if ((f & (BallStepFlags.Bounced | BallStepFlags.StartedRolling)) != 0) { steps++; break; }
             }
             carry = b.Position.Z;
@@ -246,11 +248,73 @@ namespace OpenFifa.Core
 
         // ------------------------------------------------------------------ lofted balls
 
-        /// <summary>Flight time (s) of a lob that first lands <paramref name="dist"/> m away.</summary>
-        public float LobPassTime(float dist) => Lookup(_lobCarry, _lobTime, dist);
+        /// <summary>Flight time (s) of a distance-adaptive lob landing <paramref name="dist"/> m away (O(1) cached table lookup).</summary>
+        public float LobPassTime(float dist)
+        {
+            if (dist <= 0f) return 0f;
+            KickSolver.LobParams(KickStyle.Default, _actions, dist, out float elev, out float backSpin);
+            var table = KickSolver.LoftTable.For(Ball, elev, backSpin);
+            float v0 = SimMath.Min(table.SpeedForCarry(dist), _actions.LoftedPassMaxSpeed);
+            return table.TimeAtSpeed(v0);
+        }
+
+        /// <summary>Wind-aware flight time (s) of a lob launched along <paramref name="flatDir"/> landing <paramref name="dist"/> m away.</summary>
+        public float LobPassTime(float dist, SimVec3 flatDir, float simTime = 0f)
+        {
+            if (dist <= 0f) return 0f;
+            KickSolver.LobParams(KickStyle.Default, _actions, dist, out float elev, out float backSpin);
+            var table = KickSolver.LoftTable.For(Ball, elev, backSpin);
+            float v0 = SimMath.Min(table.SpeedForCarry(dist), _actions.LoftedPassMaxSpeed);
+            bool hasWind = Ball.WindVelocity.SqrMagnitude > 1e-6f || Ball.WindGustAmplitude > 1e-6f;
+            if (!hasWind) return table.TimeAtSpeed(v0);
+            SimVec3 dir = flatDir.Flat.SqrMagnitude > 1e-4f ? flatDir.Flat.Normalized : new SimVec3(0f, 0f, 1f);
+            float cp = SimMath.CosDeterministic(elev);
+            float sp = SimMath.SinDeterministic(elev);
+            SimVec3 rightAxis = SimVec3.Cross(SimVec3.Up, dir);
+            var b = new SimBall
+            {
+                Position = new SimVec3(0f, Ball.Radius, 0f),
+                Velocity = new SimVec3(dir.X * cp * v0, sp * v0, dir.Z * cp * v0),
+                Spin = rightAxis * backSpin,
+            };
+            int steps = 0;
+            for (; steps < 2400; steps++)
+            {
+                BallStepFlags f = BallIntegrator.Step(ref b, Ball, FreeFlight, Dt, ignoreWind: false, simTime: simTime + steps * Dt);
+                if ((f & (BallStepFlags.Bounced | BallStepFlags.StartedRolling)) != 0) { steps++; break; }
+            }
+            return steps * Dt;
+        }
 
         /// <summary>Flight time (s) of a cross that first lands <paramref name="dist"/> m away.</summary>
         public float CrossTime(float dist) => Lookup(_crossCarry, _crossTime, dist);
+
+        /// <summary>Wind-aware flight time (s) of a cross launched along <paramref name="flatDir"/> landing <paramref name="dist"/> m away.</summary>
+        public float CrossTime(float dist, SimVec3 flatDir, float simTime = 0f)
+        {
+            bool hasWind = Ball.WindVelocity.SqrMagnitude > 1e-6f || Ball.WindGustAmplitude > 1e-6f;
+            if (!hasWind) return Lookup(_crossCarry, _crossTime, dist);
+            float elev = _actions.CrossElevationDeg * SimMath.Deg2Rad;
+            var table = KickSolver.LoftTable.For(Ball, elev, -_actions.CrossBackSpin);
+            float v0 = SimMath.Min(table.SpeedForCarry(dist), _actions.LoftedPassMaxSpeed);
+            SimVec3 dir = flatDir.Flat.SqrMagnitude > 1e-4f ? flatDir.Flat.Normalized : new SimVec3(0f, 0f, 1f);
+            float cp = SimMath.CosDeterministic(elev);
+            float sp = SimMath.SinDeterministic(elev);
+            SimVec3 rightAxis = SimVec3.Cross(SimVec3.Up, dir);
+            var b = new SimBall
+            {
+                Position = new SimVec3(0f, Ball.Radius, 0f),
+                Velocity = new SimVec3(dir.X * cp * v0, sp * v0, dir.Z * cp * v0),
+                Spin = rightAxis * -_actions.CrossBackSpin + SimVec3.Up * -_actions.CrossSideSpin + dir * (_actions.CrossSideSpin * _actions.ObliqueScrewSpinRatio),
+            };
+            int steps = 0;
+            for (; steps < 2400; steps++)
+            {
+                BallStepFlags f = BallIntegrator.Step(ref b, Ball, FreeFlight, Dt, ignoreWind: false, simTime: simTime + steps * Dt);
+                if ((f & (BallStepFlags.Bounced | BallStepFlags.StartedRolling)) != 0) { steps++; break; }
+            }
+            return steps * Dt;
+        }
 
         /// <summary>Launch speed of a lob landing <paramref name="dist"/> m away.</summary>
         public float LobLaunchSpeed(float dist) => Lookup(_lobCarry, _lobSpeed, dist);
@@ -279,7 +343,8 @@ namespace OpenFifa.Core
         public SimVec3 Predict(SimVec3 pos, SimVec3 vel, SimVec3 spin, float t)
         {
             if (t <= 0f) return new SimVec3(pos.X, 0f, pos.Z);
-            if (IsGrounded(pos, vel))
+            bool calmWind = Ball.WindVelocity.SqrMagnitude <= 1e-6f && Ball.WindGustAmplitude <= 1e-6f;
+            if (calmWind && IsGrounded(pos, vel))
             {
                 float sx = vel.X, sz = vel.Z;
                 float s = (float)Math.Sqrt(sx * sx + sz * sz);

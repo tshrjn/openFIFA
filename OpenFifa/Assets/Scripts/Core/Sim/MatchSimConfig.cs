@@ -44,6 +44,105 @@ namespace OpenFifa.Core
 
         public int SecondsToTicks(float seconds) => (int)(seconds * TickRate + 0.5f);
 
+        // ---- Data-driven stadium ambient wind & gust presets (m/s) and continuous WaterFilm transition rates. ----
+        public SimVec3 OvercastWind = new SimVec3(1.5f, 0f, 0.8f);
+        public float OvercastGust = 0.4f;
+        public SimVec3 LightRainWind = new SimVec3(2.8f, 0f, -1.6f);
+        public float LightRainGust = 0.9f;
+        public SimVec3 HeavyRainWind = new SimVec3(4.5f, 0f, -2.5f);
+        public float HeavyRainGust = 1.6f;
+        public SimVec3 SnowWind = new SimVec3(3.2f, 0f, 1.8f);
+        public float SnowGust = 1.1f;
+
+        /// <summary>Continuous match-time WaterFilm wetting rate under precipitation and drying/drainage rate when clear (1/s).</summary>
+        public float WaterFilmWetRatePerSec = 0.020f;
+        public float WaterFilmDryRatePerSec = 0.010f;
+
+        /// <summary>
+        /// Deterministic stadium ambient wind with match-seeded azimuth &amp; speed variation (when <paramref name="matchSeed"/> &gt; 0)
+        /// and gust phase for a weather preset. Uses <paramref name="source"/>'s wind presets when supplied.
+        /// </summary>
+        public static void ApplyWeatherWind(BallSimConfig ball, WeatherType weather, ulong matchSeed = 0UL, MatchSimConfig source = null)
+        {
+            if (ball == null) return;
+            ulong h1 = matchSeed * 2654435761UL + 1013904223UL;
+            ulong h2 = (h1 ^ (h1 >> 17)) * 2246822519UL + 3266489917UL;
+            float seededPhase = (float)(h1 & 0xFFFFUL) * (SimMath.TwoPi / 65536f);
+            SimVec3 basePreset;
+            float baseGust;
+            switch (weather)
+            {
+                case WeatherType.Overcast:
+                    basePreset = source != null ? source.OvercastWind : new SimVec3(1.5f, 0f, 0.8f);
+                    baseGust = source != null ? source.OvercastGust : 0.4f;
+                    break;
+                case WeatherType.LightRain:
+                    basePreset = source != null ? source.LightRainWind : new SimVec3(2.8f, 0f, -1.6f);
+                    baseGust = source != null ? source.LightRainGust : 0.9f;
+                    break;
+                case WeatherType.HeavyRain:
+                    basePreset = source != null ? source.HeavyRainWind : new SimVec3(4.5f, 0f, -2.5f);
+                    baseGust = source != null ? source.HeavyRainGust : 1.6f;
+                    break;
+                case WeatherType.Snow:
+                    basePreset = source != null ? source.SnowWind : new SimVec3(3.2f, 0f, 1.8f);
+                    baseGust = source != null ? source.SnowGust : 1.1f;
+                    break;
+                default:
+                    ball.WindVelocity = SimVec3.Zero;
+                    ball.WindGustAmplitude = 0f;
+                    ball.WindGustPhase = 0f;
+                    return;
+            }
+            if (matchSeed != 0UL && basePreset.Flat.SqrMagnitude > 1e-4f)
+            {
+                float speedScale = 0.80f + 0.40f * ((float)((h2 >> 16) & 0xFFFFUL) / 65535f);
+                float azimuth = (float)(h2 & 0xFFFFUL) * (SimMath.TwoPi / 65536f);
+                float speed = basePreset.Flat.Magnitude * speedScale;
+                ball.WindVelocity = new SimVec3(speed * SimMath.SinDeterministic(azimuth), 0f, speed * SimMath.CosDeterministic(azimuth));
+                ball.WindGustAmplitude = baseGust * speedScale;
+            }
+            else
+            {
+                ball.WindVelocity = basePreset;
+                ball.WindGustAmplitude = baseGust;
+            }
+            ball.WindGustPhase = seededPhase;
+        }
+
+        /// <summary>Single shared continuous water-film mapping in [0, 1] for each weather preset.</summary>
+        public static float WaterFilmFor(WeatherType weather) => weather switch
+        {
+            WeatherType.Overcast => 0.12f,
+            WeatherType.LightRain => 0.42f,
+            WeatherType.HeavyRain => 0.65f,
+            WeatherType.Snow => 0.92f,
+            _ => 0f,
+        };
+
+        /// <summary>
+        /// Returns a config whose ball is parameterized continuously via <see cref="BallSimConfig.WithWaterFilm"/> and
+        /// seeded weather wind for <paramref name="weather"/>. When <paramref name="preserveExplicitSurface"/> is true,
+        /// the current surface/water-film is preserved and only weather wind is updated.
+        /// </summary>
+        public MatchSimConfig ForWeather(WeatherType weather, ulong matchSeed = 0UL, bool preserveExplicitSurface = false)
+        {
+            var c = (MatchSimConfig)MemberwiseClone();
+            if (preserveExplicitSurface)
+            {
+                c.Ball = Ball.Clone();
+                ApplyWeatherWind(c.Ball, weather, matchSeed, this);
+                return c;
+            }
+            BallSimConfig normal = Ball.Surface == PitchSurface.Normal && Ball.NormalSource == null
+                ? Ball
+                : (Ball.NormalSource ?? Ball);
+            float waterFilm = WaterFilmFor(weather);
+            c.Ball = waterFilm > 0f ? normal.WithWaterFilm(waterFilm) : normal.Clone();
+            ApplyWeatherWind(c.Ball, weather, matchSeed, this);
+            return c;
+        }
+
         /// <summary>
         /// A config whose ball is set up for <paramref name="surface"/>; the requested surface always wins.
         /// <list type="bullet">
@@ -67,6 +166,13 @@ namespace OpenFifa.Core
                     "build it with BallSimConfig.WithSurface or pass a Normal ball.");
             var c = (MatchSimConfig)MemberwiseClone();
             c.Ball = surface == PitchSurface.Normal ? normal : normal.WithSurface(surface);
+            return c;
+        }
+
+        internal MatchSimConfig CloneForMutation()
+        {
+            var c = (MatchSimConfig)MemberwiseClone();
+            c.Ball = Ball.Clone();
             return c;
         }
     }

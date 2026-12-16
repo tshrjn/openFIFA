@@ -118,6 +118,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public CommentaryAudioPlayer CommentaryAudio => _commentaryAudio;
         private Transform _playersRoot;
         private float _ballRadius = 0.11f;
+        private float _ballMeshNativeRadius = 0.5f;
+        private Material _ballMat;
+        private Texture2D _ballDryDetailTex, _ballWetDetailTex;
         private TeamAIDifficultyLevel _defaultLevel;
         /// <summary>Capture: keep Session.CameraYaw at the value the session was built with (matches the headless probe).</summary>
         public bool PinCameraYaw { get; set; }
@@ -437,12 +440,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 culler.Rig = BroadcastCamera;
             }
 
-            _ball = GameObject.CreatePrimitive(PrimitiveType.Sphere).transform;
+            _ball = CreateMatchBallVisual();
             _ball.name = "Ball";
             SetBallRadius(new BallSimConfig().Radius);
-            Destroy(_ball.GetComponent<Collider>());
-            Tint(_ball.gameObject, Color.white);
-            ApplyBallPattern(_ball.gameObject);
             BroadcastCamera.Ball = _ball;
             _ballShadow = BuildBallShadow("BallContactShadow", 3052);
             _ballSunShadow = BuildBallShadow("BallSunShadow", 3048);
@@ -539,7 +539,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
             if (_atmosphere != null)
                 _atmosphere.SetTimeOfDay(TimeOfDay, persist: false);
-            SyncBallWind();
+            Session?.SetWeather(Weather);
+            ApplyBallWeatherMaterial();
         }
 
         private void EnsureAndWireHubs()
@@ -692,6 +693,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             UnwireUiDirector();
             if (_weatherParticleMaterial != null) Destroy(_weatherParticleMaterial);
             _weatherParticleMaterial = null;
+            if (_ballMat != null) Destroy(_ballMat);
             if (_ballTex != null) Destroy(_ballTex);
             if (_ballNormalTex != null) Destroy(_ballNormalTex);
             if (_ballShadowTex != null) Destroy(_ballShadowTex);
@@ -730,16 +732,194 @@ namespace OpenFifa.Gameplay.SinglePlayer
             return mat;
         }
 
-        /// <summary>Visual ball = sim ball (Unity's sphere primitive is 1 m across), so it sits on the grass at y = r.</summary>
+        /// <summary>
+        /// Scales the visual ball mesh by <c>r / _ballMeshNativeRadius</c> so both the native FIFA-sized
+        /// <c>MatchBall_Pro.fbx</c> (r = 0.11 m -> scale 1.0) and fallback Unity Sphere (r = 0.50 m -> scale 0.22)
+        /// render at exact physical diameter 2*r resting flush on the grass at y = r.
+        /// </summary>
         private void SetBallRadius(float r)
         {
             _ballRadius = r;
-            _ball.localScale = Vector3.one * (2f * r);
+            float nativeR = Mathf.Max(0.01f, _ballMeshNativeRadius);
+            _ball.localScale = Vector3.one * (r / nativeR);
         }
 
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int MainTexId = Shader.PropertyToID("_MainTex");
         private static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
+        private static readonly int MetallicGlossMapId = Shader.PropertyToID("_MetallicGlossMap");
+        private static readonly int OcclusionMapId = Shader.PropertyToID("_OcclusionMap");
+        private static readonly int OcclusionStrengthId = Shader.PropertyToID("_OcclusionStrength");
+        private static readonly int ClearCoatMaskId = Shader.PropertyToID("_ClearCoatMask");
+        private static readonly int ClearCoatSmoothnessId = Shader.PropertyToID("_ClearCoatSmoothness");
+        private static readonly int DetailNormalMapId = Shader.PropertyToID("_DetailNormalMap");
+        private static readonly int DetailNormalMapScaleId = Shader.PropertyToID("_DetailNormalMapScale");
+
+        private static string ToResourcePath(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath)) return assetPath;
+            const string prefix = "Resources/";
+            string p = assetPath.StartsWith(prefix, System.StringComparison.OrdinalIgnoreCase)
+                ? assetPath.Substring(prefix.Length)
+                : assetPath;
+            int dot = p.LastIndexOf('.');
+            return dot > p.LastIndexOf('/') ? p.Substring(0, dot) : p;
+        }
+
+        /// <summary>
+        /// Instantiates the photoreal thermally-bonded 12-panel curved <c>MatchBall_Pro</c> mesh (native FIFA 0.22 m
+        /// diameter, r = 0.11 m, strictly 3-way bonded junctions) using paths from <see cref="BallModelConfig.CreateMatchBallPro"/>
+        /// and the pre-authored URP Complex Lit <c>MatchBall_Pro_URP.mat</c> (distinct stem from <c>MatchBall_Pro.fbx</c> to
+        /// avoid Unity Resources sub-asset collision while preserving shader variants in player builds), with physically
+        /// clamped smoothness (&lt;= 1.0) and continuous <c>WaterFilm</c>-driven clear-coat and hydrophobic droplet response.
+        /// </summary>
+        private Transform CreateMatchBallVisual()
+        {
+            var proCfg = BallModelConfig.CreateMatchBallPro();
+            var prefab = Resources.Load<GameObject>(ToResourcePath(proCfg.ModelPath));
+            if (prefab != null)
+            {
+                var go = Instantiate(prefab);
+                foreach (var col in go.GetComponentsInChildren<Collider>(true)) Destroy(col);
+
+                // Measure native mesh radius from bounds so FIFA-scale FBX (r=0.11 m) renders at 1:1 (never 0.22x shrunk).
+                _ballMeshNativeRadius = proCfg.SphereColliderRadius;
+                var mf = go.GetComponentInChildren<MeshFilter>(true);
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    Vector3 ext = mf.sharedMesh.bounds.extents;
+                    float measured = Mathf.Max(ext.x, Mathf.Max(ext.y, ext.z));
+                    if (measured > 0.01f) _ballMeshNativeRadius = measured;
+                }
+
+                // Prefer the saved URP Complex Lit material asset so player builds keep _CLEARCOAT/_NORMALMAP variants.
+                Material mat = null;
+                var templateMat = Resources.Load<Material>(ToResourcePath(proCfg.MaterialPath));
+                if (templateMat != null)
+                {
+                    mat = new Material(templateMat) { name = "MAT_MatchBall_Pro_URP" };
+                }
+                else
+                {
+                    var shader = Shader.Find(proCfg.ShaderName)
+                                 ?? Shader.Find("Universal Render Pipeline/Complex Lit")
+                                 ?? Shader.Find("Universal Render Pipeline/Lit")
+                                 ?? Shader.Find("Standard");
+                    if (shader != null) mat = new Material(shader) { name = "MAT_MatchBall_Pro_URP" };
+                }
+
+                if (mat != null)
+                {
+                    _ballMat = mat;
+                    var alb = Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.AlbedoPath));
+                    var nrm = Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.NormalPath));
+                    var metSmooth = Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.MetallicPath));
+                    var ao = Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.AOPath));
+                    _ballDryDetailTex = !string.IsNullOrEmpty(proCfg.PBRTextures.DetailNormalPath)
+                        ? Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.DetailNormalPath))
+                        : null;
+                    _ballWetDetailTex = !string.IsNullOrEmpty(proCfg.PBRTextures.WetDetailNormalPath)
+                        ? Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.WetDetailNormalPath))
+                        : null;
+
+                    if (alb != null)
+                    {
+                        if (mat.HasProperty(BaseMapId)) mat.SetTexture(BaseMapId, alb);
+                        if (mat.HasProperty(MainTexId)) mat.SetTexture(MainTexId, alb);
+                    }
+                    if (nrm != null && mat.HasProperty(BumpMapId))
+                    {
+                        mat.SetTexture(BumpMapId, nrm);
+                        if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 1.0f);
+                        mat.EnableKeyword("_NORMALMAP");
+                    }
+                    if (metSmooth != null && mat.HasProperty(MetallicGlossMapId))
+                    {
+                        mat.SetTexture(MetallicGlossMapId, metSmooth);
+                        mat.EnableKeyword("_METALLICSPECGLOSSMAP");
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 1f);
+                        // Physically valid multiplier (strictly <= 1.0); wet film sheen is driven by Complex Lit ClearCoat.
+                        if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 1.0f);
+                    }
+                    else
+                    {
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+                        if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", proCfg.Smoothness);
+                    }
+                    if (ao != null && mat.HasProperty(OcclusionMapId))
+                    {
+                        mat.SetTexture(OcclusionMapId, ao);
+                        if (mat.HasProperty(OcclusionStrengthId)) mat.SetFloat(OcclusionStrengthId, 0.80f);
+                        mat.EnableKeyword("_OCCLUSIONMAP");
+                    }
+                    ApplyBallWeatherMaterial();
+                    foreach (var mr in go.GetComponentsInChildren<Renderer>(true))
+                    {
+                        mr.sharedMaterial = mat;
+                        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                        mr.receiveShadows = true;
+                    }
+                }
+                return go.transform;
+            }
+
+            _ballMeshNativeRadius = 0.5f;
+            var fallback = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(fallback.GetComponent<Collider>());
+            Tint(fallback, Color.white);
+            ApplyBallPattern(fallback);
+            return fallback.transform;
+        }
+
+        private float _lastAppliedWaterFilm = -1f;
+        private readonly PBRTextureSet _ballPbrCfg = BallModelConfig.CreateMatchBallPro().PBRTextures;
+
+        /// <summary>
+        /// Continuously updates the live <c>MatchBall_Pro</c> URP Complex Lit clear-coat, wet-film albedo darkening,
+        /// and stochastic micro-pebble vs hydrophobic rain-droplet detail normal map from the simulation's scalar
+        /// <see cref="BallSimConfig.WaterFilm"/> (sharing every material constant with <see cref="BallModelConfig"/>).
+        /// </summary>
+        private void ApplyBallWeatherMaterial()
+        {
+            if (_ballMat == null) return;
+            float waterFilm = Session != null && Session.Sim != null
+                ? Mathf.Clamp01(Session.Sim.Config.Ball.WaterFilm)
+                : Mathf.Clamp01(MatchSimConfig.WaterFilmFor(Weather));
+            if (Mathf.Abs(waterFilm - _lastAppliedWaterFilm) < 0.005f) return;
+            _lastAppliedWaterFilm = waterFilm;
+
+            var pbr = _ballPbrCfg;
+            float tint = Mathf.Lerp(1.0f, pbr.WetAlbedoDarkenFactor, waterFilm);
+            if (_ballMat.HasProperty("_BaseColor"))
+                _ballMat.SetColor("_BaseColor", new Color(tint, tint * (1f + 0.012f * waterFilm), tint * (1f + 0.028f * waterFilm), 1f));
+            if (_ballMat.HasProperty(ClearCoatMaskId))
+            {
+                _ballMat.SetFloat(ClearCoatMaskId, Mathf.Lerp(pbr.DryClearCoatMask, pbr.WetClearCoatMask, waterFilm));
+                if (_ballMat.HasProperty(ClearCoatSmoothnessId))
+                    _ballMat.SetFloat(ClearCoatSmoothnessId, Mathf.Lerp(pbr.DryClearCoatSmoothness, pbr.WetClearCoatSmoothness, waterFilm));
+                _ballMat.EnableKeyword("_CLEARCOAT");
+            }
+            bool useWet = waterFilm >= pbr.WetDetailSwitchThreshold && _ballWetDetailTex != null;
+            var detailTex = useWet ? _ballWetDetailTex : _ballDryDetailTex;
+            if (detailTex != null && _ballMat.HasProperty(DetailNormalMapId))
+            {
+                _ballMat.SetTexture(DetailNormalMapId, detailTex);
+                float tVal = useWet ? pbr.WetDetailTiling : pbr.DryDetailTiling;
+                Vector2 tile = new Vector2(tVal, tVal);
+                // Unity 6 URP Complex Lit transforms _DetailNormalMap UVs via _DetailAlbedoMap_ST (LitInput.hlsl:239,285).
+                if (_ballMat.HasProperty("_DetailAlbedoMap"))
+                    _ballMat.SetTextureScale("_DetailAlbedoMap", tile);
+                _ballMat.SetTextureScale(DetailNormalMapId, tile);
+                if (_ballMat.HasProperty("_DetailAlbedoMapScale")) _ballMat.SetFloat("_DetailAlbedoMapScale", 0f);
+                if (_ballMat.HasProperty(DetailNormalMapScaleId))
+                {
+                    float wetFrac = Mathf.Clamp01((waterFilm - pbr.WetDetailSwitchThreshold) / Mathf.Max(0.01f, 1f - pbr.WetDetailSwitchThreshold));
+                    float scale = useWet ? Mathf.Lerp(pbr.DryDetailNormalScale, pbr.WetDetailNormalScale, wetFrac) : pbr.DryDetailNormalScale;
+                    _ballMat.SetFloat(DetailNormalMapScaleId, scale);
+                }
+                _ballMat.EnableKeyword("_DETAIL_MULX2");
+            }
+        }
 
         /// <summary>
         /// Procedural 32-panel thermal-bonded match ball texture + tangent-space seam/pebble normal map
@@ -1262,7 +1442,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 if (HomeClub != null && AwayClub != null) _stadium.SetClubNames(HomeClub.Name, AwayClub.Name);
             }
             Session = new SinglePlayerMatchSession(options);
-            SyncBallWind();
+            ApplyBallWeatherMaterial();
             Input = new SinglePlayerInput(Session.Profile.PassAssist);
             Session.HumanSlots[0].Input = CreateHumanInput();
             // Seeded by the fixture as well as the match seed, and sharing one line memory across the session, so the
@@ -1367,24 +1547,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
         }
 
         private static SimpleColor ToSimple(Color c) => new SimpleColor(c.r, c.g, c.b);
-
-        private void SyncBallWind()
-        {
-            if (Session?.Sim?.Config?.Ball == null) return;
-            Session.Sim.Config.Ball.WindVelocity = WeatherWindVelocity(Weather);
-        }
-
-        private static SimVec3 WeatherWindVelocity(WeatherType weather)
-        {
-            switch (weather)
-            {
-                case WeatherType.Overcast: return new SimVec3(1.5f, 0f, 0.8f);
-                case WeatherType.LightRain: return new SimVec3(2.8f, 0f, -1.6f);
-                case WeatherType.HeavyRain: return new SimVec3(4.5f, 0f, -2.5f);
-                case WeatherType.Snow: return new SimVec3(3.2f, 0f, 1.8f);
-                default: return SimVec3.Zero;
-            }
-        }
 
         private void SpawnPlayers(Color home, Color away)
         {
@@ -1944,7 +2106,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// The cap was 3x: a 0.33 m ball next to feet whose IK aimed at the 0.11 m sim ball. 1.8x keeps it readable on
         /// the broadcast camera (the camera is 30-50 m away) without dwarfing the boots.
         /// </remarks>
-        public const float MinBallPixels = 8.5f, MaxBallScale = 1.22f;
+        public const float MinBallPixels = 6.0f, MaxBallScale = 1.0f;
         /// <summary>Time constant (s) of the visual ball scale: the camera dollying and zooming no longer makes it pulse.</summary>
         public const float BallScaleSmoothing = 0.6f;
 
@@ -1981,8 +2143,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (_ball == null) return;
             Vector3 p = _ball.position;
             float r = VisualBallRadius;
-            _ball.localScale = Vector3.one * (2f * r);
+            float nativeR = Mathf.Max(0.01f, _ballMeshNativeRadius);
+            _ball.localScale = Vector3.one * (r / nativeR);
             if (p.y < r) _ball.position = new Vector3(p.x, r, p.z);
+            ApplyBallWeatherMaterial();
 
             float h = Mathf.Max(0f, p.y - _ballRadius);
             if (_ballShadow != null && _ballShadowMat != null)

@@ -157,19 +157,23 @@ namespace OpenFifa.Core
             if (Options.AwayBenchIds == null && plan != null) Options.AwayBenchIds = plan.AwayBenchIds;
 
             Profile = SinglePlayerDifficulty.For(Options.Level);
-            // The pitch condition goes into the ball config before the sim AND the AI ball model are built from it,
-            // so the AI's flight and roll predictions match the ball it plays. Options.Config itself is not changed.
-            // The match's surface (Options.Surface, else from Options.Weather) wins over a surface already in Options.Config.
-            var cfg = (Options.Config ?? new MatchSimConfig()).ForSurface(Options.EffectiveSurface);
+            // Resolve explicit surface overrides or weather-driven continuous water-film + seeded wind ONCE inside
+            // MatchSim, then build the TeamAIBallModel from Sim.Config.Ball so sim and AI share exact physics parity.
+            var baseCfg = Options.Config ?? new MatchSimConfig();
+            var cfg = Options.Surface.HasValue
+                ? baseCfg.ForSurface(Options.Surface.Value)
+                : baseCfg.ForSurface(PitchSurface.Normal);
             var setup = PrepareSetup(baseSetup, Options.Seed, Options.HumanTeam, Profile);
+            setup.Weather = Options.Weather;
+            setup.ExplicitSurfaceOverride = Options.Surface.HasValue;
 
             Sim = new MatchSim(cfg, setup);
             AI = new SimTeamAIAdapter(Sim, homeTactics, awayTactics);
             // The ladder profile (thetas + opponent reaction bonus) goes to the team AI as one unit.
-            Director = TeamAIDirector.ForSinglePlayer(cfg.Pitch, AI.HomeTactics, AI.AwayTactics,
+            Director = TeamAIDirector.ForSinglePlayer(Sim.Config.Pitch, AI.HomeTactics, AI.AwayTactics,
                 SimTeamAIAdapter.TeamIndex(Options.HumanTeam), Profile.Ladder, setup.Seed);
-            // AI ball timing must come from this match's ball and kick config, never the defaults.
-            var ballModel = new TeamAIBallModel(cfg.Ball, cfg.Actions);
+            // AI ball timing must come from this match's resolved ball and kick config, never stale defaults.
+            var ballModel = new TeamAIBallModel(Sim.Config.Ball, Sim.Config.Actions);
             Director.Brains[0].BallModel = ballModel;
             Director.Brains[1].BallModel = ballModel;
             AddHumanSlot(Options.HumanTeam);
@@ -186,6 +190,19 @@ namespace OpenFifa.Core
         }
 
         /// <summary>
+        /// Changes live match weather deterministically across both <see cref="Sim"/> and both AI brains'
+        /// <see cref="TeamAIBallModel"/> instances so sim physics and AI predictions stay in lockstep parity.
+        /// </summary>
+        public void SetWeather(WeatherType weather)
+        {
+            Options.Weather = weather;
+            Sim.ApplyWeather(weather, preserveExplicitSurface: Options.Surface.HasValue);
+            var ballModel = new TeamAIBallModel(Sim.Config.Ball, Sim.Config.Actions);
+            Director.Brains[0].BallModel = ballModel;
+            Director.Brains[1].BallModel = ballModel;
+        }
+
+        /// <summary>
         /// Copies the setup and applies the level's goalkeeper, AI outfield and AI finishing adjustments (1-99 clamped).
         /// The caller's setup is not modified.
         /// </summary>
@@ -199,6 +216,7 @@ namespace OpenFifa.Core
                 HomeBench = CloneBench(src.HomeBench),
                 AwayBench = CloneBench(src.AwayBench),
                 FirstKickOff = src.FirstKickOff,
+                Weather = src.Weather,
                 KickOffTakerSlot = src.KickOffTakerSlot,
             };
             for (int i = 0; i < MatchSetup.PlayersPerTeam; i++)

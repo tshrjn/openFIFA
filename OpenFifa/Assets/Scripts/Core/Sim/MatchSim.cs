@@ -9,16 +9,16 @@ namespace OpenFifa.Core
     /// <see cref="PlayerIntent"/> per player (index = player id; Home 0-10, Away 11-21, slot 0 = keeper).
     /// Same config + setup + seed + intents gives bit-identical state and events on the same runtime.
     /// The presentation layer reads <see cref="State"/> and the event list and never writes back.
-    /// Determinism is per runtime: the sim uses IEEE float math plus System.Math (Sqrt, Exp, Sin, Cos, Atan2, Acos),
-    /// whose last-bit results can differ between Mono and IL2CPP, between JIT/AOT code paths and between CPU
-    /// architectures (x64 vs ARM64). Intent-only replays and lockstep netplay are exact only on the same build and
-    /// platform; to share replays across devices store periodic snapshots (<see cref="CaptureSnapshot"/>) and
-    /// re-sync from them rather than trusting re-simulation alone. Possession ties are broken with the seeded RNG,
-    /// never by player order.
+    /// All transcendental math in <c>Core/Sim</c> routes through pure-float <see cref="SimMath"/> polynomials
+    /// (<c>SinDeterministic</c>, <c>CosDeterministic</c>, <c>Atan2Deterministic</c>, <c>AcosDeterministic</c>,
+    /// <c>ExpDeterministic</c>, <c>LnDeterministic</c>, <c>PowDeterministic</c>) alongside IEEE-754 <see cref="Math.Sqrt"/>
+    /// (which is correctly rounded to 0.5 ULP across x64 and ARM64), eliminating platform libm drift. For multi-device
+    /// cross-compiler (Mono vs IL2CPP FMA) netplay, periodic snapshots (<see cref="CaptureSnapshot"/>) provide hard resync.
+    /// Possession ties are broken with the seeded RNG, never by player order.
     /// </summary>
     public sealed partial class MatchSim
     {
-        private readonly MatchSimConfig _cfg;
+        private MatchSimConfig _cfg;
         private readonly MatchSetup _setup;
         private readonly SimPlayerAttributes[] _starterHome = new SimPlayerAttributes[MatchSetup.PlayersPerTeam];
         private readonly SimPlayerAttributes[] _starterAway = new SimPlayerAttributes[MatchSetup.PlayersPerTeam];
@@ -27,12 +27,31 @@ namespace OpenFifa.Core
         private readonly List<MatchEvent> _events = new List<MatchEvent>(32);
         private readonly float[] _scratchCoords = new float[MatchSetup.PlayersPerTeam];
         private readonly int[] _scratchContacts = new int[MatchSimState.PlayerCount];
+        private readonly BallSimConfig _normalBallSource;
+        private float _targetWaterFilm;
+        private bool _preserveExplicitSurface;
         private MatchSimState _s;
 
         public MatchSim(MatchSimConfig config, MatchSetup setup)
         {
-            _cfg = config ?? throw new ArgumentNullException(nameof(config));
+            if (config == null) throw new ArgumentNullException(nameof(config));
             _setup = setup ?? throw new ArgumentNullException(nameof(setup));
+            _normalBallSource = config.Ball.Surface == PitchSurface.Normal ? config.Ball : (config.Ball.NormalSource ?? config.Ball);
+            // Apply deterministic Weather wind & water-film directly in Core so headless/lockstep matches
+            // reproduce identical weather physics without MonoBehaviour intervention (preserving explicit surface overrides).
+            _preserveExplicitSurface = setup.ExplicitSurfaceOverride || config.Ball.Surface != PitchSurface.Normal;
+            _cfg = setup.Weather != WeatherType.Clear
+                ? config.ForWeather(setup.Weather, setup.Seed, preserveExplicitSurface: _preserveExplicitSurface)
+                : config;
+            if (setup.HasWindOverride)
+            {
+                var c = _cfg.CloneForMutation();
+                c.Ball.WindVelocity = setup.WindVelocityOverride;
+                c.Ball.WindGustAmplitude = setup.WindGustOverride;
+                c.Ball.WindGustPhase = (float)((setup.Seed * 2654435761UL + 1013904223UL) & 0xFFFFUL) * (SimMath.TwoPi / 65536f);
+                _cfg = c;
+            }
+            _targetWaterFilm = _cfg.Ball.WaterFilm;
             if (setup.Home.Length != MatchSetup.PlayersPerTeam || setup.Away.Length != MatchSetup.PlayersPerTeam)
                 throw new ArgumentException("Each squad needs exactly 11 players.");
 
@@ -71,6 +90,51 @@ namespace OpenFifa.Core
 
         public MatchSimConfig Config => _cfg;
         public MatchSetup Setup => _setup;
+
+        /// <summary>
+        /// Updates the live match weather. Before kick-off (<c>Tick == 0</c>) or when <paramref name="immediate"/> is true,
+        /// applies the equilibrium surface water-film immediately; during active play (<c>Tick &gt; 0</c>), updates the
+        /// target film so <see cref="Step"/> smoothly ramps <see cref="BallSimConfig.WaterFilm"/> over match time
+        /// along the continuous C1 Hermite curve rather than snapping friction in one tick under a rolling ball.
+        /// </summary>
+        public void ApplyWeather(WeatherType weather, bool preserveExplicitSurface = false, bool immediate = false)
+        {
+            _setup.Weather = weather;
+            _preserveExplicitSurface = preserveExplicitSurface;
+            float targetFilm = MatchSimConfig.WaterFilmFor(weather);
+            if (immediate || _s.Tick == 0 || preserveExplicitSurface)
+            {
+                _cfg = _cfg.ForWeather(weather, _setup.Seed, preserveExplicitSurface: preserveExplicitSurface);
+                _targetWaterFilm = _cfg.Ball.WaterFilm;
+            }
+            else
+            {
+                _targetWaterFilm = targetFilm;
+                var c = _cfg.CloneForMutation();
+                MatchSimConfig.ApplyWeatherWind(c.Ball, weather, _setup.Seed, _cfg);
+                _cfg = c;
+            }
+        }
+
+        private void StepWaterFilm(float dt)
+        {
+            if (_preserveExplicitSurface) return;
+            float cur = _cfg.Ball.WaterFilm;
+            float diff = _targetWaterFilm - cur;
+            if (SimMath.Abs(diff) <= 1e-4f) return;
+            float rate = diff > 0f ? _cfg.WaterFilmWetRatePerSec : _cfg.WaterFilmDryRatePerSec;
+            float step = SimMath.Min(SimMath.Abs(diff), rate * dt);
+            float nextFilm = SimMath.Clamp01(cur + (diff > 0f ? step : -step));
+            var c = _cfg.CloneForMutation();
+            var wind = c.Ball.WindVelocity;
+            float gustAmp = c.Ball.WindGustAmplitude;
+            float gustPhase = c.Ball.WindGustPhase;
+            c.Ball = _normalBallSource.WithWaterFilm(nextFilm);
+            c.Ball.WindVelocity = wind;
+            c.Ball.WindGustAmplitude = gustAmp;
+            c.Ball.WindGustPhase = gustPhase;
+            _cfg = c;
+        }
 
         /// <summary>Live state. Treat as read-only outside the sim.</summary>
         public MatchSimState State => _s;
@@ -157,6 +221,7 @@ namespace OpenFifa.Core
             }
 
             _s.Clock += _cfg.Dt;
+            StepWaterFilm(_cfg.Dt);
             if (_s.Phase == SimMatchPhase.Stoppage && _s.Tick >= _s.PhaseEndTick) SetupRestart();
 
             UpdatePlayers(intents);
@@ -222,7 +287,8 @@ namespace OpenFifa.Core
         public SimBall PredictBall(float seconds)
         {
             int steps = (int)(seconds / _cfg.BallDt + 0.5f);
-            return BallIntegrator.Predict(_s.Ball, _cfg.Ball, _cfg.Pitch, _cfg.BallDt, steps);
+            float startTime = _s.Tick * _cfg.Dt;
+            return BallIntegrator.Predict(_s.Ball, _cfg.Ball, _cfg.Pitch, _cfg.BallDt, steps, startTime);
         }
 
         /// <summary>64-bit FNV-1a hash over every field of the state, bit-exact for floats.</summary>
@@ -233,12 +299,16 @@ namespace OpenFifa.Core
             h.Add((int)_s.PendingRestart); h.Add((int)_s.RestartTeam); h.Add(_s.RestartSpot); h.Add(_s.RestartTakerId);
             h.Add((int)_s.LastKickRestart); h.Add(_s.HomeScore); h.Add(_s.AwayScore);
             h.Add(_s.Ball.Position); h.Add(_s.Ball.Velocity); h.Add(_s.Ball.Spin); h.Add(_s.Ball.InNet); h.Add(_s.Ball.Grounded ? 1 : 0);
+            h.Add(_s.Ball.KnuckleSeed); h.Add(_s.Ball.KnuckleOrigin);
+            h.Add((int)_cfg.Ball.Surface); h.Add(_cfg.Ball.WaterFilm);
+            h.Add(_cfg.Ball.WindVelocity); h.Add(_cfg.Ball.WindGustAmplitude); h.Add(_cfg.Ball.WindGustPhase);
             h.Add((long)_s.Rng.State); h.Add((long)_s.Rng.Increment);
             h.Add(_s.Owner); h.Add(_s.KeeperHolding ? 1 : 0); h.Add(_s.LastTouchPlayer); h.Add((int)_s.LastTouchTeam);
             h.Add((int)_s.PossessionTeam); h.Add(_s.OffsideMask); h.Add(_s.OffsidePasser); h.Add(_s.OffsideDefenderLineZ); h.Add(_s.OffsideBallLineZ);
             h.Add(_s.PassLive ? 1 : 0); h.Add(_s.PassFrom); h.Add(_s.PassTarget); h.Add((int)_s.PassTeam); h.Add(_s.AssistCandidate);
             h.Add(_s.ShotLive ? 1 : 0); h.Add(_s.Shooter); h.Add(_s.PenaltyKicker); h.Add(_s.PenaltyKickTick);
             h.Add(_s.IndirectRestartLive ? 1 : 0); h.Add(_s.KickSerial); h.Add(_s.HomeSaveSerial); h.Add(_s.AwaySaveSerial);
+            h.Add(_s.LastKickTick); h.Add(_s.LastKickPosition);
             h.Add(_s.HomeShots); h.Add(_s.AwayShots); h.Add(_s.HomePossessionTicks); h.Add(_s.AwayPossessionTicks);
             h.Add(_s.HalfStoppages); h.Add(_s.HalfGoalsAndCards); h.Add(_s.AddedTimeMinutes);
             h.Add(_s.HomeSubsUsed); h.Add(_s.AwaySubsUsed); h.Add(_s.HomeBenchUsedMask); h.Add(_s.AwayBenchUsedMask);

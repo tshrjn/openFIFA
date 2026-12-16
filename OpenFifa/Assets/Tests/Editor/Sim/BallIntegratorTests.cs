@@ -63,10 +63,10 @@ namespace OpenFifa.Tests.Editor.Sim
         [Test]
         public void DragCoefficient_AcrossDragCrisis_DropsFromLowToHighSpeedValue()
         {
-            Assert.AreEqual(0.45f, BallIntegrator.DragCoefficient(Cfg, 5f), 1e-6f);
-            Assert.AreEqual(0.18f, BallIntegrator.DragCoefficient(Cfg, 25f), 1e-6f);
-            float mid = BallIntegrator.DragCoefficient(Cfg, 12f);
-            Assert.That(mid, Is.InRange(0.18f, 0.45f));
+            Assert.AreEqual(Cfg.DragCoefficientLowSpeed, BallIntegrator.DragCoefficient(Cfg, 5f), 1e-6f);
+            Assert.AreEqual(Cfg.DragCoefficientHighSpeed, BallIntegrator.DragCoefficient(Cfg, 17f), 1e-6f);
+            float mid = BallIntegrator.DragCoefficient(Cfg, 14f);
+            Assert.That(mid, Is.InRange(Cfg.DragCoefficientHighSpeed, Cfg.DragCoefficientLowSpeed));
         }
 
         [Test]

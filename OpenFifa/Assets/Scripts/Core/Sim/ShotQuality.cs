@@ -27,8 +27,8 @@ namespace OpenFifa.Core
         public static float MouthAngle(float x, float depth, float halfGoal)
         {
             if (depth < 0.01f) return SimMath.Abs(x) < halfGoal ? SimMath.Pi : 0f;
-            float a1 = (float)Math.Atan2(halfGoal - x, depth);
-            float a2 = (float)Math.Atan2(-halfGoal - x, depth);
+            float a1 = SimMath.Atan2Deterministic(halfGoal - x, depth);
+            float a2 = SimMath.Atan2Deterministic(-halfGoal - x, depth);
             return SimMath.Abs(a1 - a2);
         }
     }

@@ -81,6 +81,8 @@ namespace OpenFifa.Core
 
         /// <summary>Incremented on every kick; a keeper gets one save attempt per kick.</summary>
         public int KickSerial;
+        public int LastKickTick = -1;
+        public SimVec3 LastKickPosition;
         public int HomeSaveSerial = -1;
         public int AwaySaveSerial = -1;
 

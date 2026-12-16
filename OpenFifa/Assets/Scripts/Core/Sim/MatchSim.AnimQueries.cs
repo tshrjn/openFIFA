@@ -43,7 +43,11 @@ namespace OpenFifa.Core
                     ballAtTouch = new SimVec3(b.Position.X, _cfg.Ball.Radius, b.Position.Z);
                     return true;
                 }
-                for (int sub = 0; sub < _cfg.BallSubsteps; sub++) BallIntegrator.Step(ref b, _cfg.Ball, _cfg.Pitch, bdt);
+                for (int sub = 0; sub < _cfg.BallSubsteps; sub++)
+                {
+                    float simTime = ((tick - 1) * _cfg.BallSubsteps + sub) * bdt;
+                    BallIntegrator.Step(ref b, _cfg.Ball, _cfg.Pitch, bdt, simTime);
+                }
             }
             return false;
         }
