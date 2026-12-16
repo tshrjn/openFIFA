@@ -767,11 +767,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
         }
 
         /// <summary>
-        /// Instantiates the photoreal thermally-bonded 20-panel <c>MatchBall_Pro</c> mesh (native FIFA 0.22 m
-        /// diameter, r = 0.11 m) using paths from <see cref="BallModelConfig.CreateMatchBallPro"/> and the pre-authored
-        /// URP Complex Lit <c>MatchBall_Pro_URP.mat</c> (distinct stem from <c>MatchBall_Pro.fbx</c> to avoid Unity
-        /// Resources sub-asset collision while preserving shader variants in player builds), with physically clamped
-        /// smoothness (&lt;= 1.0) and dry/wet rain-droplet clear-coat response.
+        /// Instantiates the photoreal thermally-bonded 12-panel curved <c>MatchBall_Pro</c> mesh (native FIFA 0.22 m
+        /// diameter, r = 0.11 m, strictly 3-way bonded junctions) using paths from <see cref="BallModelConfig.CreateMatchBallPro"/>
+        /// and the pre-authored URP Complex Lit <c>MatchBall_Pro_URP.mat</c> (distinct stem from <c>MatchBall_Pro.fbx</c> to
+        /// avoid Unity Resources sub-asset collision while preserving shader variants in player builds), with physically
+        /// clamped smoothness (&lt;= 1.0) and continuous <c>WaterFilm</c>-driven clear-coat and hydrophobic droplet response.
         /// </summary>
         private Transform CreateMatchBallVisual()
         {
@@ -871,35 +871,52 @@ namespace OpenFifa.Gameplay.SinglePlayer
             return fallback.transform;
         }
 
+        private float _lastAppliedWaterFilm = -1f;
+        private readonly PBRTextureSet _ballPbrCfg = BallModelConfig.CreateMatchBallPro().PBRTextures;
+
         /// <summary>
-        /// Updates the live <c>MatchBall_Pro</c> URP Complex Lit clear-coat, water darkening, and micro-dimple vs
-        /// rain-droplet detail normal map whenever weather changes (shared contract with URP verification renders).
+        /// Continuously updates the live <c>MatchBall_Pro</c> URP Complex Lit clear-coat, wet-film albedo darkening,
+        /// and stochastic micro-pebble vs hydrophobic rain-droplet detail normal map from the simulation's scalar
+        /// <see cref="BallSimConfig.WaterFilm"/> (sharing every material constant with <see cref="BallModelConfig"/>).
         /// </summary>
         private void ApplyBallWeatherMaterial()
         {
             if (_ballMat == null) return;
-            bool wet = Weather == WeatherType.LightRain || Weather == WeatherType.HeavyRain;
+            float waterFilm = Session != null && Session.Sim != null
+                ? Mathf.Clamp01(Session.Sim.Config.Ball.WaterFilm)
+                : Mathf.Clamp01(MatchSimConfig.WaterFilmFor(Weather));
+            if (Mathf.Abs(waterFilm - _lastAppliedWaterFilm) < 0.005f) return;
+            _lastAppliedWaterFilm = waterFilm;
+
+            var pbr = _ballPbrCfg;
+            float tint = Mathf.Lerp(1.0f, pbr.WetAlbedoDarkenFactor, waterFilm);
             if (_ballMat.HasProperty("_BaseColor"))
-                _ballMat.SetColor("_BaseColor", wet ? new Color(0.88f, 0.90f, 0.93f, 1f) : Color.white);
+                _ballMat.SetColor("_BaseColor", new Color(tint, tint * (1f + 0.012f * waterFilm), tint * (1f + 0.028f * waterFilm), 1f));
             if (_ballMat.HasProperty(ClearCoatMaskId))
             {
-                _ballMat.SetFloat(ClearCoatMaskId, wet ? 0.96f : 0.30f);
+                _ballMat.SetFloat(ClearCoatMaskId, Mathf.Lerp(pbr.DryClearCoatMask, pbr.WetClearCoatMask, waterFilm));
                 if (_ballMat.HasProperty(ClearCoatSmoothnessId))
-                    _ballMat.SetFloat(ClearCoatSmoothnessId, wet ? 0.98f : 0.82f);
+                    _ballMat.SetFloat(ClearCoatSmoothnessId, Mathf.Lerp(pbr.DryClearCoatSmoothness, pbr.WetClearCoatSmoothness, waterFilm));
                 _ballMat.EnableKeyword("_CLEARCOAT");
             }
-            var detailTex = wet && _ballWetDetailTex != null ? _ballWetDetailTex : _ballDryDetailTex;
+            bool useWet = waterFilm >= pbr.WetDetailSwitchThreshold && _ballWetDetailTex != null;
+            var detailTex = useWet ? _ballWetDetailTex : _ballDryDetailTex;
             if (detailTex != null && _ballMat.HasProperty(DetailNormalMapId))
             {
                 _ballMat.SetTexture(DetailNormalMapId, detailTex);
-                Vector2 tile = wet && _ballWetDetailTex != null ? new Vector2(8f, 8f) : new Vector2(16f, 16f);
+                float tVal = useWet ? pbr.WetDetailTiling : pbr.DryDetailTiling;
+                Vector2 tile = new Vector2(tVal, tVal);
                 // Unity 6 URP Complex Lit transforms _DetailNormalMap UVs via _DetailAlbedoMap_ST (LitInput.hlsl:239,285).
                 if (_ballMat.HasProperty("_DetailAlbedoMap"))
                     _ballMat.SetTextureScale("_DetailAlbedoMap", tile);
                 _ballMat.SetTextureScale(DetailNormalMapId, tile);
                 if (_ballMat.HasProperty("_DetailAlbedoMapScale")) _ballMat.SetFloat("_DetailAlbedoMapScale", 0f);
                 if (_ballMat.HasProperty(DetailNormalMapScaleId))
-                    _ballMat.SetFloat(DetailNormalMapScaleId, wet && _ballWetDetailTex != null ? 0.32f : 0.14f);
+                {
+                    float wetFrac = Mathf.Clamp01((waterFilm - pbr.WetDetailSwitchThreshold) / Mathf.Max(0.01f, 1f - pbr.WetDetailSwitchThreshold));
+                    float scale = useWet ? Mathf.Lerp(pbr.DryDetailNormalScale, pbr.WetDetailNormalScale, wetFrac) : pbr.DryDetailNormalScale;
+                    _ballMat.SetFloat(DetailNormalMapScaleId, scale);
+                }
                 _ballMat.EnableKeyword("_DETAIL_MULX2");
             }
         }
@@ -2129,6 +2146,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             float nativeR = Mathf.Max(0.01f, _ballMeshNativeRadius);
             _ball.localScale = Vector3.one * (r / nativeR);
             if (p.y < r) _ball.position = new Vector3(p.x, r, p.z);
+            ApplyBallWeatherMaterial();
 
             float h = Mathf.Max(0f, p.y - _ballRadius);
             if (_ballShadow != null && _ballShadowMat != null)

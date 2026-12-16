@@ -547,7 +547,7 @@ namespace OpenFifa.Core
             {
                 for (int sub = 0; sub < cfg.BallSubsteps; sub++)
                 {
-                    BallIntegrator.Step(ref b, cfg.Ball, cfg.Pitch, bdt);
+                    BallIntegrator.Step(ref b, cfg.Ball, cfg.Pitch, bdt, simTime: s.Clock + ((k - 1) * cfg.BallSubsteps + sub) * bdt);
                     if (saver < 0 && (homeSave || awaySave))
                     {
                         if (homeSave && SaveContact(sim, homeGk, b, out SimVec3 ca, ref homeSave)) { saver = homeGk; saveTick = s.Tick + k; saveBall = ca; }

@@ -50,11 +50,11 @@ namespace OpenFifa.Core
         /// <summary>Distance (m) at which an opponent applies zero pressure; full pressure at 0.5 m.</summary>
         public float PressureRadius = 3.0f;
 
-        // ---- Forward rigid-body boot-ball impulse parameters (Asai & Nunome 2012). ----
-        /// <summary>Effective striking foot+shank mass (kg). Combined with BootRestitution gives ~1.17x ball-to-foot speed ratio.</summary>
-        public float BootEffectiveMass = 1.45f;
-        /// <summary>Boot-ball normal coefficient of restitution (Asai &amp; Nunome 2012: ~0.50-0.55).</summary>
-        public float BootRestitution = 0.52f;
+        // ---- Forward rigid-body boot-ball impulse parameters (Asai & Nunome 2012: ball/foot ratio 1.25-1.35, foot 18-28 m/s). ----
+        /// <summary>Effective striking foot+shank mass (kg). Combined with BootRestitution gives ~1.285x ball-to-foot speed ratio.</summary>
+        public float BootEffectiveMass = 1.65f;
+        /// <summary>Boot-ball normal coefficient of restitution (Asai &amp; Nunome 2012: ~0.55-0.65 effective spring restitution).</summary>
+        public float BootRestitution = 0.62f;
         /// <summary>Boot-ball effective tangential friction &amp; deformation grip coefficient.</summary>
         public float BootFriction = 0.55f;
         /// <summary>Deformable boot-ball tangential torque transfer efficiency (Asai &amp; Nunome 2012: ~0.35 during 10 ms impact compression).</summary>
@@ -68,20 +68,26 @@ namespace OpenFifa.Core
         /// <summary>Extra contact-point scatter multiplier on weak-foot mishits.</summary>
         public float WeakFootContactScatterScale = 0.75f;
         /// <summary>Smooth tanh soft-saturation knee (m/s) and physical upper ceiling (m/s) on struck shots.</summary>
-        public float ShotSoftCapStart = 33.6f;
+        public float ShotSoftCapStart = 33.8f;
         public float ShotSpeedHardCap = 35.0f;
         /// <summary>Physical speed cap (m/s) on lofted passes, crosses, and lobs.</summary>
         public float LoftedPassMaxSpeed = 42.5f;
         /// <summary>Plain ground pass launch spin fraction of pure rolling spin (0.18 = ~18-26 rad/s off side-foot, letting grass spin it up).</summary>
         public float GroundPassLaunchSpinFraction = 0.18f;
-        /// <summary>Driven ground pass launch spin fraction of pure rolling spin (0.26 = ~40-50 rad/s off instep, well below Coulomb ceiling).</summary>
-        public float DrivenPassLaunchSpinFraction = 0.26f;
+        /// <summary>Driven ground pass launch spin fraction of pure rolling spin (0.20 = ~26-38 rad/s off instep, strictly below chip backspin).</summary>
+        public float DrivenPassLaunchSpinFraction = 0.16f;
+        /// <summary>Side-spin base &amp; Curve-attribute span (rad/s) for curled ground/driven/through passes.</summary>
+        public float GroundPassCurveSpinBase = 8f;
+        public float GroundPassCurveSpinSpan = 10f;
+        /// <summary>Throw-in launch elevation (deg) and max release speed (m/s).</summary>
+        public float ThrowInElevationDeg = 25f;
+        public float ThrowInMaxSpeed = 15f;
         /// <summary>Run-up horizontal foot-speed transfer fraction onto unconstrained strikes.</summary>
-        public float RunUpVelocityTransfer = 0.102f;
+        public float RunUpVelocityTransfer = 0.085f;
         /// <summary>Oblique rifle/screw spin ratio for assisted target-solved crosses/free kicks.</summary>
         public float ObliqueScrewSpinRatio = 0.22f;
 
-        // ---- Pass & loft tuning. ----
+        // ---- Pass & loft tuning (distance-adaptive lob elevation: 21-27 deg for 30-50 m long diagonals, 38-42 deg for short clips). ----
         public float PassArrivalSpeedMin = 5.4f;
         public float PassArrivalSpeedRange = 3.8f;
         public float PassMinLaunchSpeed = 10.2f;
@@ -91,25 +97,29 @@ namespace OpenFifa.Core
         public float UnassistedPassMinDistance = 6f;
         public float UnassistedPassDistanceRange = 34f;
         public float ThroughLeadDistance = 5f;
-        public float LobElevationDeg = 40f;
-        public float LobBackSpin = 48f;
+        public float LobElevationDeg = 27f;
+        public float LobShortClipElevationDeg = 27f;
+        public float LobLongDiagElevationDeg = 24f;
+        public float LobShortClipDistance = 18f;
+        public float LobLongDiagDistance = 38f;
+        public float LobBackSpin = 44f;
         public float DrivenLobBackSpin = 28f;
         public float LobbedThroughBackSpin = 52f;
         public float CrossElevationDeg = 22f;
         public float CrossBackSpin = 5f;
         public float CrossSideSpin = 36f;
 
-        // ---- Forward boot-head swing speed (m/s) & 3D contact geometry tables (Asai & Nunome 2012: 14-26 m/s). ----
-        public float ShotFootSpeedMin = 17.0f;
-        public float ShotFootSpeedRange = 8.4f;
+        // ---- Forward boot-head swing speed (m/s) & 3D contact geometry tables (Asai & Nunome 2012: 15-27.5 m/s). ----
+        public float ShotFootSpeedMin = 15.2f;
+        public float ShotFootSpeedRange = 5.4f;
         public float ShotContactOffsetYBase = -0.006f;
-        public float ShotContactOffsetYPower = -0.014f;
-        public float ShotBrushBaseDeg = 6.8f;
-        public float ShotBrushCurveDeg = 4.8f;
-        public float LowShotBrushDeg = 3.5f;
+        public float ShotContactOffsetYPower = -0.012f;
+        public float ShotBrushBaseDeg = 5.8f;
+        public float ShotBrushCurveDeg = 4.2f;
+        public float LowShotBrushDeg = 3.2f;
 
-        public float FinesseFootSpeedMin = 18.4f;
-        public float FinesseFootSpeedRange = 7.6f;
+        public float FinesseFootSpeedMin = 16.0f;
+        public float FinesseFootSpeedRange = 6.2f;
         public float FinesseContactOffsetXMin = 0.016f;
         public float FinesseContactOffsetXCurve = 0.008f;
         public float FinesseContactOffsetY = -0.024f;
@@ -118,14 +128,14 @@ namespace OpenFifa.Core
         public float FinesseBrushYBaseDeg = 12f;
         public float FinesseBrushYCurveDeg = 6f;
 
-        public float DrivenFootSpeedMin = 18.2f;
-        public float DrivenFootSpeedRange = 8.4f;
-        public float DrivenContactOffsetY = -0.005f;
-        public float DrivenBrushBaseDeg = 5.0f;
-        public float DrivenBrushCurveDeg = 4.0f;
+        public float DrivenFootSpeedMin = 16.0f;
+        public float DrivenFootSpeedRange = 6.6f;
+        public float DrivenContactOffsetY = -0.006f;
+        public float DrivenBrushBaseDeg = 4.5f;
+        public float DrivenBrushCurveDeg = 3.5f;
 
-        public float TrivelaFootSpeedMin = 21.8f;
-        public float TrivelaFootSpeedRange = 6.2f;
+        public float TrivelaFootSpeedMin = 19.2f;
+        public float TrivelaFootSpeedRange = 5.6f;
         public float TrivelaSpeedMax = 27.0f;
         public float TrivelaContactOffsetXMin = 0.022f;
         public float TrivelaContactOffsetXCurve = 0.011f;
@@ -135,22 +145,21 @@ namespace OpenFifa.Core
         public float TrivelaBrushYBaseDeg = 19f;
         public float TrivelaBrushYCurveDeg = 9f;
 
-        public float PowerShotFootSpeedMin = 15.5f;
-        public float PowerShotFootSpeedBaseMax = 20.4f;
-        public float PowerShotFootSpeedAttrSpan = 10.2f;
+        public float PowerShotFootSpeedMin = 14.0f;
+        public float PowerShotFootSpeedBaseMax = 18.0f;
+        public float PowerShotFootSpeedAttrSpan = 9.0f;
         public float PowerShotPowerExponent = 0.66f;
-        public float PowerShotContactOffsetY = -0.0045f;
-        public float PowerShotBrushBaseDeg = 5.5f;
-        public float PowerShotBrushCurveDeg = 3.5f;
-        public float PowerShotBrushLowTechDeg = 4.0f;
+        /// <summary>Slightly below-center instep contact for authentic low-backspin flat power laser (Asai &amp; Nunome 2012: 8-22 rad/s backspin).</summary>
+        public float PowerShotContactOffsetY = -0.010f;
+        public float PowerShotBrushBaseDeg = -9.0f;
+        public float PowerShotBrushLowTechDeg = -3.0f;
         public float PowerShotKnuckleMinPower = 0.88f;
         public float PowerShotKnuckleMinSkill = 0.72f;
-        public float PowerShotKnuckleMaxCurve = 0.65f;
         public float KnuckleBrushOffsetDeg = 0.45f;
 
-        /// <summary>Dipping free-kick solver: clears a 9.15 m jumping wall at 2.48-2.62 m and dips via topspin into the top corner (2.02-2.28 m).</summary>
-        public float DippingFreeKickFootSpeedMin = 23.6f;
-        public float DippingFreeKickFootSpeedRange = 4.2f;
+        /// <summary>Dipping free-kick solver: clears wall and dips via topspin into the top corner (2.02-2.28 m).</summary>
+        public float DippingFreeKickFootSpeedMin = 21.2f;
+        public float DippingFreeKickFootSpeedRange = 3.8f;
         public float DippingFreeKickContactOffsetXBase = 0.012f;
         public float DippingFreeKickContactOffsetXCurve = 0.010f;
         public float DippingFreeKickContactOffsetY = -0.024f;
@@ -158,15 +167,35 @@ namespace OpenFifa.Core
         public float DippingFreeKickSweepXCurveDeg = 8f;
         public float DippingFreeKickSweepYBaseDeg = 15f;
         public float DippingFreeKickSweepYCurveDeg = 12f;
+        public float DippingFreeKickMinDist = 17f;
+        public float DippingFreeKickMaxDist = 33f;
         public float DippingFreeKickWallDistance = 9.15f;
         public float DippingFreeKickWallClearance = 2.50f;
         public float DippingFreeKickWallMaxY = 2.62f;
         public float DippingFreeKickTargetMinY = 2.02f;
         public float DippingFreeKickTargetMaxY = 2.28f;
 
-        /// <summary>Chip shot forward under-ball scoop geometry (derives backspin directly from r_c x J_t / I).</summary>
-        public float ChipContactOffsetY = -0.056f;
-        public float ChipScoopSweepDeg = -18f;
+        /// <summary>Chip shot forward deep under-ball scoop geometry (derives 50-62 rad/s backspin directly from r_c x J_t / I).</summary>
+        public float ChipContactOffsetY = -0.072f;
+        public float ChipScoopSweepDeg = -10f;
+        /// <summary>Lofted pass forward under-ball contact geometry (derives backspin from r_c x J_t / I).</summary>
+        public float LobContactOffsetY = -0.062f;
+        public float LobScoopSweepDeg = -24f;
+        /// <summary>Cross forward inside/outside whip contact geometry (derives curl + screw + slight backspin from r_c x J_t / I).</summary>
+        public float CrossContactOffsetXBase = 0.016f;
+        public float CrossContactOffsetXSpan = 0.010f;
+        public float CrossContactOffsetY = -0.036f;
+        public float CrossAttackAngleBaseDeg = 10f;
+        public float CrossAttackAngleSpanDeg = 10f;
+        public float CrossBrushYDeg = -6f;
+
+        /// <summary>Header target geometry &amp; pitch clamps (data-driven, zero inline literals in KickSolver).</summary>
+        public float HeaderDefaultTargetDistance = 9f;
+        public float HeaderTargetHeightOffset = 0.65f;
+        public float HeaderShotPitchMinDeg = -14f;
+        public float HeaderShotPitchMaxDeg = 2f;
+        public float HeaderPassPitchMinDeg = -8f;
+        public float HeaderPassPitchMaxDeg = 24f;
 
         /// <summary>Emergent knuckleball activation thresholds (data-driven, zero inline literals in MatchSim.Actions).</summary>
         public float EmergentKnuckleMinVy = 0.25f;
@@ -195,7 +224,7 @@ namespace OpenFifa.Core
         public float DrivenPassArrivalBonus = 6.5f;
         public float DrivenPassMinLaunchSpeed = 18.2f;
         public float DrivenPassMaxSpeed = 24.0f;
-        public float DrivenLobElevationDeg = 20f;
+        public float DrivenLobElevationDeg = 14.5f;
         public float LobbedThroughElevationDeg = 32f;
         public float ChipElevationDeg = 38f;
         public float ChipBackSpin = 48f;
@@ -298,9 +327,13 @@ namespace OpenFifa.Core
         public float GkReactionTimeSkillReduction = 0.07f;
         public float GkDiveSpeedBase = 5.4f;
         public float GkDiveSpeedSkillRange = 2.2f;
-        /// <summary>Explosive lateral leg push-off dive acceleration (m/s^2, Ibrahim et al. 2019: ~13-21 m/s^2) so time-gated dive reach scales realistically with shot speed.</summary>
+        /// <summary>Explosive lateral leg push-off dive acceleration (m/s^2, Ibrahim et al. 2019: ~13-21 m/s^2) and pre-dive lateral shuffle speed (m/s).</summary>
         public float GkDiveAccelerationBase = 16.0f;
         public float GkDiveAccelerationSkillRange = 5.0f;
+        public float GkPreDiveShuffleSpeedBase = 2.6f;
+        public float GkPreDiveShuffleSpeedSkillRange = 1.0f;
+        public float GkDivePhaseDuration = 0.48f;
+        public float GkMaxPreDiveShuffleDist = 1.35f;
         public float GkParryCooldownSeconds = 0.4f;
         public float GkBeatenCooldownSeconds = 0.3f;
         public float GkCatchProbTransitionBand = 0.28f;
@@ -327,14 +360,18 @@ namespace OpenFifa.Core
         public float GkTipWideNormalX = 0.82f;
         public float GkTipWideNormalY = 0.28f;
         public float GkTipWideNormalZ = 0.50f;
-        /// <summary>Reach-timing margin weights (reflexes bonus, high-speed penalty above 20 m/s, standing bonus, beat threshold).</summary>
+        /// <summary>Reach-timing margin weights (reflexes bonus, standing bonus, beat threshold — no double speed penalty).</summary>
         public float GkReachReflexBonus = 0.16f;
         public float GkReachSpeedPenaltyStart = 20.0f;
-        public float GkReachSpeedPenaltySlope = 0.012f;
+        public float GkReachSpeedPenaltySlope = 0.0f;
         public float GkReachStandingBonus = 0.22f;
         public float GkReachMinMargin = 0.12f;
-        /// <summary>Maximum ball speed (m/s) a 99-Handling keeper can cleanly catch inside standing reach before impulse forces a parry.</summary>
+        /// <summary>Maximum ball speed (m/s) a 99-Handling keeper can cleanly catch inside standing reach, plus central chest-backed catch bonus.</summary>
         public float GkHandlingCatchSpeedMax = 26.5f;
+        public float GkCentralCatchHalfWidth = 0.52f;
+        public float GkCentralCatchSpeedBonus = 2.2f;
+        public float GkCentralCatchMinHeight = 0.70f;
+        public float GkCentralCatchMaxHeight = 1.75f;
         public float GkGripHandlingBase = 0.58f;
         public float GkGripHandlingSkill = 0.42f;
         public float GkGripStretchDrop = 0.32f;
@@ -353,9 +390,8 @@ namespace OpenFifa.Core
         public float BodyRestitution = 0.35f;
         public float BodyDeflectionSpinTransfer = 0.6f;
 
-        /// <summary>Knuckle shot (<see cref="KickStyle.Knuckle"/>): pace bonus over a plain shot and residual spin (&lt;1.5 rev/s).</summary>
+        /// <summary>Knuckle shot (<see cref="KickStyle.Knuckle"/>): pace bonus over a plain shot (residual spin derived from forward r_c x J_t / I).</summary>
         public float KnuckleShotSpeedFactor = 1.05f;
-        public float KnuckleShotResidualSpin = 1.2f;
 
         // ---- Skill moves. ----
         public bool SkillMovesEnabled = true;

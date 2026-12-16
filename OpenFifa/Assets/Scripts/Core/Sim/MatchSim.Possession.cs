@@ -156,12 +156,17 @@ namespace OpenFifa.Core
                         : 0f;
                     float tReact = ac.GkReactionTimeBase - ac.GkReactionTimeSkillReduction * reflexesN + tLowPenalty;
                     float tMove = SimMath.Max(0f, tFlight - tReact);
-                    // Finite leg push-off dive acceleration (0.5*a*t^2 up to v_max, then constant v_max).
+                    // Two-phase goalkeeper kinematics: explosive leg push-off dive (finite accel up to diveSpeed)
+                    // plus pre-dive lateral shuffle steps when tMove exceeds dive duration (eliminates flat reach plateau on slow shots!).
                     float tAccel = diveSpeed / SimMath.Max(1f, diveAccel);
-                    float diveTravel = tMove <= tAccel
-                        ? (0.5f * diveAccel * tMove * tMove)
-                        : (0.5f * diveAccel * tAccel * tAccel + diveSpeed * (tMove - tAccel));
-                    reach = SimMath.Min(maxReach, ac.GkStandingReach + diveTravel);
+                    float tDiveEff = SimMath.Min(tMove, ac.GkDivePhaseDuration);
+                    float diveTravel = tDiveEff <= tAccel
+                        ? (0.5f * diveAccel * tDiveEff * tDiveEff)
+                        : (0.5f * diveAccel * tAccel * tAccel + diveSpeed * (tDiveEff - tAccel));
+                    float shuffleSpeed = ac.GkPreDiveShuffleSpeedBase + ac.GkPreDiveShuffleSpeedSkillRange * divingN;
+                    float tShuffle = SimMath.Max(0f, tMove - ac.GkDivePhaseDuration);
+                    float shuffleTravel = SimMath.Min(ac.GkMaxPreDiveShuffleDist, shuffleSpeed * tShuffle);
+                    reach = SimMath.Min(maxReach + shuffleTravel, ac.GkStandingReach + diveTravel + shuffleTravel);
                 }
 
                 // 2D Euclidean shoulder-to-ball dive-arc reach with symmetric low-ball dive-down vertical penalty.
@@ -191,8 +196,12 @@ namespace OpenFifa.Core
 
                 int shooter = _s.ShotLive ? _s.Shooter : _s.LastTouchPlayer;
                 // Continuous smooth probability curve for Catch vs Strong Parry vs Fingertip Tip (zero hard step).
+                // Central chest-height shots backed by the keeper's torso permit clean catches up to ~30 m/s for elite Handling!
                 float mBallKg = SimMath.Max(1e-4f, _cfg.Ball.Mass);
-                float gripImpulseCap = mBallKg * ac.GkHandlingCatchSpeedMax
+                bool bodyBackedCentral = latDist <= ac.GkCentralCatchHalfWidth
+                    && ca.Y >= ac.GkCentralCatchMinHeight && ca.Y <= ac.GkCentralCatchMaxHeight;
+                float catchSpeedCap = ac.GkHandlingCatchSpeedMax + (bodyBackedCentral ? ac.GkCentralCatchSpeedBonus * handlingN : 0f);
+                float gripImpulseCap = mBallKg * catchSpeedCap
                     * (ac.GkGripHandlingBase + ac.GkGripHandlingSkill * handlingN)
                     * (1f - ac.GkGripStretchDrop * stretchRatio);
                 float ballMomentum = mBallKg * speed;
@@ -238,12 +247,16 @@ namespace OpenFifa.Core
                             : (ca.Y > ac.GkShoulderHeight ? ac.GkHandHighDiveVy * stretchRatio : ac.GkHandLowDiveVy),
                         -goalSign * (isTip ? ac.GkHandTipForwardVz : ac.GkHandParryForwardVz));
 
+                    SimVec3 shoulderPos = new SimVec3(k.Position.X, ac.GkShoulderHeight, k.Position.Z);
+                    SimVec3 handReachDir = (ca - shoulderPos);
+                    SimVec3 geoDir = handReachDir.SqrMagnitude > 1e-4f ? handReachDir.Normalized : new SimVec3(side, 0.2f, -goalSign).Normalized;
                     SimVec3 palmNormal;
                     if (isTip)
                     {
-                        palmNormal = overBar
-                            ? new SimVec3(side * ac.GkTipOverBarNormalX, ac.GkTipOverBarNormalY, -goalSign * ac.GkTipOverBarNormalZ).Normalized
-                            : new SimVec3(side * ac.GkTipWideNormalX, ac.GkTipWideNormalY, -goalSign * ac.GkTipWideNormalZ).Normalized;
+                        SimVec3 baseTip = overBar
+                            ? new SimVec3(side * ac.GkTipOverBarNormalX, ac.GkTipOverBarNormalY, -goalSign * ac.GkTipOverBarNormalZ)
+                            : new SimVec3(side * ac.GkTipWideNormalX, ac.GkTipWideNormalY, -goalSign * ac.GkTipWideNormalZ);
+                        palmNormal = (baseTip + geoDir * 0.35f).Normalized;
                     }
                     else
                     {
@@ -252,7 +265,8 @@ namespace OpenFifa.Core
                         float cosOut = SimMath.CosDeterministic(outRad);
                         float highFloor = _cfg.Pitch.GoalHeight * ac.GkHighShotBarFraction;
                         float highBias = SimMath.Clamp01((ca.Y - highFloor) / SimMath.Max(0.1f, _cfg.Pitch.GoalHeight - highFloor));
-                        palmNormal = new SimVec3(side * sinOut, ac.GkParryNormalLiftBase + ac.GkParryNormalLiftHigh * highBias, -goalSign * cosOut).Normalized;
+                        SimVec3 baseParry = new SimVec3(side * sinOut, ac.GkParryNormalLiftBase + ac.GkParryNormalLiftHigh * highBias, -goalSign * cosOut);
+                        palmNormal = (baseParry + geoDir * 0.25f).Normalized;
                     }
 
                     SimVec3 vRel = vRef - vHand;

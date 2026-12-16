@@ -110,7 +110,7 @@ namespace OpenFifa.Core
             private float _dt;
 
             // Fingerprint of the config values the table depends on.
-            private float _mass, _radius, _gravity, _rho, _mu, _cdLow, _cdHigh, _cdSuperStart, _cdSuperSpan, _cdSuperSlope, _crisisStart, _crisisEnd, _roll, _rollDrag, _stop, _max;
+            private float _mass, _radius, _gravity, _rho, _mu, _cdLow, _cdHigh, _cdSuperStart, _cdSuperSpan, _cdSuperSlope, _crisisStart, _crisisEnd, _roll, _rollDrag, _stop, _stopSpinDecay, _max;
 
             public float TotalDistance => _dist[_n - 1];
 
@@ -130,7 +130,8 @@ namespace OpenFifa.Core
                 && _cdSuperStart == c.DragSupercriticalStartSpeed && _cdSuperSpan == c.DragSupercriticalRiseSpan
                 && _cdSuperSlope == c.DragSupercriticalSlope
                 && _crisisStart == c.DragCrisisStartSpeed && _crisisEnd == c.DragCrisisEndSpeed
-                && _roll == c.RollingResistance && _rollDrag == c.RollingDragPerSpeed && _stop == c.StopSpeed && _max == c.MaxSpeed;
+                && _roll == c.RollingResistance && _rollDrag == c.RollingDragPerSpeed && _stop == c.StopSpeed
+                && _stopSpinDecay == c.StoppedSideSpinDecayTime && _max == c.MaxSpeed;
 
             private static RollTable Build(BallSimConfig cfg)
             {
@@ -142,7 +143,8 @@ namespace OpenFifa.Core
                     _cdSuperStart = cfg.DragSupercriticalStartSpeed, _cdSuperSpan = cfg.DragSupercriticalRiseSpan,
                     _cdSuperSlope = cfg.DragSupercriticalSlope,
                     _crisisStart = cfg.DragCrisisStartSpeed, _crisisEnd = cfg.DragCrisisEndSpeed,
-                    _roll = cfg.RollingResistance, _rollDrag = cfg.RollingDragPerSpeed, _stop = cfg.StopSpeed, _max = cfg.MaxSpeed,
+                    _roll = cfg.RollingResistance, _rollDrag = cfg.RollingDragPerSpeed, _stop = cfg.StopSpeed,
+                    _stopSpinDecay = cfg.StoppedSideSpinDecayTime, _max = cfg.MaxSpeed,
                     _dt = DefaultDt,
                 };
 

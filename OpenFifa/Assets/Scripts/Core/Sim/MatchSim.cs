@@ -27,18 +27,31 @@ namespace OpenFifa.Core
         private readonly List<MatchEvent> _events = new List<MatchEvent>(32);
         private readonly float[] _scratchCoords = new float[MatchSetup.PlayersPerTeam];
         private readonly int[] _scratchContacts = new int[MatchSimState.PlayerCount];
+        private readonly BallSimConfig _normalBallSource;
+        private float _targetWaterFilm;
+        private bool _preserveExplicitSurface;
         private MatchSimState _s;
 
         public MatchSim(MatchSimConfig config, MatchSetup setup)
         {
             if (config == null) throw new ArgumentNullException(nameof(config));
             _setup = setup ?? throw new ArgumentNullException(nameof(setup));
+            _normalBallSource = config.Ball.Surface == PitchSurface.Normal ? config.Ball : (config.Ball.NormalSource ?? config.Ball);
             // Apply deterministic Weather wind & water-film directly in Core so headless/lockstep matches
             // reproduce identical weather physics without MonoBehaviour intervention (preserving explicit surface overrides).
-            bool preserveSurface = setup.ExplicitSurfaceOverride || config.Ball.Surface != PitchSurface.Normal;
+            _preserveExplicitSurface = setup.ExplicitSurfaceOverride || config.Ball.Surface != PitchSurface.Normal;
             _cfg = setup.Weather != WeatherType.Clear
-                ? config.ForWeather(setup.Weather, setup.Seed, preserveExplicitSurface: preserveSurface)
+                ? config.ForWeather(setup.Weather, setup.Seed, preserveExplicitSurface: _preserveExplicitSurface)
                 : config;
+            if (setup.HasWindOverride)
+            {
+                var c = _cfg.CloneForMutation();
+                c.Ball.WindVelocity = setup.WindVelocityOverride;
+                c.Ball.WindGustAmplitude = setup.WindGustOverride;
+                c.Ball.WindGustPhase = (float)((setup.Seed * 2654435761UL + 1013904223UL) & 0xFFFFUL) * (SimMath.TwoPi / 65536f);
+                _cfg = c;
+            }
+            _targetWaterFilm = _cfg.Ball.WaterFilm;
             if (setup.Home.Length != MatchSetup.PlayersPerTeam || setup.Away.Length != MatchSetup.PlayersPerTeam)
                 throw new ArgumentException("Each squad needs exactly 11 players.");
 
@@ -79,13 +92,48 @@ namespace OpenFifa.Core
         public MatchSetup Setup => _setup;
 
         /// <summary>
-        /// Updates the live match weather in-place (water film, pitch surface, and seeded wind) without breaking
-        /// deterministic state hashing or mutating any caller-owned source config.
+        /// Updates the live match weather. Before kick-off (<c>Tick == 0</c>) or when <paramref name="immediate"/> is true,
+        /// applies the equilibrium surface water-film immediately; during active play (<c>Tick &gt; 0</c>), updates the
+        /// target film so <see cref="Step"/> smoothly ramps <see cref="BallSimConfig.WaterFilm"/> over match time
+        /// along the continuous C1 Hermite curve rather than snapping friction in one tick under a rolling ball.
         /// </summary>
-        public void ApplyWeather(WeatherType weather, bool preserveExplicitSurface = false)
+        public void ApplyWeather(WeatherType weather, bool preserveExplicitSurface = false, bool immediate = false)
         {
             _setup.Weather = weather;
-            _cfg = _cfg.ForWeather(weather, _setup.Seed, preserveExplicitSurface: preserveExplicitSurface);
+            _preserveExplicitSurface = preserveExplicitSurface;
+            float targetFilm = MatchSimConfig.WaterFilmFor(weather);
+            if (immediate || _s.Tick == 0 || preserveExplicitSurface)
+            {
+                _cfg = _cfg.ForWeather(weather, _setup.Seed, preserveExplicitSurface: preserveExplicitSurface);
+                _targetWaterFilm = _cfg.Ball.WaterFilm;
+            }
+            else
+            {
+                _targetWaterFilm = targetFilm;
+                var c = _cfg.CloneForMutation();
+                MatchSimConfig.ApplyWeatherWind(c.Ball, weather, _setup.Seed, _cfg);
+                _cfg = c;
+            }
+        }
+
+        private void StepWaterFilm(float dt)
+        {
+            if (_preserveExplicitSurface) return;
+            float cur = _cfg.Ball.WaterFilm;
+            float diff = _targetWaterFilm - cur;
+            if (SimMath.Abs(diff) <= 1e-4f) return;
+            float rate = diff > 0f ? _cfg.WaterFilmWetRatePerSec : _cfg.WaterFilmDryRatePerSec;
+            float step = SimMath.Min(SimMath.Abs(diff), rate * dt);
+            float nextFilm = SimMath.Clamp01(cur + (diff > 0f ? step : -step));
+            var c = _cfg.CloneForMutation();
+            var wind = c.Ball.WindVelocity;
+            float gustAmp = c.Ball.WindGustAmplitude;
+            float gustPhase = c.Ball.WindGustPhase;
+            c.Ball = _normalBallSource.WithWaterFilm(nextFilm);
+            c.Ball.WindVelocity = wind;
+            c.Ball.WindGustAmplitude = gustAmp;
+            c.Ball.WindGustPhase = gustPhase;
+            _cfg = c;
         }
 
         /// <summary>Live state. Treat as read-only outside the sim.</summary>
@@ -173,6 +221,7 @@ namespace OpenFifa.Core
             }
 
             _s.Clock += _cfg.Dt;
+            StepWaterFilm(_cfg.Dt);
             if (_s.Phase == SimMatchPhase.Stoppage && _s.Tick >= _s.PhaseEndTick) SetupRestart();
 
             UpdatePlayers(intents);

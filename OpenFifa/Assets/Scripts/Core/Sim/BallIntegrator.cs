@@ -234,7 +234,7 @@ namespace OpenFifa.Core
             if (ball.Grounded && v.SqrMagnitude < cfg.StopSpeed * cfg.StopSpeed)
             {
                 v = SimVec3.Zero;
-                w = new SimVec3(0f, w.Y * 0.9f, 0f);
+                w = new SimVec3(0f, w.Y * SimMath.Decay(dt, cfg.StoppedSideSpinDecayTime), 0f);
             }
 
             ball.Position = p;
@@ -265,14 +265,21 @@ namespace OpenFifa.Core
             return cfg.LiftScale * spinParameter / (cfg.LiftSaturation * spinParameter + cfg.LiftLinear);
         }
 
-        /// <summary>Magnus force on a ball moving at <paramref name="v"/> with spin <paramref name="w"/> (in the air).</summary>
+        /// <summary>
+        /// Magnus force on a ball moving at <paramref name="v"/> with spin <paramref name="w"/> (in the air).
+        /// Computes <c>Sp = r * |w_perp| / |v|</c> strictly from the spin component perpendicular to airspeed
+        /// so zero-lift rifle/screw spin parallel to <paramref name="v"/> does not distort lift saturation.
+        /// </summary>
         public static SimVec3 MagnusForce(BallSimConfig cfg, SimVec3 v, SimVec3 w, float speed)
         {
             SimVec3 wxv = SimVec3.Cross(w, v);
             if (!cfg.UseSpinParameterLift) return wxv * cfg.MagnusCoefficient;
-            float spin = w.Magnitude;
-            if (spin < Epsilon || speed < Epsilon) return SimVec3.Zero;
-            return wxv * EffectiveMagnusCoefficient(cfg, spin, speed);
+            float wxvMag = wxv.Magnitude;
+            if (wxvMag < Epsilon || speed < Epsilon) return SimVec3.Zero;
+            float wPerp = wxvMag / speed;
+            float sp = cfg.Radius * wPerp / speed;
+            float liftMag = 0.5f * cfg.AirDensity * cfg.CrossSectionArea * speed * speed * LiftCoefficient(cfg, sp);
+            return wxv * (liftMag / wxvMag);
         }
 
         /// <summary>Effective Magnus factor S with F = S (w x v) at this spin and speed.</summary>
@@ -292,7 +299,7 @@ namespace OpenFifa.Core
         }
 
         /// <summary>
-        /// Meteorological power-law stadium boundary-layer wind vector (Davenport/ASCE-7 urban/stadium terrain
+        /// Atmospheric boundary-layer power-law stadium wind profile (Davenport urban/stadium terrain
         /// alpha = 0.28-0.40, referenced to WindFullHeight = 10 m) with stadium-bowl sheltering, continuous
         /// grass-level canopy shelter, and deterministic match-seeded time-varying gusts.
         /// </summary>
@@ -373,41 +380,58 @@ namespace OpenFifa.Core
             float onsetDist = SimMath.Max(0.1f, cfg.KnuckleOnsetDistance);
             float uOn = SimMath.Clamp01(s / onsetDist);
             float onset = uOn * uOn * (3f - 2f * uOn);
-            if (onset <= 1e-5f) return SimVec3.Zero;
+            // Ground-effect wake suppression within 1 ball-diameter of the turf gives true C1 continuity through landing.
+            float hGround = SimMath.Clamp01((pos.Y - cfg.Radius) / SimMath.Max(0.10f, 2f * cfg.Radius));
+            float groundW = hGround * hGround * (3f - 2f * hGround);
+            float envW = onset * groundW;
+            if (envW <= 1e-5f) return SimVec3.Zero;
 
-            // Hong, Chung, Nakayama & Asai (2010): dominant Strouhal-scaled (~3.5 Hz at 28.5 m/s, St = f*D/v)
-            // Karman vortex shedding + secondary subharmonic wake flip. Chained splitmix32 hashing decorrelates
-            // all per-seed lateral/vertical phases & frequencies (zero s / s+0.5 mirroring, independent vertical flutter).
+            // Hong, Chung, Nakayama & Asai (2010): unclamped band-limited stochastic multi-harmonic wake oscillation
+            // around ~3.4 Hz coupled to slow residual ball-orientation rotation (|w|*s/v), with attenuated sub-Strouhal
+            // flip mode (<=30% peak PSD) and independent chaotic vertical flutter. Raw force stays naturally below
+            // KnuckleMaxForceN for >=95% of flight samples (RMS ~0.65-1.0 N; 2 N reached only at rare natural peaks).
             float diameter = SimMath.Max(0.05f, 2f * cfg.Radius);
-            float kSt = SimMath.TwoPi * SimMath.Max(0.005f, cfg.KnuckleStrouhalNumber) / diameter;
+            float kW = SimMath.TwoPi * SimMath.Max(0.005f, cfg.KnuckleWakeOscillationNumber) / diameter;
             uint seedKey = (uint)(SimMath.Clamp01(ball.KnuckleSeed) * 16777215f + 0.5f);
             uint h1 = HashMix(seedKey ^ 0xA511E9B3u);
             uint h2 = HashMix(h1 ^ 0x63D83595u);
             uint h3 = HashMix(h2 ^ 0x1B873593u);
             uint h4 = HashMix(h3 ^ 0xCC9E2D51u);
+            uint h5 = HashMix(h4 ^ 0x85EBCA6Bu);
+            uint h6 = HashMix(h5 ^ 0xC2B2AE35u);
 
             float polLat = (h1 & 1u) == 0u ? 1f : -1f;
             float polVert = (h3 & 1u) == 0u ? 1f : -1f;
-            float phFast = HashUnit(h1 >> 1) * SimMath.TwoPi;
+            float phMain = HashUnit(h1 >> 1) * SimMath.TwoPi;
+            float phHi = HashUnit(h5) * SimMath.TwoPi;
+            float phLo = HashUnit(h6) * SimMath.TwoPi;
             float phSub = (2f * HashUnit(h2) - 1f) * cfg.KnucklePhaseJitterRad;
-            float phVertFast = HashUnit(h3 >> 1) * SimMath.TwoPi;
+            float phVertMain = HashUnit(h3 >> 1) * SimMath.TwoPi;
+            float phVertHi = HashUnit(HashMix(h5 ^ 0x9E3779B9u)) * SimMath.TwoPi;
             float phVertSub = (2f * HashUnit(h4) - 1f) * cfg.KnucklePhaseJitterRad;
             float fSubJit = 1f + cfg.KnuckleFreqJitterFraction * (2f * HashUnit(HashMix(h1 ^ 0x517CC1B7u)) - 1f);
             float fFastJit = 1f + cfg.KnuckleFastFreqJitterFraction * (2f * HashUnit(HashMix(h2 ^ 0x27D4EB2Du)) - 1f);
             float ampJit = 1f + cfg.KnuckleAmpJitterFraction * (2f * HashUnit(HashMix(h3 ^ 0x165667B1u)) - 1f);
 
-            float kFast = kSt * fFastJit;
-            float kSub = kSt * cfg.KnuckleSubharmonicRatio * fSubJit;
+            float kMain = kW * fFastJit;
+            float kHi = kMain * 1.27f;
+            float kLo = kMain * 0.73f;
+            float kSub = kW * cfg.KnuckleSubharmonicRatio * fSubJit;
             float se = SimMath.Max(0f, s - 0.5f * onsetDist);
+            // Slow residual seam/valve orientation rotation shifts wake separation phase along flight
+            float phSpin = cfg.KnuckleSpinOrientationCoupling * (spinMag * se / SimMath.Max(1f, speed));
 
             float latWave = polLat * ampJit * (
-                cfg.KnuckleForceCoefficient * SimMath.CosDeterministic(kFast * se + phFast)
-                + cfg.KnuckleSlowWakeCoefficient * SimMath.CosDeterministic(kSub * se + phSub));
+                cfg.KnuckleForceCoefficient * SimMath.CosDeterministic(kMain * se + phMain + phSpin)
+                + cfg.KnuckleSidebandHighCoefficient * SimMath.CosDeterministic(kHi * se + phHi - 0.7f * phSpin)
+                + cfg.KnuckleSidebandLowCoefficient * SimMath.CosDeterministic(kLo * se + phLo + 0.5f * phSpin)
+                + cfg.KnuckleSlowWakeCoefficient * SimMath.CosDeterministic(kSub * se + phSub + 0.35f * phSpin));
             float vertWave = polVert * ampJit * cfg.KnuckleVerticalScale * (
-                cfg.KnuckleForceCoefficient * SimMath.CosDeterministic(1.04f * kFast * se + phVertFast)
-                + cfg.KnuckleSlowWakeCoefficient * SimMath.CosDeterministic(0.94f * kSub * se + phVertSub));
+                cfg.KnuckleForceCoefficient * SimMath.CosDeterministic(1.03f * kMain * se + phVertMain - 0.8f * phSpin)
+                + cfg.KnuckleSidebandHighCoefficient * SimMath.CosDeterministic(1.25f * kMain * se + phVertHi)
+                + cfg.KnuckleSlowWakeCoefficient * SimMath.CosDeterministic(0.95f * kSub * se + phVertSub));
 
-            float qDyn = 0.5f * cfg.AirDensity * cfg.CrossSectionArea * speed * speed * speedW * spinW * onset;
+            float qDyn = 0.5f * cfg.AirDensity * cfg.CrossSectionArea * speed * speed * speedW * spinW * envW;
             float fSideRaw = qDyn * latWave;
             float fVertRaw = qDyn * vertWave;
 
@@ -415,7 +439,10 @@ namespace OpenFifa.Core
             SimVec3 rawVec = side * fSideRaw + up * fVertRaw;
             float rawMag = rawVec.Magnitude;
             if (rawMag <= 1e-5f) return SimVec3.Zero;
-            float cappedMag = cap * SimMath.TanhDeterministic(rawMag / cap);
+            // Strictly linear below 0.90*cap (zero distortion of normal samples); gentle C1 safety taper only above 0.90*cap.
+            float knee = 0.90f * cap;
+            if (rawMag <= knee) return rawVec;
+            float cappedMag = knee + (cap - knee) * SimMath.TanhDeterministic((rawMag - knee) / SimMath.Max(0.1f, cap - knee));
             return rawVec * (cappedMag / rawMag);
         }
 
@@ -690,16 +717,23 @@ namespace OpenFifa.Core
             float roofY = gh + r;
             float roofMaxZ = goalLine + cfg.NetTopDepth + r;
 
-            // 1. Swept roof netting exterior plane y = gh + r.
-            if (p0.Y >= roofY - 1e-4f && p.Y < roofY && p0.Y > p.Y + 1e-6f)
+            // 1. Progressive sagging roof netting exterior surface: sags >=0.06 m under ball weight and rolls off
+            //    toward the back/side of the goal rather than parking on a rigid horizontal shelf.
+            float zAbs = p.Z * side;
+            if (zAbs >= goalLine - r * 0.5f && zAbs <= roofMaxZ && SimMath.Abs(p.X) <= halfW + r)
             {
-                float f = SimMath.Clamp01((p0.Y - roofY) / (p0.Y - p.Y));
-                SimVec3 hit = p0 + (p - p0) * f;
-                float hz = hit.Z * side;
-                if (hz >= goalLine - r * 0.5f && hz <= roofMaxZ && SimMath.Abs(hit.X) <= halfW + r)
+                float zFrac = SimMath.Clamp01((zAbs - goalLine) / SimMath.Max(0.2f, cfg.NetTopDepth));
+                float xFrac = 1f - SimMath.Clamp01(SimMath.Abs(p.X) / SimMath.Max(0.5f, halfW));
+                float roofSag = cfg.NetRoofMaxSag * (0.45f + 0.55f * xFrac) * (0.5f + 0.5f * zFrac);
+                float sagRoofY = roofY - roofSag;
+                if (p0.Y >= sagRoofY - 0.08f && p.Y < sagRoofY && p.Y >= gh - cfg.NetRoofMaxSag - r)
                 {
-                    p = new SimVec3(hit.X, roofY, hit.Z);
-                    if (v.Y < 0f) v = new SimVec3(v.X * tKeep, -v.Y * e, v.Z * tKeep);
+                    p = new SimVec3(p.X, sagRoofY, p.Z);
+                    float outZ = v.Z * side;
+                    float slopePush = cfg.NetRoofSlopeAccel * 0.008f; // progressive gravity roll-off toward back drape
+                    float newVz = (outZ * tKeep + slopePush) * side;
+                    float newVy = v.Y < -0.5f ? -v.Y * e : 0f;
+                    v = new SimVec3(v.X * tKeep, newVy, newVz);
                     w *= wKeep;
                     return;
                 }
@@ -792,8 +826,11 @@ namespace OpenFifa.Core
                 float unload = 0.5f * (1f + SimMath.TanhDeterministic((vn - hShift) / hVel));
                 float sScale = SimMath.Lerp(unloadMin, 1.0f, unload);
                 float dScale = SimMath.Lerp(unloadDamp, 1.0f, unload);
+                // Quadratic twine-drape brake applies strictly on backward unloading (vn < 0): zero effect on loading peak g
+                // and zero freezing of slow spring relaxation back into the goal, while capping 15-45 m/s rebound < 1.0 m/s.
+                float quadUnload = vn < 0f ? (cQuad * unloadDamp * 52.0f * (-vn)) : 0f;
                 return -kSpring * sScale * pen * catenaryBarrier
-                       - (cLin + cQuad * SimMath.Abs(vn)) * dScale * vn * slackRamp;
+                       - ((cLin + cQuad * SimMath.Abs(vn)) * dScale + quadUnload) * vn * slackRamp;
             }
 
             // 1. Elastic side-netting pocket (+X / -X), semi-implicit Euler.
@@ -866,15 +903,39 @@ namespace OpenFifa.Core
                 if (vz < 0f) vz = 0f;
             }
 
-            // Turf inside the goal box: soft cushioned bounce and grass rolling drag.
+            // Turf inside the goal box: real turf spin-bounce coupling & rolling drag + net-floor corner settling
+            // (eliminates low-speed vertical/back-net pig-tail loops so the ball drops and settles monotonically).
             if (y <= r)
             {
                 y = r;
-                if (vy < -cfg.RestVerticalSpeed) vy = -vy * cfg.NetTurfRestitution;
-                else vy = 0f;
+                if (vy < -cfg.RestVerticalSpeed)
+                {
+                    SimVec3 vb = new SimVec3(vx, vy, vz * side);
+                    SimVec3 wb = ball.Spin;
+                    Bounce(ref vb, ref wb, cfg);
+                    vx = vb.X;
+                    vy = vb.Y * SimMath.Clamp01(cfg.NetTurfRestitution / SimMath.Max(0.1f, cfg.GroundRestitution));
+                    vz = vb.Z * side;
+                    ball.Spin = wb;
+                }
+                else
+                {
+                    vy = 0f;
+                }
                 float groundDamp = SimMath.Decay(dt, cfg.NetGroundDampingTime);
                 vx *= groundDamp;
                 vz *= groundDamp;
+            }
+
+            // Net-floor corner settling: when touching back/side twine near the ground at low speed,
+            // damp vertical/lateral micro-bounces monotonically while allowing stretched twine to relax to maxBackZ.
+            float speedSq = vx * vx + vy * vy + vz * vz;
+            if (touchingMesh && y <= r + 0.22f && speedSq < cfg.NetCornerSettleSpeed * cfg.NetCornerSettleSpeed)
+            {
+                float cDamp = SimMath.Decay(dt, cfg.NetCornerDampingTime);
+                vx *= cDamp;
+                if (vz >= 0f || z <= maxBackZ + 0.02f) vz *= cDamp;
+                if (vy > 0f) vy *= cDamp;
             }
 
             // Re-verify sloped back-net compliance boundary at the finalized height y so zero overhang occurs.

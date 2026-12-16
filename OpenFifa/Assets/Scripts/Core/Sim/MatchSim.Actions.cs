@@ -364,7 +364,7 @@ namespace OpenFifa.Core
                 if (restart == RestartType.DirectFreeKick && style == KickStyle.Default && req.HasTarget)
                 {
                     float dGoal = SimMath.FlatDistance(req.TargetPoint, _s.Ball.Position);
-                    if (dGoal >= 17f && dGoal <= 33f)
+                    if (dGoal >= ac.DippingFreeKickMinDist && dGoal <= ac.DippingFreeKickMaxDist)
                     {
                         style = KickStyle.DippingFreeKick;
                         req.Style = style;

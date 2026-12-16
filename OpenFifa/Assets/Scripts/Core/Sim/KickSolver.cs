@@ -75,39 +75,60 @@ namespace OpenFifa.Core
             {
                 case IntentAction.Lob:
                 {
+                    // Distance-adaptive loft elevation (24 deg for long >30 m switches, 28 deg for short/mid lobs —
+                    // discrete buckets preserve O(1) cached LoftTable hits!) with backspin derived via SolveBootContactForward.
                     strikeZone = BootStrikeZone.LoftedPass;
                     float d = req.HasTarget ? distance : 10f + 40f * power;
-                    LobParams(req.Style, cfg, out elevation, out float back);
-                    spinLocal = new SimVec3(back, 0f, 0f);
-                    speed = SimMath.Min(LoftedSpeedCached(d, elevation, spinLocal.X, ball), cfg.LoftedPassMaxSpeed);
+                    LobParams(req.Style, cfg, d, out elevation, out float refBack);
+                    float estSpeed = SimMath.Min(LoftedSpeedCached(d, elevation, refBack, ball), cfg.LoftedPassMaxSpeed);
+                    float transfer = (1f + cfg.BootRestitution) * cfg.BootEffectiveMass / (cfg.BootEffectiveMass + ball.Mass);
+                    float vFoot = SimMath.Max(6f, estSpeed / SimMath.Max(0.5f, transfer));
+                    float scoopScale = req.Style == KickStyle.Driven ? 0.58f : 1.0f;
+                    SolveBootContactForward(strikeZone, vFoot, 0f, cfg.LobContactOffsetY * scoopScale, 0f,
+                        cfg.LobScoopSweepDeg * scoopScale * SimMath.Deg2Rad,
+                        result.UsedWeakFoot, a.WeakFoot, hErr, vErr, cfg, ball, out _, out _, out spinLocal);
+                    speed = estSpeed;
+                    forwardFootSolved = true;
                     break;
                 }
                 case IntentAction.Cross:
                 {
+                    // Whipped cross derives coupled sidespin + screw + backspin through forward SolveBootContactForward.
                     strikeZone = req.Style == KickStyle.Trivela ? BootStrikeZone.OutsideTrivela : BootStrikeZone.InsideFinesse;
                     float d = req.HasTarget ? distance : 15f + 35f * power;
                     elevation = cfg.CrossElevationDeg * SimMath.Deg2Rad;
-                    speed = SimMath.Min(LoftedSpeedCached(d, elevation, -cfg.CrossBackSpin, ball), cfg.LoftedPassMaxSpeed);
-                    float s = cfg.CrossSideSpin * (0.55f + 0.45f * SimPlayerAttributes.N(a.Crossing));
-                    float sideSpin = req.Style == KickStyle.Trivela
-                        ? (foot == SimFoot.Right ? s : -s)
-                        : (foot == SimFoot.Right ? -s : s);
-                    spinLocal = new SimVec3(-cfg.CrossBackSpin, sideSpin, -sideSpin * screwRatio);
-                    curlPreAim = CurlPreAim(sideSpin, d, speed, ball, spinLocal.Magnitude) * 0.55f;
+                    float estSpeed = SimMath.Min(LoftedSpeedCached(d, elevation, -cfg.CrossBackSpin, ball), cfg.LoftedPassMaxSpeed);
+                    float transfer = (1f + cfg.BootRestitution) * cfg.BootEffectiveMass / (cfg.BootEffectiveMass + ball.Mass);
+                    float vFoot = SimMath.Max(8f, estSpeed / SimMath.Max(0.5f, transfer));
+                    float crN = SimPlayerAttributes.N(a.Crossing);
+                    float offSign = req.Style == KickStyle.Trivela
+                        ? (foot == SimFoot.Right ? -1f : 1f)
+                        : (foot == SimFoot.Right ? 1f : -1f);
+                    float offX = offSign * (cfg.CrossContactOffsetXBase + cfg.CrossContactOffsetXSpan * crN);
+                    float sweepX = offSign * (cfg.CrossAttackAngleBaseDeg + cfg.CrossAttackAngleSpanDeg * crN) * SimMath.Deg2Rad;
+                    SolveBootContactForward(strikeZone, vFoot, offX, cfg.CrossContactOffsetY, sweepX, cfg.CrossBrushYDeg * SimMath.Deg2Rad,
+                        result.UsedWeakFoot, a.WeakFoot, hErr, vErr, cfg, ball, out _, out _, out spinLocal);
+                    speed = estSpeed;
+                    curlPreAim = CurlPreAim(spinLocal.Y, d, speed, ball, spinLocal.Magnitude) * 0.55f;
+                    forwardFootSolved = true;
                     break;
                 }
                 case IntentAction.Shoot when req.Style == KickStyle.Chip:
                 {
-                    // Under-ball scoop contact derives chip backspin directly from forward r_c x J_t / I.
+                    // Deep under-ball scoop contact derives chip elevation & 45-62 rad/s backspin directly from forward r_c x J_t / I.
                     strikeZone = BootStrikeZone.ChipUnderneath;
                     float d = req.HasTarget ? distance : 10f + 20f * power;
-                    elevation = cfg.ChipElevationDeg * SimMath.Deg2Rad;
-                    float estSpeed = SimMath.Min(LoftedSpeedCached(d, elevation, -cfg.ChipBackSpin, ball), cfg.ChipMaxSpeed);
+                    float estSpeed = SimMath.Min(LoftedSpeedCached(d, cfg.ChipElevationDeg * SimMath.Deg2Rad, -cfg.ChipBackSpin, ball), cfg.ChipMaxSpeed);
                     float transfer = (1f + cfg.BootRestitution) * cfg.BootEffectiveMass / (cfg.BootEffectiveMass + ball.Mass);
-                    float vFoot = SimMath.Max(6f, estSpeed / SimMath.Max(0.5f, transfer));
-                    SolveBootContactForward(strikeZone, vFoot, 0f, cfg.ChipContactOffsetY, 0f, cfg.ChipScoopSweepDeg * SimMath.Deg2Rad,
-                        result.UsedWeakFoot, a.WeakFoot, hErr, vErr, cfg, ball, out _, out _, out spinLocal);
-                    speed = SimMath.Min(LoftedSpeedCached(d, elevation, spinLocal.X, ball), cfg.ChipMaxSpeed);
+                    float ny = SimMath.Clamp(-cfg.ChipContactOffsetY / ball.Radius, 0f, 0.72f);
+                    float nz = SimMath.Sqrt(SimMath.Max(0.25f, 1f - ny * ny));
+                    float syRad = cfg.ChipScoopSweepDeg * SimMath.Deg2Rad;
+                    float cosContact = SimMath.Max(0.35f, ny * SimMath.SinDeterministic(syRad) + nz * SimMath.CosDeterministic(syRad));
+                    float vFoot = SimMath.Max(8f, estSpeed / SimMath.Max(0.30f, transfer * cosContact));
+                    SolveBootContactForward(strikeZone, vFoot, 0f, cfg.ChipContactOffsetY, 0f, syRad,
+                        result.UsedWeakFoot, a.WeakFoot, hErr, vErr, cfg, ball, out _, out float naturalElev, out spinLocal);
+                    elevation = SimMath.Clamp(naturalElev, cfg.ChipElevationDeg * SimMath.Deg2Rad, 44f * SimMath.Deg2Rad);
+                    speed = SimMath.Min(LoftedSpeedCached(d, elevation, -cfg.ChipBackSpin, ball), cfg.ChipMaxSpeed);
                     forwardFootSolved = true;
                     break;
                 }
@@ -158,25 +179,27 @@ namespace OpenFifa.Core
                 case IntentAction.Shoot when req.Style == KickStyle.PowerShot:
                 case IntentAction.DrivenShot when req.Style == KickStyle.PowerShot:
                 {
-                    // Full-laces instep drive: clean strike through CoM produces low-to-moderate topspin (18-36 rad/s,
-                    // strictly below InsideFinesse 60-72 rad/s); valve-aligned high-skill strikes enter knuckle regime.
+                    // Full-laces instep drive (Asai & Nunome 2012): slightly below-center contact yields a flat laser
+                    // with low backspin (8-22 rad/s, holding its line); high-skill full-power valve strikes enter knuckle regime
+                    // regardless of Curve attribute so elite dead-ball specialists can strike knuckleballs too.
                     strikeZone = BootStrikeZone.Laces;
                     float spN = SimPlayerAttributes.N(a.ShotPower);
                     float techN = 0.5f * (spN + SimPlayerAttributes.N(a.LongShots));
-                    float cvN = SimPlayerAttributes.N(a.Curve);
                     float playerMaxFoot = cfg.PowerShotFootSpeedBaseMax + cfg.PowerShotFootSpeedAttrSpan * SimMath.PowDeterministic(spN, 1.15f);
                     float powerCurve = SimMath.PowDeterministic(SimMath.Clamp01(power), cfg.PowerShotPowerExponent);
                     float vFoot = SimMath.Lerp(cfg.PowerShotFootSpeedMin, playerMaxFoot, powerCurve) + runUpBonus;
                     bool deliberateKnuckleWindow = power >= cfg.PowerShotKnuckleMinPower
-                        && techN >= cfg.PowerShotKnuckleMinSkill && cvN <= cfg.PowerShotKnuckleMaxCurve && !result.UsedWeakFoot;
+                        && techN >= cfg.PowerShotKnuckleMinSkill && !result.UsedWeakFoot;
                     float scatter = cfg.BootContactScatterMax * (1f - techN);
                     float offX = deliberateKnuckleWindow ? 0f : contactJitterX * scatter;
-                    float offY = cfg.PowerShotContactOffsetY + (deliberateKnuckleWindow ? 0f : contactJitterY * scatter);
+                    float offY = deliberateKnuckleWindow
+                        ? -0.0045f
+                        : (cfg.PowerShotContactOffsetY + contactJitterY * scatter);
                     float normalElev = SimMath.Atan2Deterministic(-offY, SimMath.Sqrt(SimMath.Max(0.25f * ball.Radius * ball.Radius, ball.Radius * ball.Radius - offX * offX - offY * offY)));
                     float sweepX = deliberateKnuckleWindow ? 0f : contactJitterX * (1f - techN) * 8f * SimMath.Deg2Rad;
                     float sweepY = deliberateKnuckleWindow
                         ? (normalElev + cfg.KnuckleBrushOffsetDeg * SimMath.Deg2Rad)
-                        : (normalElev + (cfg.PowerShotBrushBaseDeg + cfg.PowerShotBrushCurveDeg * cvN + cfg.PowerShotBrushLowTechDeg * (1f - techN)) * SimMath.Deg2Rad);
+                        : (normalElev + (cfg.PowerShotBrushBaseDeg + cfg.PowerShotBrushLowTechDeg * (1f - techN)) * SimMath.Deg2Rad);
                     SolveBootContactForward(strikeZone, vFoot, offX, offY, sweepX, sweepY,
                         result.UsedWeakFoot, a.WeakFoot, hErr, vErr, cfg, ball, out speed, out elevation, out spinLocal);
                     forwardFootSolved = true;
@@ -260,8 +283,8 @@ namespace OpenFifa.Core
                     if (req.IsThrowIn)
                     {
                         strikeZone = BootStrikeZone.ThrowIn;
-                        elevation = 25f * SimMath.Deg2Rad;
-                        speed = SimMath.Min(LoftedSpeedCached(SimMath.Max(d, 5f), elevation, 0f, ball), 15f);
+                        elevation = cfg.ThrowInElevationDeg * SimMath.Deg2Rad;
+                        speed = SimMath.Min(LoftedSpeedCached(SimMath.Max(d, 5f), elevation, 0f, ball), cfg.ThrowInMaxSpeed);
                     }
                     else
                     {
@@ -299,7 +322,6 @@ namespace OpenFifa.Core
                 SimVec3 scaledH = headerVel * sErr;
                 float hSpd = scaledH.Magnitude;
                 if (hSpd > cfg.HeaderMaxSpeed && hSpd > 1e-4f) scaledH *= (cfg.HeaderMaxSpeed / hSpd);
-                else if (hSpd < 1f && hSpd > 1e-4f) scaledH *= (1f / hSpd);
                 result.Velocity = scaledH;
                 flatDir = scaledH.Flat.SqrMagnitude > 1e-4f ? scaledH.Flat.Normalized : aim;
             }
@@ -334,7 +356,7 @@ namespace OpenFifa.Core
                 float sideSpin = 0f;
                 if (isDriven || isTrivela || isThrough)
                 {
-                    float curveSpin = 8f + 10f * SimPlayerAttributes.N(a.Curve);
+                    float curveSpin = cfg.GroundPassCurveSpinBase + cfg.GroundPassCurveSpinSpan * SimPlayerAttributes.N(a.Curve);
                     sideSpin = foot == SimFoot.Right ? -curveSpin : curveSpin;
                     if (isTrivela) sideSpin = -sideSpin;
                 }
@@ -365,7 +387,17 @@ namespace OpenFifa.Core
             float mBall = SimMath.Max(1e-4f, ball.Mass);
             float mBoot = SimMath.Max(0.2f, cfg.BootEffectiveMass);
             float eBoot = SimMath.Clamp(cfg.BootRestitution, 0.2f, 0.85f);
-            float muBoot = SimMath.Clamp(cfg.BootFriction, 0.2f, 1.0f);
+            // Zone-specific biomechanical grip/deformation multiplier (chip under-ball wedge & textured inside-foot grip higher than dead laces).
+            float zoneFrictionScale = zone switch
+            {
+                BootStrikeZone.ChipUnderneath => 1.18f,
+                BootStrikeZone.LoftedPass => 1.12f,
+                BootStrikeZone.InsideFinesse => 1.05f,
+                BootStrikeZone.OutsideTrivela => 1.04f,
+                BootStrikeZone.ValveKnuckle => 0.90f,
+                _ => 1.0f,
+            };
+            float muBoot = SimMath.Clamp(cfg.BootFriction * zoneFrictionScale, 0.2f, 1.0f);
             float r = ball.Radius;
             float inertia = SimMath.Max(1e-6f, ball.MomentOfInertia);
 
@@ -458,14 +490,12 @@ namespace OpenFifa.Core
 
             speed *= wfLoss;
             float jNormal = mBall * speed;
-            float wFrictionCap = zone == BootStrikeZone.ValveKnuckle
-                ? SimMath.Max(cfg.KnuckleShotResidualSpin * 1.5f, 4.5f)
-                : (r * muBoot * jNormal / inertia);
+            float wFrictionCap = r * muBoot * jNormal / inertia;
             float spinMag = spinLocal.Magnitude;
             if (spinMag > wFrictionCap && wFrictionCap > 1e-3f)
                 spinLocal = spinLocal * (wFrictionCap / spinMag);
 
-            if (weakFoot && zone != BootStrikeZone.ValveKnuckle)
+            if (weakFoot)
             {
                 int wf = SimMath.Clamp(weakFootStars, 1, 5);
                 if (wf < 5)
@@ -503,15 +533,15 @@ namespace OpenFifa.Core
             float normalPitch;
             if (PlayerIntent.IsShotAction(req.Action))
             {
-                float d = req.HasTarget && distance > 1f ? distance : 9f;
-                float hDrop = SimMath.Max(0.4f, req.BallPosition.Y - 0.65f);
+                float d = req.HasTarget && distance > 1f ? distance : cfg.HeaderDefaultTargetDistance;
+                float hDrop = SimMath.Max(0.4f, req.BallPosition.Y - cfg.HeaderTargetHeightOffset);
                 float downRad = -SimMath.Atan2Deterministic(hDrop, SimMath.Max(4f, d));
-                normalPitch = SimMath.Clamp(downRad + vErr, -14f * SimMath.Deg2Rad, 2f * SimMath.Deg2Rad);
+                normalPitch = SimMath.Clamp(downRad + vErr, cfg.HeaderShotPitchMinDeg * SimMath.Deg2Rad, cfg.HeaderShotPitchMaxDeg * SimMath.Deg2Rad);
             }
             else
             {
                 float tiltDeg = cfg.HeaderPassNormalTiltBaseDeg + cfg.HeaderPassNormalTiltPowerDeg * power;
-                normalPitch = SimMath.Clamp(tiltDeg * SimMath.Deg2Rad + vErr, -8f * SimMath.Deg2Rad, 24f * SimMath.Deg2Rad);
+                normalPitch = SimMath.Clamp(tiltDeg * SimMath.Deg2Rad + vErr, cfg.HeaderPassPitchMinDeg * SimMath.Deg2Rad, cfg.HeaderPassPitchMaxDeg * SimMath.Deg2Rad);
             }
 
             // Skill-perturbed 3D forehead normal oriented toward aim direction.
@@ -616,8 +646,11 @@ namespace OpenFifa.Core
             return 0.5f * (lo + hi);
         }
 
-        /// <summary>Elevation (radians) and backspin of a lob for a kick variant (driven lob flatter, lobbed through lower).</summary>
-        public static void LobParams(KickStyle style, SimActionConfig cfg, out float elevation, out float topSpin)
+        /// <summary>Elevation (radians) and reference backspin for a lob variant, adapting launch angle to pass distance (22 deg for long 38+ m switches, 40 deg for short clipped lobs).</summary>
+        public static void LobParams(KickStyle style, SimActionConfig cfg, out float elevation, out float topSpin) =>
+            LobParams(style, cfg, 30f, out elevation, out topSpin);
+
+        public static void LobParams(KickStyle style, SimActionConfig cfg, float distance, out float elevation, out float topSpin)
         {
             switch (style)
             {
@@ -630,7 +663,9 @@ namespace OpenFifa.Core
                     topSpin = -cfg.LobbedThroughBackSpin;
                     break;
                 default:
-                    elevation = cfg.LobElevationDeg * SimMath.Deg2Rad;
+                    // Discrete short/mid vs long-switch elevation buckets preserve O(1) LoftTable cache hits (zero mid-match rebuilds!)
+                    float elevDeg = distance > 33.5f ? cfg.LobLongDiagElevationDeg : cfg.LobShortClipElevationDeg;
+                    elevation = elevDeg * SimMath.Deg2Rad;
                     topSpin = -cfg.LobBackSpin;
                     break;
             }
@@ -945,7 +980,7 @@ namespace OpenFifa.Core
                 && _liftScale == c.LiftScale && _dragSpin == c.DragSpinFactor
                 && _knuckle == c.KnuckleForceCoefficient && _knSlow == c.KnuckleSlowWakeCoefficient
                 && _knMin == c.KnuckleMinSpeed && _knFull == c.KnuckleFullSpeed && _knMaxRps == c.KnuckleMaxSpinRevPerSec
-                && _knSt == c.KnuckleStrouhalNumber && _knOnset == c.KnuckleOnsetDistance && _knMaxN == c.KnuckleMaxForceN;
+                && _knSt == c.KnuckleWakeOscillationNumber && _knOnset == c.KnuckleOnsetDistance && _knMaxN == c.KnuckleMaxForceN;
 
             private static LoftTable Build(BallSimConfig c, float elevation, float topSpin)
             {
@@ -965,7 +1000,7 @@ namespace OpenFifa.Core
                     _liftScale = c.LiftScale, _dragSpin = c.DragSpinFactor,
                     _knuckle = c.KnuckleForceCoefficient, _knSlow = c.KnuckleSlowWakeCoefficient,
                     _knMin = c.KnuckleMinSpeed, _knFull = c.KnuckleFullSpeed, _knMaxRps = c.KnuckleMaxSpinRevPerSec,
-                    _knSt = c.KnuckleStrouhalNumber, _knOnset = c.KnuckleOnsetDistance, _knMaxN = c.KnuckleMaxForceN,
+                    _knSt = c.KnuckleWakeOscillationNumber, _knOnset = c.KnuckleOnsetDistance, _knMaxN = c.KnuckleMaxForceN,
                 };
                 int n = Math.Max(2, (int)((c.MaxSpeed - MinSpeed) / SpeedStep) + 2);
                 t._carry = new float[n];

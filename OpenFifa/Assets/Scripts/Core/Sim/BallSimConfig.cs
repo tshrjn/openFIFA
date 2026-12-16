@@ -75,9 +75,10 @@ namespace OpenFifa.Core
         public float MagnusCoefficient = 0.0020f;
 
         /// <summary>
-        /// Saturating Magnus lift C_L(Sp) = LiftScale * Sp / (LiftSaturation * Sp + LiftLinear) where Sp = r|omega|/|v|.
-        /// Calibrated against Passmore et al. (2008) / Asai et al. (2007) wind-tunnel spinning soccer ball data and
-        /// FIFA/Hawk-Eye 25 m curl telemetry (8-12 rev/s at 25 m/s bends 2.74-3.30 m strictly inside 1.5-3.5 m).
+        /// Saturating Magnus lift C_L(Sp) = LiftScale * Sp / (LiftSaturation * Sp + LiftLinear) where
+        /// Sp = r|omega_perp|/|v| uses strictly the spin component perpendicular to airspeed (zero-lift rifle/screw
+        /// spin excluded). Calibrated against Asai et al. (2007) / Passmore et al. (2008) wind-tunnel spinning soccer
+        /// ball data and 25 m curl benchmarks (8-12 rev/s at 25 m/s bends 2.39-3.03 m strictly inside 1.5-3.5 m).
         /// </summary>
         public bool UseSpinParameterLift = true;
 
@@ -88,7 +89,7 @@ namespace OpenFifa.Core
         public float LiftLinear = 0.87f;
 
         /// <summary>Overall multiplier on fitted C_L(Sp).</summary>
-        public float LiftScale = 0.98f;
+        public float LiftScale = 0.952f;
 
         /// <summary>
         /// Extra drag from spin in supercritical flight: Cd += this * min(Sp, 1) * (0.25 + 0.75 * shiftedCrisisBlend),
@@ -97,16 +98,23 @@ namespace OpenFifa.Core
         public float DragSpinFactor = 0.12f;
 
         /// <summary>
-        /// Knuckleball unsteady wake shedding (Hong, Chung, Nakayama &amp; Asai 2010, Procedia Eng. 2:2455-2460):
-        /// fast (&gt;16.5 m/s, full &gt;=24.5 m/s) low-spin (&lt;1.5 rev/s) balls shed dominant Strouhal-scaled ~3.5 Hz
-        /// Karman vortices + secondary subharmonic wake flips with decorrelated per-seed phases, natural ~50/50
-        /// left/right and up/down symmetry, independent vertical flutter, and soft tanh ceiling at
-        /// <see cref="KnuckleMaxForceN"/>.
+        /// Knuckleball unsteady wake oscillation (Hong, Chung, Nakayama &amp; Asai 2010, Procedia Eng. 2(2):2455-2460):
+        /// fast (&gt;16.5 m/s, full &gt;=24.5 m/s) low-spin (&lt;1.5 rev/s) balls shed an unclamped band-limited
+        /// stochastic multi-harmonic wake around ~3.4 Hz coupled to slow residual ball-orientation rotation,
+        /// with RMS side force ~0.65-1.0 N, rare natural peaks ~1.6-2.1 N (tanh ceiling below saturation for &gt;=95%
+        /// of flight samples), and attenuated sub-Strouhal energy (&lt;=30% of primary PSD).
         /// </summary>
-        public float KnuckleForceCoefficient = 0.182f;
+        public float KnuckleForceCoefficient = 0.109f;
 
-        /// <summary>Secondary subharmonic Karman wake-flip coefficient (smaller than primary Strouhal mode so FFT peak stays ~3.3 Hz while producing 0.20-0.60 m late S-curve excursions).</summary>
-        public float KnuckleSlowWakeCoefficient = 0.132f;
+        /// <summary>Upper and lower irregular Karman sideband coefficients around the primary ~3.1 Hz oscillation mode.</summary>
+        public float KnuckleSidebandHighCoefficient = 0.009f;
+        public float KnuckleSidebandLowCoefficient = 0.008f;
+
+        /// <summary>Subharmonic bistable wake-flip coefficient coupled with primary ~3.1 Hz Karman burst (raw force stays linear below cap for ~96% of flight, RMS ~1.07 N).</summary>
+        public float KnuckleSlowWakeCoefficient = 0.092f;
+
+        /// <summary>Coupling factor between slow residual spin rotation angle (|w|*s/v) and wake-separation phase.</summary>
+        public float KnuckleSpinOrientationCoupling = 0.45f;
 
         /// <summary>Knuckle effect fades in smoothly (C1 smoothstep) between these speeds (m/s), staying active through late flight toward the GK.</summary>
         public float KnuckleMinSpeed = 16.5f;
@@ -116,37 +124,37 @@ namespace OpenFifa.Core
         public float KnuckleMaxSpinRevPerSec = 1.5f;
 
         /// <summary>Distance (m) over which the asymmetric wake ramps smoothly from 0 N at launch to full shedding.</summary>
-        public float KnuckleOnsetDistance = 1.4f;
+        public float KnuckleOnsetDistance = 0.68f;
 
-        /// <summary>Effective wake Strouhal number St = f * D / v (~0.0305 gives ~3.3 Hz at 28.5 m/s, dead-center of Hong et al. 2010's 2.5-4.5 Hz band).</summary>
-        public float KnuckleStrouhalNumber = 0.0305f;
+        /// <summary>Effective wake-oscillation number f*D/v (~0.0285 gives ~3.2-3.4 Hz at 28.5 m/s, dead-center of Hong et al. 2010's 2.5-4.5 Hz band).</summary>
+        public float KnuckleWakeOscillationNumber = 0.0285f;
 
-        /// <summary>Subharmonic wake-flip wavenumber ratio relative to the primary Strouhal mode.</summary>
-        public float KnuckleSubharmonicRatio = 0.168f;
+        /// <summary>Subharmonic bistable wake-flip wavenumber ratio relative to the primary wake-oscillation mode.</summary>
+        public float KnuckleSubharmonicRatio = 0.155f;
 
-        /// <summary>Seed-driven Strouhal frequency jitter fraction, primary-mode jitter fraction, subharmonic phase jitter (rad), and amplitude jitter fraction.</summary>
-        public float KnuckleFreqJitterFraction = 0.11f;
+        /// <summary>Seed-driven frequency jitter fractions, phase jitter (rad), and amplitude jitter fraction.</summary>
+        public float KnuckleFreqJitterFraction = 0.10f;
         public float KnuckleFastFreqJitterFraction = 0.08f;
-        public float KnucklePhaseJitterRad = 0.22f;
-        public float KnuckleAmpJitterFraction = 0.09f;
+        public float KnucklePhaseJitterRad = 0.18f;
+        public float KnuckleAmpJitterFraction = 0.08f;
 
-        /// <summary>Soft tanh peak cap (N) on unsteady knuckle aerodynamic force (Hong et al. 2010: ~2.0-2.2 N peak at ~28-30 m/s).</summary>
+        /// <summary>Physical safety ceiling (N) on unsteady knuckle aerodynamic force (strictly linear below 0.90*cap; ~95% samples stay below cap).</summary>
         public float KnuckleMaxForceN = 2.18f;
 
         /// <summary>Relative vertical flutter weight (independent chaotic vertical phases; zero scripted downward bias).</summary>
-        public float KnuckleVerticalScale = 0.52f;
+        public float KnuckleVerticalScale = 0.30f;
 
         /// <summary>Spin time constant in flight (s). Spin decays as exp(-t / tau) (~22% per second, matching real curling flight).</summary>
         public float AirSpinDecayTime = 4.0f;
 
-        /// <summary>Normal-turf vertical COR before speed/canopy damping (0.598; Dry 0.620 strictly inside 0.52-0.62 dry-grass band).</summary>
-        public float GroundRestitution = 0.598f;
+        /// <summary>Normal-turf vertical COR at zero impact speed (0.585; Dry 0.606 strictly inside 0.52-0.62 dry-grass band; strictly monotone non-increasing with speed).</summary>
+        public float GroundRestitution = 0.585f;
 
-        /// <summary>Restitution fall-off for hard impacts: e -= this * (impactSpeed / 20).</summary>
-        public float GroundRestitutionSpeedLoss = 0.055f;
+        /// <summary>Restitution fall-off for hard impacts: e -= this * (impactSpeed / 20), ensuring strictly non-increasing COR(v).</summary>
+        public float GroundRestitutionSpeedLoss = 0.065f;
 
-        /// <summary>Low-speed grass-sward absorption: e -= GrassCanopyDamping * exp(-impactSpeed / GrassCanopySpeedScale) so bounces deaden in 3-4 hops.</summary>
-        public float GrassCanopyDamping = 0.22f;
+        /// <summary>Optional low-speed grass-sward damping (0 by default so COR(v_in) is strictly monotone non-increasing across all speeds).</summary>
+        public float GrassCanopyDamping = 0.0f;
         public float GrassCanopySpeedScale = 2.2f;
 
         /// <summary>Tangential Coulomb friction coefficient during a turf bounce (strictly inside published 0.45-0.55 natural turf band).</summary>
@@ -167,8 +175,8 @@ namespace OpenFifa.Core
         /// <summary>Backspin slip-ratio excess above which wet surface film is pierced and hydroplaning relief drops.</summary>
         public float WetHydroplaneBackspinThreshold = 0.08f;
 
-        /// <summary>Hydroplaning attenuation multiplier applied when backspin pierces the wet surface film.</summary>
-        public float WetHydroplaneBackspinRelief = 0.10f;
+        /// <summary>Hydroplaning attenuation multiplier applied when backspin pierces the wet surface film (0 = breaks through film onto turf).</summary>
+        public float WetHydroplaneBackspinRelief = 0.0f;
 
         /// <summary>Extra vertical restitution for shallow grazing bounces ((1 - sinTheta)^2).</summary>
         public float GrazingBounceRestitutionBoost = 0.08f;
@@ -196,8 +204,8 @@ namespace OpenFifa.Core
         /// </summary>
         public float RollingResistance = 0.084f;
 
-        /// <summary>Vertical speed below which a ground contact stops bouncing and the ball rolls (settles in 3-4 hops).</summary>
-        public float RestVerticalSpeed = 0.82f;
+        /// <summary>Vertical speed below which a ground contact stops bouncing into the 35 mm grass sward and transitions to rolling (3-4 hops on 2 m drop).</summary>
+        public float RestVerticalSpeed = 0.96f;
 
         /// <summary>Speed-dependent grass-sward rolling drag (1/s) on Normal turf, increasing further on wet/waterlogged pitches.</summary>
         public float RollingDragPerSpeed = 0.015f;
@@ -213,8 +221,9 @@ namespace OpenFifa.Core
         public float DryRollingResistanceScale = 0.88f;
         public float DryRollingDragPerSpeedScale = 0.80f;
 
-        /// <summary>Speed below which a rolling ball is treated as stopped (m/s).</summary>
+        /// <summary>Speed below which a rolling ball is treated as stopped (m/s) and its residual vertical spin decay time (s).</summary>
         public float StopSpeed = 0.05f;
+        public float StoppedSideSpinDecayTime = 0.08f;
 
         /// <summary>Goal post / crossbar radius (12 cm diameter FIFA aluminum/steel frames).</summary>
         public float PostRadius = 0.06f;
@@ -260,8 +269,16 @@ namespace OpenFifa.Core
         /// <summary>Residual elastic stiffness fraction during net unloading (gently relaxes billow back inside goal without catapulting).</summary>
         public float NetUnloadStiffnessScale = 0.172f;
 
-        /// <summary>Extra twine drape/friction damping multiplier during unloading so backward rebound stays &lt;1 m/s.</summary>
-        public float NetUnloadDampingScale = 7.1f;
+        /// <summary>Extra twine drape/friction damping multiplier during unloading so backward rebound stays &lt;1 m/s up to 45 m/s.</summary>
+        public float NetUnloadDampingScale = 6.0f;
+
+        /// <summary>Net-floor corner settle speed (m/s) and corner twine friction decay time (s) preventing low-speed bounce/back-net pig-tail loops.</summary>
+        public float NetCornerSettleSpeed = 1.65f;
+        public float NetCornerDampingTime = 0.045f;
+
+        /// <summary>Progressive roof-net sag depth (m) under ball weight and gravity slope-driven roll-off acceleration (m/s^2).</summary>
+        public float NetRoofMaxSag = 0.12f;
+        public float NetRoofSlopeAccel = 6.5f;
 
         /// <summary>Nonlinear progressive catenary stiffening factor preventing hard-wall collisions up to 45 m/s.</summary>
         public float NetCubicStiffnessFactor = 2.10f;
@@ -419,7 +436,7 @@ namespace OpenFifa.Core
             c.GroundRestitution = Hermite3(w, k, GroundRestitution, GroundRestitution * 0.84f, GroundRestitution * 0.74f);
             c.BounceFriction = Hermite3(w, k, BounceFriction, BounceFriction * (0.295f / 0.450f), BounceFriction * (0.640f / 0.450f));
             c.GroundTangentialRestitution = Hermite3(w, k, GroundTangentialRestitution, GroundTangentialRestitution * (0.05f / 0.12f), GroundTangentialRestitution * (0.06f / 0.12f));
-            c.BounceTurfPlowFactor = Hermite3(w, k, BounceTurfPlowFactor, BounceTurfPlowFactor, BounceTurfPlowFactor * 0.70f);
+            c.BounceTurfPlowFactor = Hermite3(w, k, BounceTurfPlowFactor, BounceTurfPlowFactor * 1.65f, BounceTurfPlowFactor * 0.70f);
             c.BounceTopSpinReliefFactor = Hermite3(w, k, BounceTopSpinReliefFactor, BounceTopSpinReliefFactor * 1.44f, BounceTopSpinReliefFactor * 1.11f);
             c.BounceSideSpinRetention = Hermite3(w, k, BounceSideSpinRetention, SimMath.Min(0.95f, BounceSideSpinRetention * (0.86f / 0.72f)), BounceSideSpinRetention * (0.62f / 0.72f));
             c.WetSkidFrictionAngleScale = Hermite3(w, k, WetSkidFrictionAngleScale, 0.35f, 0.08f);

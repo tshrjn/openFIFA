@@ -91,7 +91,7 @@ namespace OpenFifa.Core
             for (float t = step; t <= horizon + 1e-4f; t += step)
             {
                 int target = (int)(t / cfg.BallDt + 0.5f);
-                for (; stepped < target; stepped++) BallIntegrator.Step(ref b, cfg.Ball, cfg.Pitch, cfg.BallDt);
+                for (; stepped < target; stepped++) BallIntegrator.Step(ref b, cfg.Ball, cfg.Pitch, cfg.BallDt, simTime: s.Clock + stepped * cfg.BallDt);
                 if (b.Position.Y > 1.8f) continue;
                 SimVec3 at = b.Position.Flat;
                 fallback = at;

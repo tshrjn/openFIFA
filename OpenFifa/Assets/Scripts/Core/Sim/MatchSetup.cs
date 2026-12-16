@@ -27,6 +27,11 @@ namespace OpenFifa.Core
         /// <summary>When true, an explicit pitch surface override on <see cref="MatchSimConfig.Ball"/> is preserved even under rain/snow weather (only weather wind is applied).</summary>
         public bool ExplicitSurfaceOverride;
 
+        /// <summary>Optional independent stadium wind override (supports clear windy matchdays independent of precipitation).</summary>
+        public bool HasWindOverride;
+        public SimVec3 WindVelocityOverride;
+        public float WindGustOverride;
+
         /// <summary>Slot of the kick-off taker in each squad (default: a striker).</summary>
         public int KickOffTakerSlot = 10;
 

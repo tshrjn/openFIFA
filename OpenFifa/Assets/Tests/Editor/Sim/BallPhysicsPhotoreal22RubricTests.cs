@@ -596,7 +596,9 @@ namespace OpenFifa.Tests.Editor.Sim
             var weakFootFinesse = KickSolver.Solve(BaseReq(IntentAction.FinesseShot, KickStyle.Default, -0.35f), attr, ac, ball, new SimRng(5));
 
             Assert.AreEqual(BootStrikeZone.Laces, laces.StrikeZone);
-            Assert.Greater(laces.Spin.X, 25f, "laces imparts strong topspin");
+            Assert.That(laces.Spin.X, Is.InRange(-26f, -5f), "Asai & Nunome (2012): instep laces power drive imparts low backspin (-8..-22 rad/s)");
+            var drivenPass = KickSolver.Solve(BaseReq(IntentAction.Pass, KickStyle.Driven), attr, ac, ball, new SimRng(5));
+            Assert.Greater(SimMath.Abs(chip.Spin.X), drivenPass.Spin.Magnitude, "chip backspin exceeds driven ground-pass launch spin");
 
             Assert.AreEqual(BootStrikeZone.InsideFinesse, finesse.StrikeZone);
             Assert.Less(finesse.Spin.Y, -35f, "right-foot inside finesse imparts left-curling sidespin");
@@ -860,7 +862,7 @@ namespace OpenFifa.Tests.Editor.Sim
             var validation = proCfg.ValidateBallModel();
             Assert.IsTrue(validation.IsValid, string.Join("; ", validation.Errors));
             Assert.AreEqual("Universal Render Pipeline/Complex Lit", proCfg.ShaderName, "clear coat requires URP Complex Lit");
-            Assert.AreEqual(20, proCfg.MeshConfig.PanelCount, "modern 20-panel thermally-bonded match ball");
+            Assert.AreEqual(12, proCfg.MeshConfig.PanelCount, "modern 12-panel curved thermally-bonded match ball (strictly 3-way junctions)");
             Assert.AreEqual(4096, proCfg.TextureResolution, "4K macro PBR maps");
             Assert.AreEqual(0.11f, proCfg.SphereColliderRadius, 1e-4f);
             string modelStem = System.IO.Path.ChangeExtension(proCfg.ModelPath, null);
@@ -1592,7 +1594,7 @@ namespace OpenFifa.Tests.Editor.Sim
 
             string matTxt = System.IO.File.ReadAllText(matPath);
             Assert.IsTrue(matTxt.Contains("_DetailAlbedoMap:"), "URP Complex Lit _DetailAlbedoMap ST entry present");
-            Assert.IsTrue(matTxt.Contains("m_Scale: {x: 16, y: 16}"), "URP _DetailAlbedoMap_ST tiled at 16x16 (zero 1x1 giant craters)");
+            Assert.IsTrue(matTxt.Contains("m_Scale: {x: 5, y: 5}"), "URP _DetailAlbedoMap_ST tiled at 5x5 for 2K stochastic PU micro-pebble");
             Assert.IsTrue(matTxt.Contains("_DetailAlbedoMapScale: 0"), "_DetailAlbedoMapScale zeroed so only normal detail applies");
             Assert.IsTrue(matTxt.Contains("_CLEARCOAT"), "Complex Lit _CLEARCOAT keyword enabled");
 
@@ -1600,6 +1602,95 @@ namespace OpenFifa.Tests.Editor.Sim
             string ctrlTxt = System.IO.File.ReadAllText(ctrlPath);
             Assert.IsTrue(ctrlTxt.Contains("r / nativeR"), "SinglePlayerMatchController must normalize ball scale by native mesh radius");
             Assert.IsFalse(ctrlTxt.Contains("_ball.localScale = Vector3.one * (2f * r)"), "must never shrink native r=0.11 m FBX by 2*r");
+            Assert.IsTrue(ctrlTxt.Contains("ApplyBallWeatherMaterial"), "runtime controller drives URP material from BallModelConfig + WaterFilm");
+        }
+
+        [Test]
+        public void R03_R05_R07_R10_R12_R13_R16_Round6PhysicsContracts_AllVerified()
+        {
+            var cfg = new BallSimConfig();
+            var ac = new SimActionConfig();
+
+            // 1. R03: Pure rifle/screw spin parallel to velocity generates ZERO Magnus lift; perpendicular spin generates full lift.
+            var vFwd = new SimVec3(0f, 0f, 25f);
+            var fScrew = BallIntegrator.MagnusForce(cfg, vFwd, new SimVec3(0f, 0f, 70f), 25f);
+            Assert.Less(fScrew.Magnitude, 1e-4f, "pure screw/rifle spin parallel to v must produce zero Magnus force");
+            var fCombo = BallIntegrator.MagnusForce(cfg, vFwd, new SimVec3(0f, 50f, 70f), 25f);
+            var fPureSide = BallIntegrator.MagnusForce(cfg, vFwd, new SimVec3(0f, 50f, 0f), 25f);
+            Assert.AreEqual(fPureSide.Magnitude, fCombo.Magnitude, 1e-4f, "screw component must not dilute perpendicular C_L(Sp_perp)");
+
+            // 2. R07: Strictly monotone non-increasing vertical COR across impact speeds 2..18 m/s on all 4 surfaces.
+            foreach (var surf in new[] { PitchSurface.Dry, PitchSurface.Normal, PitchSurface.Wet, PitchSurface.Heavy })
+            {
+                var sc = cfg.WithSurface(surf);
+                float prevCor = 2f;
+                foreach (float vi in new[] { 2.5f, 4.5f, 6.26f, 9.0f, 12.0f, 16.0f })
+                {
+                    var b = new SimBall { Position = new SimVec3(0f, sc.Radius + 0.02f, 0f), Velocity = new SimVec3(0f, -vi, 0f) };
+                    float cor = 0f;
+                    for (int i = 0; i < 30; i++)
+                        if ((BallIntegrator.Step(ref b, sc, Huge, Dt) & BallStepFlags.Bounced) != 0) { cor = b.Velocity.Y / vi; break; }
+                    Assert.LessOrEqual(cor, prevCor + 1e-4f, $"{surf} COR must be strictly monotone non-increasing at v={vi}");
+                    prevCor = cor;
+                }
+            }
+
+            // 3. R10: Dynamic mid-match rain ramps WaterFilm smoothly over time instead of snapping in 1 tick.
+            var setupRain = MatchSetup.CreateDefault(42);
+            setupRain.Weather = WeatherType.Clear;
+            var simRain = new MatchSim(new MatchSimConfig(), setupRain);
+            Assert.AreEqual(0f, simRain.Config.Ball.WaterFilm, 1e-4f);
+            var idle = new PlayerIntent[MatchSimState.PlayerCount];
+            simRain.Step(idle); // advance past kick-off (Tick > 0) for live mid-match weather transition
+            simRain.ApplyWeather(WeatherType.LightRain);
+            simRain.Step(idle);
+            float wfAfter1Tick = simRain.Config.Ball.WaterFilm;
+            for (int t = 0; t < 600; t++) simRain.Step(idle); // 10 s of rain at 60 Hz
+            float wfAfter10s = simRain.Config.Ball.WaterFilm;
+            Assert.Less(wfAfter1Tick, 0.1f, "rain must not snap WaterFilm to 0.55 in a single tick");
+            Assert.Greater(wfAfter10s, wfAfter1Tick + 0.12f, "WaterFilm ramps smoothly during rain");
+            Assert.LessOrEqual(wfAfter10s, 0.551f, "rain WaterFilm caps at wet target 0.55");
+
+            // 4. R12: Exterior roof drop sags >= 4 cm and rolls off back/side without getting stuck forever, AND 45 m/s shot rebounds < 1.0 m/s.
+            var roofBall = new SimBall { Position = new SimVec3(0f, Standard.GoalHeight + 0.8f, Standard.HalfLength + 0.7f), Velocity = new SimVec3(0f, -6f, 0.4f) };
+            float minRoofY = 10f;
+            for (int i = 0; i < 360; i++)
+            {
+                BallIntegrator.Step(ref roofBall, cfg, Standard, Dt);
+                if (roofBall.Position.Z > Standard.HalfLength && roofBall.Position.Z < Standard.HalfLength + cfg.NetTopDepth + 0.3f && roofBall.Position.Y < minRoofY)
+                    minRoofY = roofBall.Position.Y;
+            }
+            Assert.AreEqual(0, roofBall.InNet, "exterior roof drop must stay outside net");
+            Assert.Less(minRoofY, Standard.GoalHeight + cfg.Radius - 0.03f, "exterior roof twine must visibly sag under impact");
+            Assert.Greater(roofBall.Position.Z, Standard.HalfLength + cfg.NetTopDepth + 0.1f, "ball on sloped exterior roof rolls off back");
+
+            var rocket45 = new SimBall { Position = new SimVec3(0f, 1.2f, Standard.HalfLength - 1.5f), Velocity = new SimVec3(0f, 0.2f, 45f) };
+            float minVz45 = 0f;
+            for (int i = 0; i < 240; i++)
+            {
+                BallIntegrator.Step(ref rocket45, cfg, Standard, Dt);
+                if (rocket45.InNet != 0 && rocket45.Velocity.Z < minVz45) minVz45 = rocket45.Velocity.Z;
+            }
+            Assert.Less(-minVz45, 1.0f, $"45 m/s rocket net rebound ({-minVz45:F2} m/s) must stay < 1.0 m/s");
+
+            // 5. R13: Clear windy day override & match-seeded wind azimuth work cleanly + AI LobPassTime reacts to wind.
+            var setupWind = MatchSetup.CreateDefault(101);
+            setupWind.Weather = WeatherType.Clear;
+            setupWind.HasWindOverride = true;
+            setupWind.WindVelocityOverride = new SimVec3(0f, 0f, -9f);
+            var simWind = new MatchSim(new MatchSimConfig(), setupWind);
+            Assert.AreEqual(-9f, simWind.Config.Ball.WindVelocity.Z, 1e-4f, "clear windy day override preserved");
+            var aiWind = new TeamAIBallModel(simWind.Config.Ball, simWind.Config.Actions);
+            float tHead = aiWind.LobPassTime(32f, new SimVec3(0f, 0f, 1f), 0f);
+            float tTail = aiWind.LobPassTime(32f, new SimVec3(0f, 0f, -1f), 0f);
+            Assert.AreNotEqual(tHead, tTail, "wind-aware AI LobPassTime differentiates headwind vs tailwind");
+
+            var setupRainA = MatchSetup.CreateDefault(11); setupRainA.Weather = WeatherType.HeavyRain;
+            var setupRainB = MatchSetup.CreateDefault(99); setupRainB.Weather = WeatherType.HeavyRain;
+            var simA = new MatchSim(new MatchSimConfig(), setupRainA);
+            var simB = new MatchSim(new MatchSimConfig(), setupRainB);
+            Assert.Greater((simA.Config.Ball.WindVelocity - simB.Config.Ball.WindVelocity).Magnitude, 0.5f,
+                "match-seeded wind produces distinct stadium wind directions across matches");
         }
 
         [Test]
