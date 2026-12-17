@@ -24,7 +24,9 @@ namespace OpenFifa.Core
         private readonly SimPlayerAttributes[] _starterAway = new SimPlayerAttributes[MatchSetup.PlayersPerTeam];
         private readonly SimPlayerAttributes[] _homeBench;
         private readonly SimPlayerAttributes[] _awayBench;
-        private readonly List<MatchEvent> _events = new List<MatchEvent>(32);
+        private readonly SimPlayerAttributes[] _homeSubScratch = new SimPlayerAttributes[MatchSetup.PlayersPerTeam];
+        private readonly SimPlayerAttributes[] _awaySubScratch = new SimPlayerAttributes[MatchSetup.PlayersPerTeam];
+        private readonly List<MatchEvent> _events = new List<MatchEvent>(64);
         private readonly float[] _scratchCoords = new float[MatchSetup.PlayersPerTeam];
         private readonly int[] _scratchContacts = new int[MatchSimState.PlayerCount];
         private readonly BallSimConfig _normalBallSource;
@@ -59,9 +61,14 @@ namespace OpenFifa.Core
             {
                 _starterHome[i] = setup.Home[i];
                 _starterAway[i] = setup.Away[i];
+                _homeSubScratch[i] = new SimPlayerAttributes();
+                _awaySubScratch[i] = new SimPlayerAttributes();
             }
             _homeBench = CopyBench(setup.HomeBench);
             _awayBench = CopyBench(setup.AwayBench);
+            // Pre-warm lofted and ground flight lookup tables before tick 1 so zero lazy heap allocations occur mid-match.
+            KickSolver.PrewarmLoftTables(_cfg.Ball, _cfg.Actions);
+            BallFlight.GroundPassTime(_cfg.Ball, 10f, 10f);
 
             _s = new MatchSimState { Rng = new SimRng(setup.Seed) };
             for (int i = 0; i < MatchSimState.PlayerCount; i++)
@@ -222,6 +229,13 @@ namespace OpenFifa.Core
 
             _s.Clock += _cfg.Dt;
             StepWaterFilm(_cfg.Dt);
+            if (_s.Phase == SimMatchPhase.Stoppage || _s.Phase == SimMatchPhase.AwaitingRestart)
+                _s.HalfDeadBallTicks++;
+            if (_s.Phase != SimMatchPhase.HalfTime && _s.Phase != SimMatchPhase.FullTime)
+            {
+                _s.TotalMatchTicks++;
+                if (_s.Phase == SimMatchPhase.InPlay) _s.InPlayMatchTicks++;
+            }
             if (_s.Phase == SimMatchPhase.Stoppage && _s.Tick >= _s.PhaseEndTick) SetupRestart();
 
             UpdatePlayers(intents);
@@ -233,6 +247,7 @@ namespace OpenFifa.Core
             if (_s.Phase == SimMatchPhase.InPlay)
             {
                 UpdatePossession();
+                UpdateAdvantage();
                 CheckBallOutOfPlay();
             }
 
@@ -303,14 +318,21 @@ namespace OpenFifa.Core
             h.Add((int)_cfg.Ball.Surface); h.Add(_cfg.Ball.WaterFilm);
             h.Add(_cfg.Ball.WindVelocity); h.Add(_cfg.Ball.WindGustAmplitude); h.Add(_cfg.Ball.WindGustPhase);
             h.Add((long)_s.Rng.State); h.Add((long)_s.Rng.Increment);
-            h.Add(_s.Owner); h.Add(_s.KeeperHolding ? 1 : 0); h.Add(_s.LastTouchPlayer); h.Add((int)_s.LastTouchTeam);
-            h.Add((int)_s.PossessionTeam); h.Add(_s.OffsideMask); h.Add(_s.OffsidePasser); h.Add(_s.OffsideDefenderLineZ); h.Add(_s.OffsideBallLineZ);
+            h.Add(_s.Owner); h.Add(_s.KeeperHolding ? 1 : 0); h.Add(_s.KeeperHoldStartTick);
+            h.Add(_s.LastTouchPlayer); h.Add((int)_s.LastTouchTeam);
+            h.Add((int)_s.PossessionTeam);
+            h.Add(_s.AdvantageActive ? 1 : 0); h.Add((int)_s.AdvantageTeam); h.Add(_s.AdvantageUntilTick);
+            h.Add(_s.AdvantageSpot); h.Add(_s.AdvantageOffender); h.Add(_s.AdvantageVictim);
+            h.Add(_s.AdvantageCard); h.Add(_s.AdvantageSlide ? 1 : 0); h.Add(_s.AdvantageFromBehind ? 1 : 0);
+            h.Add(_s.DeferredCardOffender); h.Add(_s.DeferredCardVictim); h.Add(_s.DeferredCardSeverity);
+            h.Add(_s.OffsideMask); h.Add(_s.OffsidePasser); h.Add(_s.OffsideDefenderLineZ); h.Add(_s.OffsideBallLineZ);
             h.Add(_s.PassLive ? 1 : 0); h.Add(_s.PassFrom); h.Add(_s.PassTarget); h.Add((int)_s.PassTeam); h.Add(_s.AssistCandidate);
-            h.Add(_s.ShotLive ? 1 : 0); h.Add(_s.Shooter); h.Add(_s.PenaltyKicker); h.Add(_s.PenaltyKickTick);
+            h.Add(_s.ShotLive ? 1 : 0); h.Add(_s.Shooter); h.Add(_s.ShotOrigin); h.Add(_s.PenaltyKicker); h.Add(_s.PenaltyKickTick);
             h.Add(_s.IndirectRestartLive ? 1 : 0); h.Add(_s.KickSerial); h.Add(_s.HomeSaveSerial); h.Add(_s.AwaySaveSerial);
             h.Add(_s.LastKickTick); h.Add(_s.LastKickPosition);
+            h.Add(_s.AerialContestKickSerial); h.Add(_s.AerialContestWinner);
             h.Add(_s.HomeShots); h.Add(_s.AwayShots); h.Add(_s.HomePossessionTicks); h.Add(_s.AwayPossessionTicks);
-            h.Add(_s.HalfStoppages); h.Add(_s.HalfGoalsAndCards); h.Add(_s.AddedTimeMinutes);
+            h.Add(_s.HalfStoppages); h.Add(_s.HalfGoalsAndCards); h.Add(_s.HalfDeadBallTicks); h.Add(_s.AddedTimeMinutes);
             h.Add(_s.HomeSubsUsed); h.Add(_s.AwaySubsUsed); h.Add(_s.HomeBenchUsedMask); h.Add(_s.AwayBenchUsedMask);
             for (int i = 0; i < MatchSimState.PlayerCount; i++)
             {

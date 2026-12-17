@@ -138,7 +138,8 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         }
 
         public void ShowGoalSplash(SimTeam team, int scorerId, int assistId, int minute, int addedMin,
-            bool ownGoal, float xg, float shotSpeedMs, IntentAction shotAction, KickStyle shotStyle)
+            bool ownGoal, float xg, float shotSpeedMs, IntentAction shotAction, KickStyle shotStyle,
+            RestartType restart = RestartType.None, bool isHeader = false)
         {
             var club = team == SimTeam.Away ? _c.AwayClub : _c.HomeClub;
             Color teamCol = team == SimTeam.Away ? _c.AwayColour : _c.HomeColour;
@@ -159,11 +160,12 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             _goalScorer.text = $"{scorerName.ToUpperInvariant()}   <color=#9BA8BF>({teamShort})</color>";
             _goalMinute.text = addedMin > 0 ? $"{minute}+{addedMin}'" : $"{minute}'";
 
-            string styleStr = DescribeShotType(shotAction, shotStyle, ownGoal);
-            string xgStr = xg > 0.005f ? $"{xg:F2} xG" : "CLINICAL";
-            string spdStr = shotSpeedMs > 1f ? $" • {Mathf.RoundToInt(shotSpeedMs * 3.6f)} KM/H" : string.Empty;
+            string styleStr = DescribeShotType(shotAction, shotStyle, ownGoal, restart, isHeader);
+            string xgStr = xg > 0.005f ? (xg < 0.08f ? $"   •   {xg:F2} xG • CLINICAL" : $"   •   {xg:F2} xG") : string.Empty;
+            float kmh = shotSpeedMs * 3.6f;
+            string spdStr = kmh >= 40f ? $" • {Mathf.RoundToInt(kmh)} KM/H" : string.Empty;
             string assistStr = !string.IsNullOrEmpty(assistName) ? $"ASSIST: {assistName.ToUpperInvariant()}   •   " : string.Empty;
-            _goalMeta.text = $"{assistStr}{styleStr}   •   {xgStr}{spdStr}";
+            _goalMeta.text = $"{assistStr}{styleStr}{xgStr}{spdStr}";
 
             _goalTimer = GoalDuration;
             _goalBanner.gameObject.SetActive(true);
@@ -239,6 +241,9 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             TickReplay(replayBridge, dt);
         }
 
+        private readonly RestartType[] _lastShotRestart = new RestartType[2];
+        private readonly bool[] _lastShotHeader = new bool[2];
+
         private void ObserveSessionEvents(SinglePlayerMatchSession session)
         {
             var events = session.FrameEvents;
@@ -250,6 +255,8 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                     int tIdx = ev.Team == SimTeam.Away ? 1 : 0;
                     _lastShotAction[tIdx] = ev.Action;
                     _lastShotStyle[tIdx] = ev.Style;
+                    _lastShotRestart[tIdx] = session.Sim.State.LastKickRestart;
+                    _lastShotHeader[tIdx] = ev.Detail == 1;
                 }
             }
 
@@ -260,7 +267,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                 _lastGoalCount = goals.Count;
                 int tIdx = g.Team == SimTeam.Away ? 1 : 0;
                 ShowGoalSplash(g.Team, g.ScorerId, g.AssistId, g.Minute, g.AddedMinute, g.IsOwnGoal, g.XG, g.ShotSpeed,
-                    _lastShotAction[tIdx], _lastShotStyle[tIdx]);
+                    _lastShotAction[tIdx], _lastShotStyle[tIdx], _lastShotRestart[tIdx], _lastShotHeader[tIdx]);
             }
 
             var cards = session.Stats.CardTimeline;
@@ -306,7 +313,9 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         private void TickGoal(float dt, EaFcScreenState state)
         {
             if (_goalBanner == null) return;
-            bool show = _goalTimer > 0f && (state == EaFcScreenState.InMatch || state == EaFcScreenState.Replay);
+            bool inKickoffRestart = _session != null && _session.Sim.State.Phase == SimMatchPhase.AwaitingRestart
+                && _session.Sim.State.PendingRestart == RestartType.KickOff;
+            bool show = _goalTimer > 0f && state == EaFcScreenState.InMatch && !_wasReplayActive;
             if (_goalTimer > 0f) _goalTimer = Mathf.Max(0f, _goalTimer - dt);
             if (!show)
             {
@@ -314,14 +323,15 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                 if (_goalLower.gameObject.activeSelf) _goalLower.gameObject.SetActive(false);
                 return;
             }
+            if (inKickoffRestart && _goalBanner.gameObject.activeSelf) _goalBanner.gameObject.SetActive(false);
             float elapsed = GoalDuration - _goalTimer;
-            float inEase = 1f - Mathf.Pow(1f - Mathf.Clamp01(elapsed / 0.25f), 3f);
+            float inEase = 1f - Mathf.Pow(1f - Mathf.Clamp01(elapsed / 0.12f), 3f);
             float outAlpha = Mathf.Clamp01(_goalTimer / 0.35f);
             float alpha = Mathf.Min(inEase, outAlpha);
             _goalBannerGroup.alpha = alpha;
             _goalLowerGroup.alpha = alpha;
-            _goalBanner.localScale = new Vector3(Mathf.Lerp(0.85f, 1f, inEase), 1f, 1f);
-            _goalLower.anchoredPosition = new Vector2(0f, Mathf.Lerp(-60f, 138f, inEase));
+            _goalBanner.localScale = new Vector3(Mathf.Lerp(0.90f, 1f, inEase), 1f, 1f);
+            _goalLower.anchoredPosition = new Vector2(0f, Mathf.Lerp(-40f, 138f, inEase));
         }
 
         private void TickCard(float dt, EaFcScreenState state)
@@ -439,17 +449,17 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
 
         private void BuildGoalOverlay()
         {
-            // Top splash ribbon
+            // Top splash ribbon (subtle broadcast dark-glass styling, no arcade neon border)
             _goalBanner = EaFcTheme.MakeRect(_root, "GoalSplash", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-                new Vector2(0.5f, 1f), new Vector2(0f, -64f), new Vector2(420f, 54f));
+                new Vector2(0.5f, 1f), new Vector2(0f, -64f), new Vector2(360f, 48f));
             _goalBannerGroup = _goalBanner.gameObject.AddComponent<CanvasGroup>();
-            EaFcTheme.AddGlassCard(_goalBanner, "Card", EaFcTheme.PanelDark, EaFcTheme.AccentVolt, true);
-            _goalTitle = EaFcTheme.AddText(_goalBanner, "GoalText", "GOAL!", 30f, FontStyles.Bold, EaFcTheme.AccentVolt, TextAlignmentOptions.Center);
+            EaFcTheme.AddGlassCard(_goalBanner, "Card", EaFcTheme.PanelDark, EaFcTheme.BorderBright, true);
+            _goalTitle = EaFcTheme.AddText(_goalBanner, "GoalText", "GOAL!", 26f, FontStyles.Bold, EaFcTheme.TextPrimary, TextAlignmentOptions.Center);
             _goalBanner.gameObject.SetActive(false);
 
-            // Lower-third scorer plate
-            _goalLower = EaFcTheme.MakeRect(_root, "GoalLowerThird", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-                new Vector2(0.5f, 0f), new Vector2(0f, 138f), new Vector2(620f, 76f));
+            // Lower-left scorer plate anchored cleanly in the bottom-left broadcast safe area (never covering centre scorer/ball)
+            _goalLower = EaFcTheme.MakeRect(_root, "GoalLowerThird", new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(0f, 0f), new Vector2(24f, 24f), new Vector2(500f, 68f));
             _goalLowerGroup = _goalLower.gameObject.AddComponent<CanvasGroup>();
             EaFcTheme.AddGlassCard(_goalLower, "Card", EaFcTheme.PanelDark, EaFcTheme.BorderBright, true);
             _goalAccent = EaFcTheme.AddRectImage(_goalLower, "Accent", new Vector2(0f, 0f), new Vector2(0f, 1f),
@@ -587,9 +597,13 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             return id >= 0 ? (id % MatchSetup.PlayersPerTeam) + 1 : 0;
         }
 
-        private static string DescribeShotType(IntentAction action, KickStyle style, bool ownGoal)
+        private static string DescribeShotType(IntentAction action, KickStyle style, bool ownGoal,
+            RestartType restart = RestartType.None, bool isHeader = false)
         {
             if (ownGoal) return "OWN GOAL";
+            if (restart == RestartType.Penalty) return "PENALTY";
+            if (restart == RestartType.DirectFreeKick || restart == RestartType.IndirectFreeKick) return "FREE KICK";
+            if (isHeader) return "HEADER";
             switch (style)
             {
                 case KickStyle.PowerShot: return "POWER SHOT";

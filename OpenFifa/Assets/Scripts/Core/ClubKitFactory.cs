@@ -23,6 +23,8 @@ namespace OpenFifa.Core
             "#B8E600", // lime
             "#7E57C2", // purple
             "#FF6F3C", // orange
+            "#00E5FF", // electric ice cyan (high-contrast against red/blue/yellow/green/black/white)
+            "#8E99A8", // broadcast slate silver (neutral high-contrast fallback)
         };
 
         private static readonly JerseyPattern[] HomePatterns =

@@ -8,36 +8,38 @@ namespace OpenFifa.Core
     public sealed class SimActionConfig
     {
         // ---- Wind-up (seconds from request to contact frame); animation syncs to the KickWindup event. ----
-        public float PassWindup = 0.10f;
-        public float PassWindupPerPower = 0.08f;
-        public float LobWindup = 0.18f;
-        public float CrossWindup = 0.22f;
-        public float ShotWindup = 0.20f;
-        public float ShotWindupPerPower = 0.15f;
-        public float FinesseWindup = 0.24f;
-        public float DrivenWindup = 0.22f;
-        public float PowerShotWindup = 0.34f;
-        public float PowerShotWindupPerPower = 0.16f;
-        public float TackleWindup = 0.15f;
-        public float SlideWindup = 0.12f;
+        public float PassWindup = 0.044f;
+        public float PassWindupPerPower = 0.028f;
+        public float LobWindup = 0.14f;
+        public float CrossWindup = 0.16f;
+        public float ShotWindup = 0.130f;
+        public float ShotWindupPerPower = 0.088f;
+        public float FinesseWindup = 0.195f;
+        public float DrivenWindup = 0.175f;
+        public float PowerShotWindup = 0.27f;
+        public float PowerShotWindupPerPower = 0.11f;
+        public float TackleWindup = 0.066f;
+        public float SlideWindup = 0.133f;
 
         /// <summary>Recovery after a kick before the kicker can act again (s).</summary>
-        public float KickRecovery = 0.15f;
+        public float KickRecovery = 0.12f;
+        /// <summary>Fraction of KickRecovery that is locked before movement/action cancel opens (0.5 = final 50% cancellable).</summary>
+        public float KickRecoveryCancelFraction = 0.5f;
 
         /// <summary>The kicker cannot re-control the ball for this long after the contact frame (s).</summary>
         public float KickerControlCooldown = 0.30f;
 
         // ---- Error cones: sd (degrees) before skill, pressure, weak foot and power scaling. ----
-        public float PassErrorDeg = 5f;
-        public float ThroughErrorDeg = 6f;
-        public float LobErrorDeg = 7f;
-        public float CrossErrorDeg = 8f;
-        public float ShotErrorDeg = 7f;
-        public float FinesseErrorDeg = 6f;
-        public float DrivenErrorDeg = 8f;
+        public float PassErrorDeg = 2.05f;
+        public float ThroughErrorDeg = 1.25f;
+        public float LobErrorDeg = 2.4f;
+        public float CrossErrorDeg = 5.8f;
+        public float ShotErrorDeg = 2.35f;
+        public float FinesseErrorDeg = 1.85f;
+        public float DrivenErrorDeg = 3.85f;
 
         /// <summary>Error multiplier at full pressure (opponent touching distance), reduced by composure.</summary>
-        public float PressureErrorFactor = 0.9f;
+        public float PressureErrorFactor = 13.50f;
 
         /// <summary>Error grows with power^2 by this factor (power shots are wilder).</summary>
         public float PowerErrorFactor = 0.8f;
@@ -45,7 +47,11 @@ namespace OpenFifa.Core
         /// <summary>Error multiplier per missing weak-foot star (5 stars = 1x).</summary>
         public float WeakFootErrorPerStar = 0.22f;
 
-        public float HeaderErrorFactor = 1.6f;
+        public float HeaderErrorFactor = 8.20f;
+        /// <summary>Error multiplier for aerial volleys (ball above 0.45 m) reflecting real mid-air strike difficulty.</summary>
+        public float VolleyErrorFactor = 8.40f;
+        public float TrivelaErrorScale = 6.20f;
+        public float LowDrivenErrorScale = 3.10f;
 
         /// <summary>Distance (m) at which an opponent applies zero pressure; full pressure at 0.5 m.</summary>
         public float PressureRadius = 3.0f;
@@ -88,15 +94,16 @@ namespace OpenFifa.Core
         public float ObliqueScrewSpinRatio = 0.22f;
 
         // ---- Pass & loft tuning (distance-adaptive lob elevation: 21-27 deg for 30-50 m long diagonals, 38-42 deg for short clips). ----
-        public float PassArrivalSpeedMin = 5.4f;
-        public float PassArrivalSpeedRange = 3.8f;
+        public float PassArrivalSpeedMin = 4.0f;
+        public float PassArrivalSpeedRange = 5.2f;
         public float PassMinLaunchSpeed = 10.2f;
-        public float PassMaxSpeed = 22.0f;
+        public float PassMaxSpeed = 26.5f;
         public float ShortPassDistanceCap = 25.0f;
         public float ShortPassMaxLaunchSpeed = 15.8f;
         public float UnassistedPassMinDistance = 6f;
         public float UnassistedPassDistanceRange = 34f;
-        public float ThroughLeadDistance = 5f;
+        public float ThroughLeadDistance = 2.2f;
+        public float ThroughArrivalSpeedFactor = 1.00f;
         public float LobElevationDeg = 27f;
         public float LobShortClipElevationDeg = 27f;
         public float LobLongDiagElevationDeg = 24f;
@@ -250,20 +257,77 @@ namespace OpenFifa.Core
         public float TouchIntervalFast = 0.32f;
         public float SprintTouchIntervalFactor = 1.5f;
         public float CloseTouchLead = 0.45f;
-        public float SprintTouchLead = 1.4f;
-        public float SprintTouchLeadLowSkill = 1.6f;
+        public float SprintTouchLead = 1.05f;
+        /// <summary>Extra lead added at sprint for a 0-dribbling player (loose touches).</summary>
+        public float SprintTouchLeadLowSkill = 0.90f;
+        /// <summary>Attachment cap: a touch can never send the ball faster than player speed + this.</summary>
         public float MaxTouchSpeedOverPlayer = 3.0f;
         public float RetouchTurnDeg = 40f;
         public float MinTouchInterval = 0.12f;
+        /// <summary>Touch cadence (s) and ball lead (m) while holding RB Controlled Sprint (strictly between Close and Sprint lead).</summary>
         public float ControlledSprintTouchInterval = 0.24f;
-        public float ControlledSprintTouchLead = 0.42f;
+        public float ControlledSprintTouchLead = 0.56f;
+        /// <summary>Touch cadence (s) and ball lead (m) while holding LB Agile Strafe Dribble.</summary>
         public float AgileStrafeTouchInterval = 0.26f;
         public float AgileStrafeTouchLead = 0.40f;
 
-        /// <summary>First touch: incoming relative speed (m/s) a 0 / 99 control player can kill cleanly.</summary>
-        public float FirstTouchCleanSpeedMin = 4.5f;
-        public float FirstTouchCleanSpeedRange = 13.5f;
-        public float FirstTouchErrorPerSpeed = 0.30f;
+        /// <summary>First touch: smooth speed threshold &amp; ramp parameters so touch degrades monotonically from soft passes to rockets.</summary>
+        public float FirstTouchBaselineSpeed = 5.0f;
+        public float FirstTouchCleanSpeedMin = 6f;
+        public float FirstTouchCleanSpeedRange = 12f;
+        public float FirstTouchGentleSpeedSlope = 0.042f;
+        public float FirstTouchErrorPerSpeed = 0.16f;
+        /// <summary>Extra first-touch error when sprinting into a trap (punishes holding Sprint on reception).</summary>
+        public float FirstTouchSprintError = 0.72f;
+        /// <summary>Extra first-touch error per metre of ball height above ground cushion height.</summary>
+        public float FirstTouchAerialErrorPerMetre = 0.48f;
+        /// <summary>Extra first-touch error per m/s of downward ball velocity when trapping an aerial ball.</summary>
+        public float FirstTouchDescentErrorPerMs = 0.06f;
+        /// <summary>Extra first-touch error per rad/s of ball spin above 10 rad/s.</summary>
+        public float FirstTouchSpinErrorPerRad = 0.008f;
+        /// <summary>Extra first-touch error when trapping while turning 180 deg away from facing/incoming path.</summary>
+        public float FirstTouchTurnErrorMax = 1.15f;
+        /// <summary>Weight of blind-side incoming-ball penalty when receiving from behind body facing.</summary>
+        public float FirstTouchIncomingAngleWeight = 0.45f;
+        /// <summary>Composure-weighted pressure error addition on first touch.</summary>
+        public float FirstTouchPressureError = 1.15f;
+        /// <summary>Pressure multiplier on first-touch error (mitigated by player Composure).</summary>
+        public float FirstTouchPressureFactor = 0.45f;
+        /// <summary>Additional first-touch error when severely fatigued (low stamina).</summary>
+        public float FirstTouchFatigueError = 3.10f;
+        /// <summary>Law 12 advantage play-on window after a foul when the fouled side retains attacking momentum (s).</summary>
+        public float AdvantageWindowSeconds = 3.0f;
+        /// <summary>Attacking-third threshold (m from halfway) above which a foul can trigger Law 12 advantage.</summary>
+        public float AdvantageMinAttackCoord = -6f;
+        /// <summary>Max distance (m) from foul spot to carrier retaining ball for advantage to start.</summary>
+        public float AdvantageMaxBallDist = 12f;
+        /// <summary>Forward progress (m) gained during advantage window that confirms advantage realized.</summary>
+        public float AdvantageRealizedGainMetres = 6f;
+        /// <summary>Min forward progress (m) at window expiry to confirm advantage rather than pulling play back.</summary>
+        public float AdvantageExpiryGainMetres = 1f;
+        /// <summary>Flat reach (m) within which two opponents contest an aerial ball (height >= HeaderMinHeight).</summary>
+        public float AerialDuelReach = 1.55f;
+        /// <summary>Logistic slope and jump-reach weights for contested aerial duels.</summary>
+        public float AerialDuelLogisticSlope = 2.8f;
+        public float AerialReachWeight = 0.26f;
+        public float AerialJumpBaseMetres = 0.42f;
+        public float AerialJumpSkillRangeMetres = 0.40f;
+        public float AerialRunupBonusPerMs = 0.025f;
+        public float AerialHeadingWeight = 0.30f;
+        public float AerialStrengthWeight = 0.20f;
+        public float AerialBalanceWeight = 0.14f;
+        public float AerialTimingWeight = 0.22f;
+        /// <summary>Shielding leverage multipliers when body is between tackler and ball vs ball-side.</summary>
+        public float ShieldLeverageMax = 1.38f;
+        public float ShieldLeverageMin = 0.45f;
+        /// <summary>Shoulder-barge lateral impulse transfer fraction on carrier contacts and logistic balance slope.</summary>
+        public float CarrierLateralBargeFactor = 0.28f;
+        public float KnockBodyLogisticSlope = 2.4f;
+
+        /// <summary>
+        /// First touch on a ball above the grass (chest, thigh, a bouncing ball): it is cushioned down from where it was
+        /// met rather than snapped to the turf. Downward speed (m/s) of a clean cushion.
+        /// </summary>
         public float FirstTouchCushionDropSpeed = 0.6f;
         public float FirstTouchPopPerError = 1.1f;
         public float FirstTouchGroundPopThreshold = 0.8f;
@@ -294,24 +358,53 @@ namespace OpenFifa.Core
         public float TrapScatterStickScale = 1.05f;
         public float TrapScatterIdleScale = 1.28f;
         public float TrapEliteMaxExitSpeed = 1.9f;
+        /// <summary>Config-driven first-touch heavy-knock &amp; weak-foot parameters (14 m/s sprint trap -> ~1.5 m separation).</summary>
+        public float FirstTouchSprintClosingScale = 3.25f;
+        public float FirstTouchSpeedTermMax = 3.75f;
+        public float FirstTouchHeavyBase = 0.62f;
+        public float FirstTouchSprintStickKnock = 1.95f;
+        public float FirstTouchSprintIdleKnock = 2.05f;
+        public float FirstTouchWeakFootError = 0.35f;
 
         // ---- Tackles. ----
-        public float StandingTackleRange = 1.6f;
-        public float SlideTackleRange = 1.4f;
-        public float SlideSpeed = 6.5f;
+        public float StandingTackleRange = 2.75f;
+        public float SlideTackleRange = 1.85f;
+        public float SlideSpeed = 6.8f;
         public float SlideDuration = 0.5f;
         public float SlideGroundTime = 0.9f;
-        public float TackleMissStagger = 0.5f;
+        public float TackleMissStagger = 0.70f;
         public float TackledStagger = 0.35f;
-        public float TackleSkillScale = 15f;
-        public float JockeyTackleBonus = 0.4f;
-        public float ShieldTackleMalus = 0.6f;
-        public float FoulBaseStanding = 0.05f;
-        public float FoulBaseSlide = 0.12f;
-        public float FoulFromBehind = 0.45f;
-        public float FoulOnMissedBall = 0.25f;
-        public float YellowFromBehindSlide = 0.5f;
-        public float YellowFromBehindStanding = 0.2f;
+        public float TackleSkillScale = 14f;
+        public float TackleStandingBaseLogit = 2.34f;
+        public float JockeyTackleBonus = 0.98f;
+        public float ShieldTackleMalus = 1.55f;
+        public float FoulBaseStanding = 0.64f;
+        public float FoulBaseSlide = 0.38f;
+        public float FoulFromBehind = 0.90f;
+        public float FoulOnMissedBall = 0.72f;
+        public float TackleFrontWonFoulScale = 0.16f;
+        public float TackleFrontSlideWonFoulScale = 0.24f;
+        public float TackleFrontSlideMissFoulScale = 0.65f;
+        public float TackleBehindStandFoulMul = 0.52f;
+        public float TackleSideWonFoulScale = 0.44f;
+        public float TackleWonFoulScale = 0.62f;
+        public float TackleSideFoulMul = 1.15f;
+        /// <summary>Base scale for strength- &amp; leverage-weighted contact fouls against a shielding carrier.</summary>
+        public float ShieldContactFoulScale = 0.15f;
+        public float YellowFromBehindSlide = 0.90f;
+        public float YellowFromBehindStanding = 0.66f;
+        public float YellowRecklessSlide = 0.44f;
+        public float YellowSpaChance = 0.82f;
+        /// <summary>Config-driven Law 12 card severity &amp; second-yellow dismissal thresholds.</summary>
+        public float CardSeverityImpactRef = 5.5f;
+        public float CardSeverityMin = 0.55f;
+        public float CardSeverityMax = 1.45f;
+        public float RedRecklessImpactSpeed = 7.2f;
+        public float RedRecklessChance = 0.08f;
+        public float YellowSpaMinAttackCoord = 12.0f;
+        public float YellowSpaMinVictimSpeed = 3.5f;
+        public float SecondYellowFromBehindSpeed = 5.0f;
+        public float SecondYellowMarginalSpareChance = 0.92f;
         public float LostTackleControlCooldown = 0.6f;
 
         // ---- Goalkeeper kinematic glove-contact parameters. ----
@@ -380,6 +473,16 @@ namespace OpenFifa.Core
         public float GkFingertipStretchThreshold = 0.72f;
         /// <summary>Small stochastic skill noise (+/- fraction) on reach/grip evaluation so GK reach maps stay physically monotonic.</summary>
         public float GkSaveSkillNoise = 0.05f;
+        /// <summary>Config-driven HeadingAtGoal detection thresholds (including Magnus curl lookahead).</summary>
+        public float HeadingAtGoalMinSpeedZ = 3.0f;
+        public float HeadingAtGoalMinMass = 0.05f;
+        public float HeadingAtGoalMaxMagnusTime = 1.5f;
+        public float HeadingAtGoalPostMargin = 0.45f;
+        /// <summary>Config-driven Timed Finishing launch vertical discipline (ball-side physics only; GK reads ball velocity &amp; position).</summary>
+        public float TimedGreenYScale = 0.88f;
+        public float TimedYellowYScale = 0.96f;
+        /// <summary>Law 12 maximum time (s) a keeper may hold the ball in hands before forced release (prevents deadlocks).</summary>
+        public float GkMaxHoldSeconds = 6.5f;
         public float GkReleaseProtectRadius = 2f;
         public float GkReleaseProtectSeconds = 0.25f;
 
@@ -398,11 +501,20 @@ namespace OpenFifa.Core
         public float SkillCooldown = 0.5f;
         public float SkillStartReach = 1.3f;
         public float SkillBiteRadius = 4.0f;
-        public float SkillBiteBase = 0.4f;
-        public float SkillBiteSkillScale = 22f;
-        public float SkillBiteJockeyMalus = 0.5f;
-        public float WrongFootSeconds = 0.5f;
-        public float WrongFootLunge = 1.6f;
+        /// <summary>Bite logit at full fake strength for an even matchup, and how much skill vs reading moves it.</summary>
+        public float SkillBiteBase = -2.22f;
+        public float SkillBiteFakeScale = 0.58f;
+        public float SkillBiteStarBonus = 0.28f;
+        public float SkillBiteTimingScale = 2.15f;
+        public float SkillBiteCommitmentScale = 0.42f;
+        public float SkillBiteLungeBonus = 0.55f;
+        public float SkillBiteSkillScale = 26f;
+        /// <summary>Bite logit shift for a jockeying defender (he is set and side-on, harder to sell).</summary>
+        public float SkillBiteJockeyMalus = 1.55f;
+        /// <summary>How long a bitten defender stays wrong-footed (s), and his lunge toward the fake (m/s).</summary>
+        public float WrongFootSeconds = 0.42f;
+        public float WrongFootLunge = 1.05f;
+        /// <summary>Turn rate and acceleration multiplier while wrong-footed or off balance.</summary>
         public float WrongFootResponsiveness = 0.3f;
         public float WrongFootTackleMalus = 1.2f;
         public float SkillReleaseErrorDeg = 25f;
@@ -415,8 +527,10 @@ namespace OpenFifa.Core
         public float SeparationMassWeight = 0f;
         public float BodyContactMinSpeed = 1.2f;
         public float BodyContactEventSpeed = 4.0f;
-        public float StumbleDeltaVMin = 2.0f;
-        public float StumbleDeltaVRange = 2.5f;
+        /// <summary>Speed change (m/s) a 0-balance / 99-balance player absorbs before stumbling.</summary>
+        public float StumbleDeltaVMin = 1.72f;
+        public float StumbleDeltaVRange = 2.20f;
+        /// <summary>Speed change (m/s) above the stumble limit at which a player goes down instead.</summary>
         public float FallDeltaVOver = 2.5f;
         public float StumbleSeconds = 0.45f;
         public float ContactFallGroundTime = 2.4f;

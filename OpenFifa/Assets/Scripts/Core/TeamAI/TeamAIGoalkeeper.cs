@@ -59,6 +59,14 @@ namespace OpenFifa.Core
                 d = TeamAIMath.Clamp(1.2f + 0.1f * ballDist, 1.2f, 4.5f);
                 if (ballDist < 12f) d = Math.Min(d, ballDist * 0.35f);
                 d *= lineScale;
+                // Stay on the exact angle bisector while never drifting outside the goalposts on extreme wing balls.
+                float maxGkX = pitch.GoalWidth * 0.5f - 0.55f;
+                float projX = Math.Abs(p.X + u.X * d);
+                if (projX > maxGkX && Math.Abs(u.X) > 1e-4f)
+                {
+                    float maxD = (maxGkX - Math.Abs(p.X)) / Math.Abs(u.X);
+                    d = Math.Min(d, Math.Max(1.15f, maxD));
+                }
             }
             return p + u * d;
         }

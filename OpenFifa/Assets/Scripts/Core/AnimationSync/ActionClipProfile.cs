@@ -94,8 +94,26 @@ namespace OpenFifa.Core
     public static class ActionClipLibrary
     {
         private static readonly SimVec3 NoOffset = SimVec3.Zero;
+        private static readonly ActionClipProfile[] s_defaults = BuildDefaults();
+
+        private static ActionClipProfile[] BuildDefaults()
+        {
+            var vals = (AnimActionKind[])System.Enum.GetValues(typeof(AnimActionKind));
+            int max = 0;
+            for (int i = 0; i < vals.Length; i++)
+                if ((int)vals[i] > max) max = (int)vals[i];
+            var arr = new ActionClipProfile[max + 1];
+            for (int i = 0; i < arr.Length; i++) arr[i] = CreateDefault((AnimActionKind)i);
+            return arr;
+        }
 
         public static ActionClipProfile Default(AnimActionKind kind)
+        {
+            int idx = (int)kind;
+            return (uint)idx < (uint)s_defaults.Length ? s_defaults[idx] : s_defaults[0];
+        }
+
+        private static ActionClipProfile CreateDefault(AnimActionKind kind)
         {
             switch (kind)
             {

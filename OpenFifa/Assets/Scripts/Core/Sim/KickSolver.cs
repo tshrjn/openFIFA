@@ -59,6 +59,7 @@ namespace OpenFifa.Core
 
             // Error cone sampled up front so skill & weak-foot contact-offset scatter feeds directly into boot torque.
             float sigma = ErrorSigma(req, a, cfg, power, result.UsedWeakFoot, distance) * TimedFinishing.ErrorScale(timedFinish);
+            if (req.IsPenalty) sigma *= 0.42f;
             result.ErrorSigma = sigma;
             float hErr = rng.NextGaussian() * sigma;
             float vErr = rng.NextGaussian() * sigma * 0.5f;
@@ -129,6 +130,13 @@ namespace OpenFifa.Core
                         result.UsedWeakFoot, a.WeakFoot, hErr, vErr, cfg, ball, out _, out float naturalElev, out spinLocal);
                     elevation = SimMath.Clamp(naturalElev, cfg.ChipElevationDeg * SimMath.Deg2Rad, 44f * SimMath.Deg2Rad);
                     speed = SimMath.Min(LoftedSpeedCached(d, elevation, -cfg.ChipBackSpin, ball), cfg.ChipMaxSpeed);
+                    if (cfg.ShotErrorDeg > 0f && rng != null)
+                    {
+                        float skillNoise = 1.15f - SimPlayerAttributes.N(a.Finishing);
+                        float weightJitter = 1f + rng.NextGaussian() * (0.085f + 0.075f * skillNoise);
+                        speed = SimMath.Clamp(speed * weightJitter, 7f, cfg.ChipMaxSpeed);
+                        elevation = SimMath.Clamp(elevation + rng.NextGaussian() * 3.6f * SimMath.Deg2Rad * skillNoise, 24f * SimMath.Deg2Rad, 44f * SimMath.Deg2Rad);
+                    }
                     forwardFootSolved = true;
                     break;
                 }
@@ -289,8 +297,16 @@ namespace OpenFifa.Core
                     else
                     {
                         strikeZone = req.Style == KickStyle.Trivela ? BootStrikeZone.OutsideTrivela : BootStrikeZone.GroundPass;
-                        speed = GroundPassSpeed(req.Style, power, d, cfg, ball);
+                        speed = GroundPassSpeed(req.Action, req.Style, power, d, cfg, ball);
                         elevation = 0f;
+                        if (req.HasTarget && req.Action == IntentAction.ThroughPass && req.Style != KickStyle.Low)
+                        {
+                            float curveSpin = cfg.GroundPassCurveSpinBase + cfg.GroundPassCurveSpinSpan * SimPlayerAttributes.N(a.Curve);
+                            float sideSpin = foot == SimFoot.Right ? -curveSpin : curveSpin;
+                            if (req.Style == KickStyle.Trivela) sideSpin = -sideSpin;
+                            // Ground passes bend far less than airborne flights due to turf friction damping lateral slip.
+                            curlPreAim = CurlPreAim(sideSpin, d, speed, ball, SimMath.Abs(sideSpin)) * 0.15f;
+                        }
                     }
                     break;
                 }
@@ -716,14 +732,23 @@ namespace OpenFifa.Core
         /// matching <see cref="BallIntegrator"/> through the exact hollow-shell skid-then-roll transition via O(1)
         /// cached <see cref="SkidTable"/> lookup (&lt;0.005 ms per query).
         /// </summary>
-        public static float GroundPassSpeed(KickStyle style, float power, float distance, SimActionConfig cfg, BallSimConfig ball)
+        public static float GroundPassSpeed(KickStyle style, float power, float distance, SimActionConfig cfg, BallSimConfig ball) =>
+            GroundPassSpeed(IntentAction.Pass, style, power, distance, cfg, ball);
+
+        /// <summary>
+        /// Launch speed of an assisted ground pass or through ball of <paramref name="distance"/> m.
+        /// Through balls arrive slightly slower so the ball checks up into the sprinting receiver's stride.
+        /// </summary>
+        public static float GroundPassSpeed(IntentAction act, KickStyle style, float power, float distance, SimActionConfig cfg, BallSimConfig ball)
         {
             bool isDriven = style == KickStyle.Driven;
             float arrive = cfg.PassArrivalSpeedMin + cfg.PassArrivalSpeedRange * power;
+            if (act == IntentAction.ThroughPass && style != KickStyle.Driven)
+                arrive *= cfg.ThroughArrivalSpeedFactor;
             float floorV = isDriven ? cfg.DrivenPassMinLaunchSpeed : cfg.PassMinLaunchSpeed;
             float cap = isDriven
                 ? cfg.DrivenPassMaxSpeed
-                : (distance <= cfg.ShortPassDistanceCap ? cfg.ShortPassMaxLaunchSpeed : cfg.PassMaxSpeed);
+                : (act == IntentAction.Pass && distance <= cfg.ShortPassDistanceCap ? cfg.ShortPassMaxLaunchSpeed : cfg.PassMaxSpeed);
             if (isDriven) arrive += cfg.DrivenPassArrivalBonus;
 
             float spinFrac = isDriven ? cfg.DrivenPassLaunchSpinFraction : cfg.GroundPassLaunchSpinFraction;
@@ -753,6 +778,25 @@ namespace OpenFifa.Core
             return SimMath.Clamp(0.5f * (lo + hi), floorV, cap);
         }
 
+        /// <summary>
+        /// Target ground-pass distance (m) implied by a given <paramref name="power"/> (0..1), derived from
+        /// the ball rolling deceleration so <see cref="AimAssist"/> target selection agrees with <see cref="GroundPassSpeed"/>.
+        /// </summary>
+        public static float GroundPassRangeForPower(float power, SimActionConfig cfg, BallSimConfig ball)
+        {
+            float p = SimMath.Clamp01(power);
+            float maxD = cfg.UnassistedPassMinDistance + cfg.UnassistedPassDistanceRange;
+            // Invert GroundPassSpeedFor across [UnassistedPassMinDistance, maxD] using a calibrated speed curve
+            // (surface-aware via BallFlight.GroundRollDistance ratio vs normal grass).
+            float arrive = cfg.PassArrivalSpeedMin + cfg.PassArrivalSpeedRange * p;
+            float targetLaunch = arrive + (cfg.PassMaxSpeed - arrive) * (0.14f + 0.78f * p);
+            float maxRollAtMax = BallFlight.GroundRollDistance(ball, cfg.PassMaxSpeed) - BallFlight.GroundRollDistance(ball, cfg.PassArrivalSpeedMin + cfg.PassArrivalSpeedRange);
+            float curRoll = BallFlight.GroundRollDistance(ball, targetLaunch) - BallFlight.GroundRollDistance(ball, arrive);
+            float frac = maxRollAtMax > 1f ? SimMath.Clamp01(curRoll / maxRollAtMax) : p;
+            return SimMath.Clamp(cfg.UnassistedPassMinDistance + cfg.UnassistedPassDistanceRange * frac,
+                cfg.UnassistedPassMinDistance, maxD);
+        }
+
         /// <summary>Error-cone standard deviation (radians) for a kick.</summary>
         public static float ErrorSigma(SimKickRequest req, SimPlayerAttributes a, SimActionConfig cfg, float power,
             bool weakFoot, float distance)
@@ -769,6 +813,8 @@ namespace OpenFifa.Core
                     baseDeg = cfg.CrossErrorDeg; skill = a.Crossing; break;
                 case IntentAction.Shoot:
                     baseDeg = cfg.ShotErrorDeg;
+                    if (req.Style == KickStyle.PowerShot) baseDeg *= 1.52f;
+                    else if (req.Style == KickStyle.Trivela) baseDeg *= cfg.TrivelaErrorScale;
                     skill = req.Style == KickStyle.Trivela
                         ? 0.5f * (a.Finishing + a.Curve)
                         : (distance > 0f && distance < 18f ? a.Finishing : 0.5f * (a.Finishing + a.LongShots));
@@ -776,7 +822,7 @@ namespace OpenFifa.Core
                 case IntentAction.FinesseShot:
                     baseDeg = cfg.FinesseErrorDeg; skill = 0.5f * (a.Finishing + a.Curve); break;
                 case IntentAction.DrivenShot:
-                    baseDeg = cfg.DrivenErrorDeg; skill = 0.5f * (a.Finishing + a.ShotPower); break;
+                    baseDeg = cfg.DrivenErrorDeg * cfg.LowDrivenErrorScale; skill = 0.5f * (a.Finishing + a.ShotPower); break;
                 default:
                     baseDeg = cfg.PassErrorDeg; skill = distance > 25f ? a.LongPassing : a.ShortPassing; break;
             }
@@ -788,7 +834,13 @@ namespace OpenFifa.Core
             float wf = weakFoot ? 1f + cfg.WeakFootErrorPerStar * (5 - SimMath.Clamp(a.WeakFoot, 1, 5)) : 1f;
             float powerFactor = 1f + cfg.PowerErrorFactor * power * power;
             float header = req.IsHeader ? cfg.HeaderErrorFactor : 1f;
-            return baseDeg * SimMath.Deg2Rad * skillFactor * pressureFactor * wf * powerFactor * header;
+            float volley = (!req.IsHeader && req.BallPosition.Y > 0.45f && PlayerIntent.IsShotAction(req.Action))
+                ? cfg.VolleyErrorFactor * (0.85f + 0.25f * SimMath.Clamp01((req.BallPosition.Y - 0.45f) / 0.8f))
+                : 1f;
+            float distFactor = PlayerIntent.IsPassAction(req.Action) && distance > 35f
+                ? 1f + 1.15f * SimMath.Clamp01((distance - 35f) / 18f)
+                : 1f;
+            return baseDeg * SimMath.Deg2Rad * skillFactor * pressureFactor * wf * powerFactor * header * volley * distFactor;
         }
 
         /// <summary>
@@ -814,6 +866,21 @@ namespace OpenFifa.Core
 
         public static float LoftedTimeCached(float speed, float elevation, float topSpin, BallSimConfig ball) =>
             LoftTable.For(ball, elevation, topSpin).TimeAtSpeed(speed);
+
+        /// <summary>Pre-warms the standard loft tables on <paramref name="ball"/> so live match ticks allocate zero bytes.</summary>
+        public static void PrewarmLoftTables(BallSimConfig ball, SimActionConfig cfg)
+        {
+            if (ball == null || cfg == null) return;
+            LobParams(KickStyle.Default, cfg, out float eDef, out float sDef);
+            LoftTable.For(ball, eDef, sDef);
+            LobParams(KickStyle.Driven, cfg, out float eDrv, out float sDrv);
+            LoftTable.For(ball, eDrv, sDrv);
+            LobParams(KickStyle.LobbedThrough, cfg, out float eLt, out float sLt);
+            LoftTable.For(ball, eLt, sLt);
+            LoftTable.For(ball, cfg.CrossElevationDeg * SimMath.Deg2Rad, -5f);
+            LoftTable.For(ball, cfg.ChipElevationDeg * SimMath.Deg2Rad, -cfg.ChipBackSpin);
+            LoftTable.For(ball, 25f * SimMath.Deg2Rad, 0f);
+        }
 
         private static readonly PitchSpec FreeFlight = new PitchSpec(10000f, 10000f, 7.32f, 2.44f, 16.5f, 40.32f);
 
@@ -851,7 +918,7 @@ namespace OpenFifa.Core
                 return lt.TimeAtSpeed(SimMath.Min(lt.SpeedForCarry(SimMath.Max(distance, 5f)), 15f));
             }
 
-            float v0 = GroundPassSpeed(style, power, distance, cfg, ball);
+            float v0 = GroundPassSpeed(action, style, power, distance, cfg, ball);
             float spinFrac = style == KickStyle.Driven ? cfg.DrivenPassLaunchSpinFraction : cfg.GroundPassLaunchSpinFraction;
             if (spinFrac < 0.99f)
             {
@@ -930,6 +997,9 @@ namespace OpenFifa.Core
             private float[] _time;
             private int _n;
 
+            private static volatile LoftTable[] s_sharedCache;
+            private static readonly object s_sharedLock = new object();
+
             public static LoftTable For(BallSimConfig cfg, float elevation, float topSpin)
             {
                 // Quantize keys finely to avoid cache misses from tiny float noise without shifting carry time.
@@ -945,7 +1015,35 @@ namespace OpenFifa.Core
                     }
                 }
 
+                // Check immutable process-wide structural cache first (zero-alloc & zero rebuild across identical BallSimConfigs).
+                LoftTable[] shared = s_sharedCache;
+                if (shared != null)
+                {
+                    for (int i = 0; i < shared.Length; i++)
+                    {
+                        LoftTable c = shared[i];
+                        if (c != null && c._elevation == qEl && c._spin == qSp && c.Matches(cfg))
+                        {
+                            return c;
+                        }
+                    }
+                }
+
                 LoftTable t = Build(cfg, qEl, qSp);
+                lock (s_sharedLock)
+                {
+                    LoftTable[] cur = s_sharedCache;
+                    int sn = cur?.Length ?? 0;
+                    for (int i = 0; i < sn; i++)
+                        if (cur[i] != null && cur[i]._elevation == qEl && cur[i]._spin == qSp && cur[i].Matches(cfg))
+                            return cur[i];
+                    int keepS = Math.Min(sn, 63);
+                    var nextS = new LoftTable[keepS + 1];
+                    if (keepS > 0) Array.Copy(cur, sn - keepS, nextS, 0, keepS);
+                    nextS[keepS] = t;
+                    s_sharedCache = nextS;
+                }
+                // Copy-on-write per-config cache as well.
                 int n = cache?.Length ?? 0;
                 int keep = 0;
                 for (int i = 0; i < n; i++)

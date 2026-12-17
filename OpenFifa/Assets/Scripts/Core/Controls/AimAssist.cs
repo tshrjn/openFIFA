@@ -10,12 +10,15 @@ namespace OpenFifa.Core
         public SimVec3 Position;
         /// <summary>Top running speed in m/s (used for interception estimates).</summary>
         public float MaxSpeed;
+        /// <summary>Optional current flat velocity in m/s (used for velocity-projected pass targeting).</summary>
+        public SimVec3 Velocity;
 
-        public ControlPlayerInfo(int id, SimVec3 position, float maxSpeed = 7f)
+        public ControlPlayerInfo(int id, SimVec3 position, float maxSpeed = 7f, SimVec3 velocity = default)
         {
             Id = id;
             Position = position;
             MaxSpeed = maxSpeed;
+            Velocity = velocity;
         }
     }
 
@@ -40,12 +43,37 @@ namespace OpenFifa.Core
         /// no teammate lies inside the cone. Teammates are scanned in list order; ties go to the lower id.
         /// </summary>
         public static SimVec3 PassDirection(SimVec3 passer, int passerId, SimVec3 stickDir,
-            IReadOnlyList<ControlPlayerInfo> teammates, float assist, out int targetId)
+            IReadOnlyList<ControlPlayerInfo> teammates, float assist, out int targetId) =>
+            PassDirection(passer, passerId, stickDir, teammates, assist, out targetId, -1f);
+
+        private static readonly SimActionConfig DefaultActionConfig = new SimActionConfig();
+        private static readonly BallSimConfig DefaultBallConfig = new BallSimConfig();
+
+        /// <summary>
+        /// Power-aware pass target selection: when <paramref name="power"/> is in 0..1, light taps favor nearby
+        /// link-up teammates while heavier charges bypass the near player to select a further runner along the ray.
+        /// Target distance is derived directly from <see cref="KickSolver.GroundPassRangeForPower"/> so power and
+        /// kick weight stay aligned. Pass <paramref name="power"/> &lt; 0 for pure angular + proximity scoring.
+        /// </summary>
+        public static SimVec3 PassDirection(SimVec3 passer, int passerId, SimVec3 stickDir,
+            IReadOnlyList<ControlPlayerInfo> teammates, float assist, out int targetId, float power) =>
+            PassDirection(passer, passerId, stickDir, teammates, assist, out targetId, power, null, null, null);
+
+        /// <summary>
+        /// Full power-, velocity-, and passing-lane-aware pass target selection (zero-alloc).
+        /// </summary>
+        public static SimVec3 PassDirection(SimVec3 passer, int passerId, SimVec3 stickDir,
+            IReadOnlyList<ControlPlayerInfo> teammates, float assist, out int targetId, float power,
+            IReadOnlyList<ControlPlayerInfo> opponents, SimActionConfig actionCfg, BallSimConfig ballCfg)
         {
             targetId = -1;
             SimVec3 dir = stickDir.Flat.Normalized;
             if (dir.SqrMagnitude < 1e-6f || teammates == null) return dir;
             assist = Clamp01(assist);
+            bool usePower = power >= 0f;
+            float desiredDist = usePower
+                ? KickSolver.GroundPassRangeForPower(power, actionCfg ?? DefaultActionConfig, ballCfg ?? DefaultBallConfig)
+                : 0f;
 
             double coneRad = PassConeDegrees(assist) * Math.PI / 180.0;
             float bestScore = float.MaxValue;
@@ -54,14 +82,31 @@ namespace OpenFifa.Core
             {
                 var t = teammates[i];
                 if (t.Id == passerId) continue;
-                SimVec3 to = (t.Position - passer).Flat;
+                // Project moving runner forward by short lead estimate (~0.35s) when velocity is provided.
+                SimVec3 projected = t.Position + t.Velocity.Flat * 0.35f;
+                SimVec3 to = (projected - passer).Flat;
                 float dist = to.Magnitude;
                 if (dist < 1f) continue;
                 SimVec3 toDir = to / dist;
                 float cos = Math.Max(-1f, Math.Min(1f, SimVec3.Dot(toDir, dir)));
                 double angle = Math.Acos(cos);
                 if (angle > coneRad) continue;
-                float score = (float)(angle / coneRad) + 0.25f * Math.Min(dist, MaxPassDistance) / MaxPassDistance;
+                float distTerm = usePower
+                    ? 0.60f * Math.Min(Math.Abs(dist - desiredDist), MaxPassDistance) / MaxPassDistance
+                    : 0.25f * Math.Min(dist, MaxPassDistance) / MaxPassDistance;
+                float lanePenalty = 0f;
+                if (opponents != null)
+                {
+                    for (int k = 0; k < opponents.Count; k++)
+                    {
+                        SimVec3 rel = (opponents[k].Position - passer).Flat;
+                        float along = SimVec3.Dot(rel, toDir);
+                        if (along <= 1.2f || along >= dist - 1.0f) continue;
+                        float perp = Math.Abs(rel.X * toDir.Z - rel.Z * toDir.X);
+                        if (perp < 1.8f) lanePenalty += (1.8f - perp) * 0.22f;
+                    }
+                }
+                float score = (float)(angle / coneRad) + distTerm + lanePenalty;
                 if (score < bestScore || (score == bestScore && t.Id < targetId))
                 {
                     bestScore = score;

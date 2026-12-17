@@ -133,11 +133,11 @@ namespace OpenFifa.Core
         private readonly PlayerIntent[] _intents = new PlayerIntent[MatchSimState.PlayerCount];
         private readonly List<MatchEvent> _frameEvents = new List<MatchEvent>(64);
         private readonly List<MatchEvent> _pendingExternalEvents = new List<MatchEvent>(8);
-        private readonly List<CommentaryEvent> _frameCommentary = new List<CommentaryEvent>(8);
+        private readonly List<CommentaryEvent> _frameCommentary = new List<CommentaryEvent>(32);
         private double _accumulator;
         private ICommentaryEventSink _commentarySink;
         private CommentaryEngine _commentaryEngine;
-        private readonly List<CommentaryCue> _frameCues = new List<CommentaryCue>(4);
+        private readonly List<CommentaryCue> _frameCues = new List<CommentaryCue>(16);
         private string _quickTacticToast;
 
         public SinglePlayerMatchSession(SinglePlayerMatchOptions options)
@@ -163,6 +163,7 @@ namespace OpenFifa.Core
             var cfg = Options.Surface.HasValue
                 ? baseCfg.ForSurface(Options.Surface.Value)
                 : baseCfg.ForSurface(PitchSurface.Normal);
+            KickSolver.PrewarmLoftTables(cfg.Ball, cfg.Actions);
             var setup = PrepareSetup(baseSetup, Options.Seed, Options.HumanTeam, Profile);
             setup.Weather = Options.Weather;
             setup.ExplicitSurfaceOverride = Options.Surface.HasValue;
@@ -630,6 +631,9 @@ namespace OpenFifa.Core
         /// <summary>Ball position of the previous snapshot.</summary>
         public SimVec3 PreviousBall { get; private set; }
 
+        /// <summary>Copies current player and ball transforms into the previous-tick snapshot so interpolation alpha=0 renders exact current positions (e.g., after scenario/restart teleports).</summary>
+        public void SnapInterpolationToCurrent() => SavePreviousSnapshot();
+
         private void SavePreviousSnapshot()
         {
             var st = Sim.State;
@@ -761,7 +765,7 @@ namespace OpenFifa.Core
                 if (controlled >= 0 && slot.Input != null)
                 {
                     _intents[controlled] = HumanControlAdapter.ToIntent(slot.LastControlIntent, CameraYaw, Sim, controlled,
-                        slot.Selector.Teammates, Profile.PassAssist, Profile.ShotAssist);
+                        slot.Selector.Teammates, Profile.PassAssist, Profile.ShotAssist, slot.Selector.Opponents);
                     HumanControlAdapter.ApplyReceiveAssist(Sim, controlled, ref _intents[controlled]);
                 }
             }
@@ -805,6 +809,9 @@ namespace OpenFifa.Core
         /// re-plans the receiver at 10 Hz and often pulls him back to shape. While a pass to an AI player is live, run
         /// him onto the ball's predicted path instead (the sim's own ball prediction), so passes are actually received.
         /// </summary>
+        /// <summary>Maximum distance (m) an AI receiver is routed onto a live pass intercept (prevents magnetic warping onto stray kicks).</summary>
+        public const float MaxAIReceiverLeadMetres = 7.0f;
+
         private void ApplyAIReceiverRun(long humanMask)
         {
             var s = Sim.State;
@@ -815,6 +822,7 @@ namespace OpenFifa.Core
             SimVec3 meet = KickTiming.InterceptPoint(Sim, r, out float t);
             SimVec3 to = (meet - s.Players[r].Position).Flat;
             float d = to.Magnitude;
+            if (d > MaxAIReceiverLeadMetres) return; // off-target pass well beyond receiver's natural reach: don't magnetically warp onto stray kicks
             if (d < 0.3f) { _intents[r].Move = SimVec3.Zero; return; }
             _intents[r].Move = to / d * SimMath.Clamp(d / 1.5f, 0.3f, 1f);
             _intents[r].Sprint = d > 4f && d / SimMath.Max(t, 0.1f) > 5f;
@@ -855,6 +863,54 @@ namespace OpenFifa.Core
             SimVec3 to = (s.Ball.Position - s.Players[keeperId].Position).Flat;
             if (to.SqrMagnitude < 1e-4f) return;
             _intents[keeperId] = PlayerIntent.MoveOnly(to.Normalized, true);
+        }
+
+        /// <summary>
+        /// Pure deterministic pre-match lineup &amp; formation applier (valid only at Tick == 0) so the Unity UI layer
+        /// never mutates <see cref="MatchSimState"/> or <see cref="MatchSetup"/> fields directly.
+        /// </summary>
+        public bool ApplyPreMatchFormationAndLineup(int teamIdx, TeamAIFormation formation,
+            SimPlayerAttributes[] starterAttributes, string[] starterNames, string[] starterIds,
+            string[] benchNames, string[] benchIds)
+        {
+            if (Sim.Tick > 0 || (teamIdx != 0 && teamIdx != 1)) return false;
+            var pitch = Sim.Config.Pitch;
+            var targetArr = teamIdx == 0 ? Sim.Setup.Home : Sim.Setup.Away;
+            var formSpots = teamIdx == 0 ? Sim.Setup.HomeFormation : Sim.Setup.AwayFormation;
+            int first = teamIdx * MatchSetup.PlayersPerTeam;
+            int sign = Sim.AttackSign(teamIdx == 0 ? SimTeam.Home : SimTeam.Away);
+
+            for (int slot = 0; slot < MatchSetup.PlayersPerTeam; slot++)
+            {
+                var aiSlot = TeamAIFormations.GetSlot(formation, slot);
+                var spot = RosterMatchBuilder.KickOffSpot(aiSlot, pitch, slot);
+                formSpots[slot] = spot;
+                Sim.State.Players[first + slot].Position = new SimVec3(spot.X * sign, 0f, spot.Z * sign);
+
+                if (starterAttributes != null && slot < starterAttributes.Length && starterAttributes[slot] != null)
+                {
+                    var attr = starterAttributes[slot].Clone();
+                    attr.IsGoalkeeper = slot == 0;
+                    targetArr[slot] = attr;
+                    int id = first + slot;
+                    string name = starterNames != null && slot < starterNames.Length ? starterNames[slot] : null;
+                    string pid = starterIds != null && slot < starterIds.Length ? starterIds[slot] : null;
+                    if (Options.PlayerIds != null && id < Options.PlayerIds.Length && pid != null)
+                        Options.PlayerIds[id] = pid;
+                    if (name != null)
+                        Stats.SetPlayerMetadata(id, name, pid);
+                }
+            }
+
+            if (benchNames != null && benchNames.Length > 0)
+            {
+                if (teamIdx == 0) { Options.HomeBenchNames = benchNames; Options.HomeBenchIds = benchIds; }
+                else { Options.AwayBenchNames = benchNames; Options.AwayBenchIds = benchIds; }
+            }
+
+            AI.SetFormation(teamIdx, formation);
+            AI.RefreshRatings();
+            return true;
         }
     }
 }

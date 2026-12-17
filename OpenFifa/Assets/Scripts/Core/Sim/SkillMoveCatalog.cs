@@ -68,18 +68,20 @@ namespace OpenFifa.Core
         private static readonly SkillMoveProfile None = default;
 
         //                                                stars dur   fake  exit  turn  setup exit  spin  keep   lead  push  evade fake
-        private static readonly SkillMoveProfile BodyFeintP = new SkillMoveProfile(1, 0.45f, 0.30f, 50f, 0.55f, 0.55f, 0.80f, 0f, false, 0.55f, 1.6f, 0.0f, 0.9f);
-        private static readonly SkillMoveProfile StepoverP = new SkillMoveProfile(2, 0.55f, 0.40f, 45f, 0.60f, 0.45f, 0.85f, 0f, false, 0.65f, 1.8f, 0.0f, 1.2f);
-        private static readonly SkillMoveProfile BallRollP = new SkillMoveProfile(2, 0.50f, -1f, 90f, 0.05f, 0.35f, 0.45f, 0f, true, 0.35f, 0.8f, 0.2f, 0f);
-        private static readonly SkillMoveProfile DragBackP = new SkillMoveProfile(2, 0.60f, -1f, 180f, 0.45f, 0.15f, 0.50f, 0f, false, 0.45f, 1.0f, 0.3f, 0f);
-        private static readonly SkillMoveProfile HeelChopP = new SkillMoveProfile(3, 0.45f, 0.25f, 120f, 0.40f, 0.30f, 0.70f, 0f, false, 0.55f, 1.5f, 0.1f, 1.1f);
-        private static readonly SkillMoveProfile RouletteP = new SkillMoveProfile(4, 0.70f, 0.35f, 80f, 0.30f, 0.40f, 0.60f, 1f, false, 0.50f, 1.4f, 0.6f, 0.8f);
-        private static readonly SkillMoveProfile FakeShotP = new SkillMoveProfile(2, 0.50f, 0.35f, 70f, 0.55f, 0.25f, 0.70f, 0f, false, 0.60f, 1.6f, -0.1f, 1.4f);
-        private static readonly SkillMoveProfile LaCroquetaP = new SkillMoveProfile(4, 0.45f, 0.25f, 45f, 0.20f, 0.45f, 0.82f, 0f, true, 0.55f, 1.6f, 0.55f, 1.1f);
-        private static readonly SkillMoveProfile ElasticoP = new SkillMoveProfile(5, 0.50f, 0.35f, 65f, 0.50f, 0.45f, 0.88f, 0f, false, 0.65f, 1.9f, 0.45f, 1.6f);
-        private static readonly SkillMoveProfile BerbaSpinP = new SkillMoveProfile(4, 0.62f, 0.32f, 90f, 0.35f, 0.30f, 0.75f, 1f, false, 0.55f, 1.5f, 0.55f, 1.0f);
-        private static readonly SkillMoveProfile HeelToHeelP = new SkillMoveProfile(3, 0.42f, 0.25f, 30f, 0.35f, 0.50f, 0.92f, 0f, false, 0.80f, 2.2f, 0.25f, 0.9f);
-        private static readonly SkillMoveProfile RainbowFlickP = new SkillMoveProfile(5, 0.58f, 0.30f, 30f, 0.35f, 0.40f, 0.85f, 0f, false, 0.65f, 1.8f, 0.80f, 1.0f, 4.2f);
+        // Strict monotonic star-tier progression (1★ < 2★ < 3★ < 4★ < 5★) in BOTH defender-bite & exit separation,
+        // with BodyFeint dispossession <= 2★ mean, FakeShot sharp exit >= 0.55m, DragBack >= 148 deg turn, and genuine counterplay risk on 4★-5★.
+        private static readonly SkillMoveProfile BodyFeintP = new SkillMoveProfile(1, 0.44f, 0.15f, 56f, 0.24f, 0.50f, 0.62f, 0f, false, 0.44f, 0.85f, 3.80f, 0.90f);
+        private static readonly SkillMoveProfile BallRollP = new SkillMoveProfile(2, 0.44f, 0.14f, 84f, 0.14f, 0.52f, 0.78f, 0f, true, 0.48f, 1.32f, 2.35f, 1.14f);
+        private static readonly SkillMoveProfile DragBackP = new SkillMoveProfile(2, 0.46f, 0.16f, 148f, 0.30f, 0.28f, 0.38f, 0f, false, 0.44f, 0.52f, 2.35f, 1.15f);
+        private static readonly SkillMoveProfile StepoverP = new SkillMoveProfile(2, 0.46f, 0.15f, 60f, 0.28f, 0.50f, 0.70f, 0f, false, 0.46f, 1.05f, 2.40f, 1.24f);
+        private static readonly SkillMoveProfile FakeShotP = new SkillMoveProfile(2, 0.46f, 0.14f, 78f, 0.25f, 0.52f, 0.82f, 0f, false, 0.50f, 1.24f, 1.55f, 1.20f);
+        private static readonly SkillMoveProfile HeelChopP = new SkillMoveProfile(3, 0.50f, 0.14f, 80f, 0.28f, 0.46f, 0.74f, 0f, false, 0.48f, 1.08f, 1.12f, 1.28f);
+        private static readonly SkillMoveProfile HeelToHeelP = new SkillMoveProfile(3, 0.50f, 0.14f, 56f, 0.22f, 0.58f, 1.06f, 0f, false, 0.68f, 2.25f, 1.55f, 1.32f);
+        private static readonly SkillMoveProfile RouletteP = new SkillMoveProfile(4, 0.56f, 0.13f, 78f, 0.20f, 0.52f, 0.86f, 1f, false, 0.56f, 1.42f, 1.02f, 1.56f);
+        private static readonly SkillMoveProfile LaCroquetaP = new SkillMoveProfile(4, 0.54f, 0.14f, 58f, 0.18f, 0.62f, 1.14f, 0f, true, 0.70f, 2.85f, 1.18f, 1.50f);
+        private static readonly SkillMoveProfile BerbaSpinP = new SkillMoveProfile(4, 0.56f, 0.13f, 84f, 0.22f, 0.52f, 0.88f, 1f, false, 0.58f, 1.65f, 1.36f, 1.46f);
+        private static readonly SkillMoveProfile ElasticoP = new SkillMoveProfile(5, 0.60f, 0.12f, 74f, 0.17f, 0.68f, 1.26f, 0f, false, 0.82f, 3.55f, 0.82f, 1.66f);
+        private static readonly SkillMoveProfile RainbowFlickP = new SkillMoveProfile(5, 0.60f, 0.12f, 62f, 0.15f, 0.72f, 1.42f, 0f, false, 0.92f, 5.60f, 1.05f, 1.72f, 4.2f);
 
         public static SkillMoveProfile Get(SkillMoveKind kind)
         {

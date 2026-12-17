@@ -422,13 +422,15 @@ namespace OpenFifa.Tests.Editor.Integration
             int sheetGk = away.Attributes[0].GkReflexes, homeGk = setup.Home[0].GkReflexes;
             var session = new SinglePlayerMatchSession(new SinglePlayerMatchOptions
             {
-                Level = TeamAIDifficultyLevel.Ultimate, Setup = setup, Seed = 5, HomeTactics = home.Tactics,
+                Level = TeamAIDifficultyLevel.Beginner, Setup = setup, Seed = 5, HomeTactics = home.Tactics,
                 AwayTactics = away.Tactics, PlayerNames = names, PlayerIds = ids,
             });
             var prof = session.Profile;
-            Assert.Greater(prof.OpponentOutfieldDelta, 0);
-            // Sim: the AI (away) outfielder is shifted, the user's side is not.
-            Assert.AreEqual(System.Math.Min(99, setupPace + prof.OpponentOutfieldDelta), session.Sim.AttributesOf(11 + 7).Pace);
+            Assert.AreEqual(0, prof.OpponentOutfieldDelta);
+            Assert.AreEqual(0, prof.OpponentKeeperReflexDelta);
+            Assert.AreEqual(0, prof.OpponentFinishingDelta);
+            // Sim: pure tactical scaling keeps exact roster attributes without mutating caller setup.
+            Assert.AreEqual(setupPace, session.Sim.AttributesOf(11 + 7).Pace);
             Assert.AreEqual(homePace, session.Sim.AttributesOf(7).Pace);
             // Everything a display reads keeps the real values.
             Assert.AreEqual(sheetPace, away.Attributes[7].Pace);

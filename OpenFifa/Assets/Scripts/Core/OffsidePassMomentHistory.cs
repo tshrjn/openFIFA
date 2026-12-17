@@ -10,8 +10,8 @@ namespace OpenFifa.Core
     /// </summary>
     public sealed class OffsidePassMomentHistory
     {
-        /// <summary>Ten seconds of 60 Hz ticks: longer than any pass in flight.</summary>
-        public const int DefaultCapacity = 600;
+        /// <summary>Twenty seconds of 60 Hz ticks: covers even the longest lobbed pass + slow-mo lead-in without ring overwrite.</summary>
+        public const int DefaultCapacity = 1200;
 
         private readonly int _capacity;
         private readonly int[] _tick;

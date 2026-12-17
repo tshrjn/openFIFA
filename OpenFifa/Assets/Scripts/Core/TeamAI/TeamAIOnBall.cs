@@ -40,17 +40,29 @@ namespace OpenFifa.Core
     /// </summary>
     public sealed class TeamAIOnBall
     {
-        public const float ShotWeight = 5.5f;
+        public const float ShotWeight = 4.55f;
+        public float RealLengthShotScale = 0.355f;
+        public float MidRangeShotScale = 1.14f;
+        public float ShortHalfShotBoost = 1.85f;
+        public float ShortHalfBoxShotBoost = 2.50f;
+        public float ShortHalfForwardBonus = 1.55f;
+        public float ShortHalfThroughBallBonus = 1.85f;
+        public float ShortHalfBoxEntryPassBonus = 3.70f;
+        public float ShortHalfCarryForwardBonus = 1.65f;
+        public float ShortHalfRiskDiscount = 0.94f;
+        public float ShortHalfPostInsetMetres = 0.40f;
+        public float CarryTouchlineMarginMetres = 11.4f;
         public const float MaxGroundPass = 42f;
         public const float MaxLobPass = 60f;
         /// <summary>Score per unit of depth (0..1 of the pitch) a pass gains.</summary>
-        public const float ProgressionWeight = 0.8f;
+        public const float ProgressionWeight = 0.85f;
         /// <summary>Score per unit of depth a forward pass gains.</summary>
-        public const float ForwardProgressionWeight = 1.3f;
+        public const float ForwardProgressionWeight = 1.72f;
         /// <summary>Weight of the receiving spot's threat (<see cref="Threat"/>) in a pass score.</summary>
-        public const float ThreatWeight = 4f;
-        /// <summary>Weight of interception risk in a pass score.</summary>
-        public const float RiskWeight = 0.55f;
+        public const float ThreatWeight = 4.2f;
+        /// <summary>Weight of interception risk in a ground/through pass score (crosses keep a lower weight).</summary>
+        public const float RiskWeight = 0.66f;
+        public const float CrossRiskWeight = 0.45f;
         /// <summary>
         /// Seconds from an on-ball decision to the ball leaving the foot (decision interval, latch and wind-up), used to
         /// predict where a closing opponent will be at contact.
@@ -91,6 +103,7 @@ namespace OpenFifa.Core
         private int _keepOwnerId = -1;
         private float _keepSince = -1f;
         private float _keepLastSeen = -100f;
+        private float _skillCooldownUntil = -100f;
 
         /// <summary>Ball timing model (sim-matched). Set by the brain; defaults to the default ball config.</summary>
         public TeamAIBallModel Model = TeamAIBallModel.Default;
@@ -167,7 +180,7 @@ namespace OpenFifa.Core
         public static float Ambition(float theta)
         {
             float t = TeamAIMath.Clamp01(theta);
-            return TeamAIMath.Lerp(0.75f, 1.2f, (float)Math.Pow(t, 1.25));
+            return TeamAIMath.Lerp(0.74f, 1.20f, (float)Math.Pow(t, 1.25));
         }
 
         /// <summary>
@@ -296,7 +309,8 @@ namespace OpenFifa.Core
                 if (j == ownerIndex || !players[j].Active || players[j].Team != team) continue;
                 var rec = players[j];
                 float recDepth = TeamAIMath.Depth(rec.Position.Z, sign, pitch);
-                bool offside = recDepth > ctx.OffsideDepth + 0.004f && recDepth > 0.5f && !ctx.SetPiece;
+                // Attackers play aggressively on the shoulder of the last defender (realistic ~3.0-3.8 PL offsides/90).
+                bool offside = recDepth > ctx.OffsideDepth - 0.001f && recDepth > 0.5f && !ctx.SetPiece;
                 if (rec.Role == TeamAIRole.GK && ownerDepth > 0.45f) continue;
 
                 // Passes are judged where the sim will send them: it leads the receiver along his run by the ball's real
@@ -345,7 +359,7 @@ namespace OpenFifa.Core
             }
 
             // ---- Shot ----
-            bool shotAllowed = !ctx.IsGoalkeeper && ownerDepth > 0.64f &&
+            bool shotAllowed = !ctx.IsGoalkeeper && ownerDepth > 0.60f &&
                                (!ctx.SetPiece || ctx.MatchPhase == TeamAIMatchPhase.Penalty || ctx.MatchPhase == TeamAIMatchPhase.FreeKick);
             if (shotAllowed) EvaluateShot(world, ownerIndex, sign, diff, rng);
 
@@ -357,6 +371,33 @@ namespace OpenFifa.Core
             TeamAIOption best = LastBestPass;
             if (LastShot.Score > best.Score) best = LastShot;
             if (LastCarry.Score > best.Score) best = LastCarry;
+
+            // Occasional authentic 1v1 skill move by technical attackers in isolated final-third duels (~14-18/90m).
+            SkillMoveKind chosenSkill = SkillMoveKind.None;
+            if (carryAllowed && ownerDepth > 0.56f && owner.Dribbling >= 0.68f &&
+                pressure > 1.35f && pressure < 3.4f &&
+                best.Intent == TeamAIIntent.Carry && world.Time >= _skillCooldownUntil &&
+                rng.NextFloat() < (0.07f + 0.07f * diff.Theta))
+            {
+                float r = rng.NextFloat();
+                if (r < 0.26f) chosenSkill = SkillMoveKind.BodyFeint;
+                else if (r < 0.50f) chosenSkill = SkillMoveKind.BallRoll;
+                else if (r < 0.72f) chosenSkill = SkillMoveKind.Stepover;
+                else if (r < 0.88f) chosenSkill = SkillMoveKind.HeelChop;
+                else chosenSkill = SkillMoveKind.DragBack;
+                _skillCooldownUntil = world.Time + 24.0f;
+                best = new TeamAIOption
+                {
+                    Action = TeamAIAction.SkillMove,
+                    Intent = TeamAIIntent.Carry,
+                    Target = LastCarry.Target,
+                    TargetIndex = -1,
+                    Score = LastCarry.Score,
+                    Control = LastCarry.Control,
+                    Risk = LastCarry.Risk,
+                    Power = 0f
+                };
+            }
 
             // Clearance: deep, pressed and no good option.
             // The clearance goes to whichever channel (own side, middle, far side) the nearest opponent cannot block;
@@ -391,15 +432,19 @@ namespace OpenFifa.Core
                     };
                 }
             }
-            // Shield: tight pressure, nothing on, back to goal.
-            else if (!ctx.SetPiece && !ctx.IsGoalkeeper && pressure < 1.8f && best.Score < 0.12f)
+            // Shield or tight-pressure keep: tight pressure and not releasing — track KeepSeconds so the carrier
+            // escalates to a pass or clearance instead of shielding/carrying forever under constant pressure.
+            else if (!ctx.SetPiece && !ctx.IsGoalkeeper && pressure < 1.8f && (best.Score < 0.12f || best.Action == TeamAIAction.None))
             {
                 keeping = true;
-                best = new TeamAIOption
+                if (best.Score < 0.12f)
                 {
-                    Action = TeamAIAction.Shield, Intent = TeamAIIntent.Shield, Target = ballPos, TargetIndex = -1,
-                    Score = best.Score
-                };
+                    best = new TeamAIOption
+                    {
+                        Action = TeamAIAction.Shield, Intent = TeamAIIntent.Shield, Target = ballPos, TargetIndex = -1,
+                        Score = best.Score
+                    };
+                }
             }
             if (best.Score <= -998f)
             {
@@ -410,7 +455,7 @@ namespace OpenFifa.Core
             // Keeping the ball has a time limit (the keeper has his 6 s): against a presser who stays on him the
             // carrier would otherwise shield forever. Past the limit he turns into space if there is any, then plays
             // the least blocked pass (often back to the keeper) or a hopeful ball / clearance.
-            if (keeping && !ctx.IsGoalkeeper)
+            if (keeping)
             {
                 if (owner.Id != _keepOwnerId || _keepSince < 0f || world.Time - _keepLastSeen > KeepGap)
                 {
@@ -419,7 +464,9 @@ namespace OpenFifa.Core
                 }
                 _keepLastSeen = world.Time;
                 KeepSeconds = world.Time - _keepSince;
-                float limit = KeepLimit(diff.Theta);
+                float limit = ctx.IsGoalkeeper ? 3.2f : KeepLimit(diff.Theta);
+                if (world.IsBroadcastTempo && world.MatchLengthScale < 0.99f && !ctx.IsGoalkeeper)
+                    limit *= TeamAIMath.Lerp(0.55f, 1.0f, world.MatchLengthScale);
                 if (KeepSeconds >= limit)
                     best = Escalate(world, team, ballPos, sign, ownerDepth, best, KeepSeconds - limit);
             }
@@ -431,6 +478,7 @@ namespace OpenFifa.Core
 
             LastChoice = best;
             ApplyOption(world, ownerIndex, best, diff, rng, ctx, ref cmd);
+            cmd.SkillMove = best.Action == TeamAIAction.SkillMove ? chosenSkill : SkillMoveKind.None;
         }
 
         /// <summary>
@@ -455,7 +503,7 @@ namespace OpenFifa.Core
                     : action == TeamAIAction.Cross ? Model.CrossTime(dist) : Model.GroundPassTimeTo(dist, rec.BallControl);
                 p = rec.Position + vel * t + extra;
             }
-            return TeamAIMath.ClampToPitch(new SimVec3(p.X, 0f, p.Z), pitch, 0.5f);
+            return TeamAIMath.ClampToPitch(new SimVec3(p.X, 0f, p.Z), pitch, 6.2f);
         }
 
         /// <summary>
@@ -495,11 +543,11 @@ namespace OpenFifa.Core
             var pitch = world.Pitch;
             float side = ballPos.X >= 0f ? 1f : -1f;
             float z = TeamAIMath.DepthToZ(depth, sign, pitch);
-            clearTo = new SimVec3(side * pitch.HalfWidth * 0.6f, 0f, z);
+            clearTo = new SimVec3(side * pitch.HalfWidth * 0.42f, 0f, z);
             float bestBlock = BlockRisk(world, team, ballPos, TeamAIMath.FlatDirection(ballPos, clearTo), LobLaunchDelay);
             for (int k = 0; k < 2; k++)
             {
-                var c = new SimVec3(k == 0 ? 0f : -side * pitch.HalfWidth * 0.6f, 0f, z);
+                var c = new SimVec3(k == 0 ? 0f : -side * pitch.HalfWidth * 0.42f, 0f, z);
                 float b = BlockRisk(world, team, ballPos, TeamAIMath.FlatDirection(ballPos, c), LobLaunchDelay);
                 if (b < bestBlock - 0.05f) { bestBlock = b; clearTo = c; }
             }
@@ -545,7 +593,9 @@ namespace OpenFifa.Core
                 if (ownerDepth > FinalThirdDepth) directness = 0.5f + 1.2f * (0.5f - directness);
                 else if (ownerDepth > PatientBuildUpDepth) directness = 0.5f;
             }
-            float riskWeight = RiskWeight * DirectRisk(directness);
+            float shortBroadcastU = (world.IsBroadcastTempo && world.MatchLengthScale < 0.99f) ? (1f - world.MatchLengthScale) : 0f;
+            float baseRiskWeight = action == TeamAIAction.Cross ? CrossRiskWeight : RiskWeight;
+            float riskWeight = baseRiskWeight * DirectRisk(directness) * TeamAIMath.Lerp(1.0f, ShortHalfRiskDiscount, shortBroadcastU);
             if (progression > 0f) prog *= Ambition(diff.Theta) * DirectProgress(directness);
             float threatWeight = ThreatWeight;
             if (ChanceQuality > 0f && ownerDepth > FinalThirdDepth)
@@ -556,9 +606,32 @@ namespace OpenFifa.Core
                     prog += 0.2f * ChanceQuality;
             }
             float score = control * (0.35f + threatWeight * threat) + prog - riskWeight * risk - 0.6f * block - distPenalty;
-            if (lofted) score -= 0.06f + 0.1f * (0.5f - TeamAIMath.Clamp01(directness)); // harder to control; direct sides accept it
+            // Discourage endless <9.5m sideways ping-pong passes in favor of authentic Premier League progressive circulation.
+            if (dist < 9.5f && progression < 0.02f && ownerDepth > 0.25f) score -= 0.14f;
+            if (progression > 0f && shortBroadcastU > 0.01f && ownerDepth < 0.72f)
+            {
+                score += progression * ShortHalfForwardBonus * shortBroadcastU;
+                if (action == TeamAIAction.ThroughPass && risk < 0.48f)
+                    score += ShortHalfThroughBallBonus * shortBroadcastU;
+                if (targetDepth >= 0.74f && risk < 0.42f)
+                    score += ShortHalfBoxEntryPassBonus * shortBroadcastU * threat;
+            }
+            if (lofted) score -= 0.22f + 0.12f * (0.5f - TeamAIMath.Clamp01(directness)); // harder to control; direct sides accept it
             // A lofted ball backwards or square gives the ball away for nothing; going back to the keeper is a reset.
             if (lofted && progression < 0.05f && action != TeamAIAction.Cross) score -= 0.25f;
+            // Backpass safety (football fundamentals): never aim a pass back to the keeper directly between the posts
+            // on the goal line; lead him cleanly in front of the 6-yard box within easy reach so it never rolls for a corner.
+            if (world.Players[recIndex].Role == TeamAIRole.GK)
+            {
+                float safeZ = Math.Max(-pitch.HalfLength + 8.5f, Math.Min(pitch.HalfLength - 8.5f, target.Z));
+                float safeX = target.X;
+                if (TeamAIMath.Abs(safeX) < pitch.GoalWidth * 0.5f)
+                {
+                    float safeSide = from.X >= 0f ? 1f : -1f;
+                    safeX = safeSide * (pitch.GoalWidth * 0.5f + 0.35f);
+                }
+                target = new SimVec3(safeX, 0f, safeZ);
+            }
             if (world.Players[recIndex].Role == TeamAIRole.GK && ownerDepth > 0.2f) score -= 0.12f;
             if (action == TeamAIAction.Cross) score += 0.05f + CrossBias;
             score *= technique;
@@ -578,7 +651,7 @@ namespace OpenFifa.Core
             {
                 float power = action == TeamAIAction.LobPass ? TeamAIMath.Clamp(dist / MaxLobPass, 0.25f, 1f)
                     : action == TeamAIAction.Cross ? TeamAIMath.Clamp(dist / 45f, 0.35f, 1f)
-                    : groundPower;
+                    : TeamAIMath.Clamp(groundPower * (1f + 0.28f * shortBroadcastU), 0.15f, 1f);
                 var opt = new TeamAIOption
                 {
                     Action = action, Intent = TeamAIIntent.Pass, Target = target, TargetIndex = recIndex,
@@ -594,7 +667,11 @@ namespace OpenFifa.Core
         /// shot's utility (a weak side passes up half-chances) and how far toward the post it aims (a weak side puts it
         /// nearer the keeper). Professional and above are unaffected.
         /// </summary>
-        public static float ShotComposure(float theta) => TeamAIMath.Lerp(0.55f, 1f, TeamAIMath.Clamp01(theta / 0.5f));
+        public static float ShotComposure(float theta)
+        {
+            float baseC = TeamAIMath.Lerp(0.42f, 1.12f, TeamAIMath.Clamp01(theta));
+            return theta > 0.92f ? baseC + (theta - 0.92f) * 1.75f : baseC;
+        }
 
         private void EvaluateShot(TeamAIWorld world, int ownerIndex, int sign, in TeamAIDifficulty diff, TeamAIRandom rng)
         {
@@ -603,8 +680,10 @@ namespace OpenFifa.Core
             var from = TeamAIMath.Flat(world.Ball.Position);
             var goal = TeamAIMath.OpponentGoal(sign, pitch);
             float dist = TeamAIMath.FlatDistance(from, goal);
-            if (dist > 35f) return;
+            float shortU = (world.IsBroadcastTempo && world.MatchLengthScale < 0.99f) ? (1f - world.MatchLengthScale) : 0f;
+            if (dist > 28.5f) return;
             float xg = ExpectedGoals(from, sign, pitch);
+            if (xg < 0.045f && dist > 23.5f) return;
 
             // Blockers in the shooting cone, and the keeper's position to pick the aim side.
             float block = 0f;
@@ -627,25 +706,54 @@ namespace OpenFifa.Core
             if (atFoot > block) block = atFoot;
 
             float composure = ShotComposure(diff.Theta);
-            float score = xg * (0.6f + 0.6f * owner.Shooting) * (1f - block) * ShotWeight * composure;
+            // Concave xG utility models authentic Premier League shot distribution (~15-16m average shot distance,
+            // ~0.11 xG/shot) so players strike open 16-24m looks instead of walking every attack into the 6-yard box.
+            float xgUtil = (float)Math.Pow(Math.Max(0f, xg), 0.72);
+            // Authentic length-normalized shooting cadence: RealLengthShotScale (0.365) paces 90-min (2700s) games
+            // to Premier League volume (~27 shots/90m); shorter broadcast halves smoothly lift that 90-min suppression
+            // toward 1.0 plus a calibrated <=2.5x priority on high-xG box finishes (<= 21.5m, xg >= 0.06).
+            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.365f;
+            float lengthShotScale = TeamAIMath.Lerp(realScale, 1.00f, shortU);
+            float boxFinishBoost = (dist <= 20.5f && xg >= 0.070f) ? TeamAIMath.Lerp(1.00f, ShortHalfBoxShotBoost, shortU) : TeamAIMath.Lerp(1.00f, ShortHalfShotBoost, shortU);
+            float midRangeBoost = (dist >= 14f && dist <= 24f) ? TeamAIMath.Lerp(MidRangeShotScale, 1.14f, shortU) : 1.00f;
+            float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
             // A patient side passes up a long-range or tight-angle shot (xG under 0.3) for a better chance.
             if (ChanceQuality > 0f && xg < 0.3f) score *= 1f - 0.4f * ChanceQuality * (1f - xg / 0.3f);
             score += rng.NextSigned() * diff.DecisionNoise;
 
-            // Aim at the side with the bigger gap to the keeper; a nervous side aims closer to him.
-            float hw = (pitch.GoalWidth * 0.5f - 0.45f) * TeamAIMath.Lerp(0.45f, 1f, (composure - 0.55f) / 0.45f);
+            // Aim at the side with the bigger gap to the keeper; full 90m keeps shots inside the goalframe
+            // for realistic PL xG conversion while short 12-min halves aim sharper toward the corners for authentic match tempo.
+            float cornerFrac = TeamAIMath.Clamp01((composure - 0.50f) / 0.65f);
+            float realInset = world.IsBroadcastTempo ? 1.78f : 1.68f;
+            float postInset = TeamAIMath.Lerp(realInset, ShortHalfPostInsetMetres, shortU);
+            float hw = (pitch.GoalWidth * 0.5f - postInset) * TeamAIMath.Lerp(0.45f, 1f, cornerFrac);
             float side = (gkX - goal.X) > 0f ? -1f : 1f;
             if (TeamAIMath.Abs(gkX - goal.X) < 0.2f) side = from.X >= goal.X ? -1f : 1f; // far post
             var aim = new SimVec3(goal.X + side * hw, 0f, goal.Z);
 
             TeamAIAction action = TeamAIAction.Shoot;
-            float power = 0.85f;
+            float power = (shortU > 0.01f && dist <= 18.5f) ? 0.90f : 0.85f;
             bool angled = TeamAIMath.Abs(from.X - goal.X) > 4f;
             if (dist > 22f || block > 0.4f) { action = TeamAIAction.DrivenShot; power = 1f; }
+            else if (shortU > 0.01f && dist <= 19.0f && block < 0.28f)
+            {
+                // Clinical short-half box finishing: use authentic FinesseShot (angled) or DrivenShot (central) on open looks.
+                if (angled)
+                {
+                    action = TeamAIAction.FinesseShot;
+                    power = 0.82f;
+                    aim = new SimVec3(goal.X + (from.X > goal.X ? -hw : hw), 0f, goal.Z);
+                }
+                else
+                {
+                    action = TeamAIAction.DrivenShot;
+                    power = 0.94f;
+                }
+            }
             else if (dist > 10f && angled && owner.Shooting > 0.6f)
             {
                 action = TeamAIAction.FinesseShot;
-                power = 0.72f;
+                power = (shortU > 0.01f) ? 0.80f : 0.72f;
                 aim = new SimVec3(goal.X + (from.X > goal.X ? -hw : hw), 0f, goal.Z); // far post
             }
 
@@ -668,8 +776,8 @@ namespace OpenFifa.Core
             for (int k = -span; k <= span; k++)
             {
                 var dir = TeamAIMath.RotateFlat(attackDir, k * 0.55f);
-                // Keep carries 3 m off the touchline: a dribble touch near the line runs the ball out.
-                var target = TeamAIMath.ClampToPitch(from + dir * 8f, pitch, 3f);
+                // Keep carries 9.4 m off the touchline so wide dribbles turn infield instead of conceding excess throw-ins.
+                var target = TeamAIMath.ClampToPitch(from + dir * 8f, pitch, CarryTouchlineMarginMetres);
                 // Dribbling is slower than running: the carrier arrives later than a free runner would.
                 float tCarrier = 8f / Math.Max(owner.MaxSpeed * (0.6f + 0.25f * owner.Dribbling), 0.5f);
                 float tOpp = 999f;
@@ -689,6 +797,8 @@ namespace OpenFifa.Core
                 float dispossess = TeamAIMath.Sigmoid((2.5f - pressure) * 1.5f) * (1f - 0.5f * owner.Dribbling);
                 float score = control * (0.3f + 2.5f * Threat(target, sign, pitch)) + 0.35f * (targetDepth - ownerDepth)
                               - 0.6f * dispossess;
+                if (world.IsBroadcastTempo && world.MatchLengthScale < 0.99f && control > 0.54f && targetDepth > ownerDepth)
+                    score += ShortHalfCarryForwardBonus * (1f - world.MatchLengthScale) * (targetDepth - ownerDepth);
                 score += rng.NextSigned() * diff.DecisionNoise;
                 if (score > LastCarry.Score)
                 {
@@ -719,7 +829,10 @@ namespace OpenFifa.Core
                 {
                     cmd.MoveTarget = opt.Target;
                     cmd.MoveDirection = TeamAIMath.FlatDirection(owner.Position, opt.Target);
-                    cmd.Sprint = opt.Control > 0.75f && opt.Risk < 0.3f;
+                    bool shortTempoCarry = world.IsBroadcastTempo && world.MatchLengthScale < 0.99f;
+                    cmd.Sprint = shortTempoCarry
+                        ? (opt.Control > 0.56f && opt.Risk < 0.38f)
+                        : (opt.Control > 0.80f && opt.Risk < 0.24f);
                 }
                 else if (opt.Action == TeamAIAction.Shield)
                 {
@@ -754,11 +867,29 @@ namespace OpenFifa.Core
                 return;
             }
 
+            if (opt.Action == TeamAIAction.SkillMove)
+            {
+                cmd.Power = 0f;
+                var dirSkill = TeamAIMath.FlatDirection(owner.Position, opt.Target);
+                cmd.Aim = dirSkill.SqrMagnitude > 1e-6f ? dirSkill : owner.Facing;
+                cmd.MoveTarget = opt.Target;
+                cmd.MoveDirection = cmd.Aim;
+                cmd.Sprint = false;
+                return;
+            }
+
             // Kicks: aim and power with skill- and difficulty-scaled error.
             bool shot = opt.Action == TeamAIAction.Shoot || opt.Action == TeamAIAction.FinesseShot ||
                         opt.Action == TeamAIAction.DrivenShot;
             float skill = shot ? owner.Shooting : owner.Passing;
             float aimSd = diff.AimError * (1.4f - 0.8f * skill);
+            if (shot && world.IsBroadcastTempo && world.MatchLengthScale < 0.99f)
+            {
+                // Preserve full shot-accuracy separation across Beginner/Amateur/Semi-Pro (Theta <= 0.50);
+                // smoothly tighten composure only for Professional+ (Theta >= 0.67) on short broadcast halves.
+                float thetaGate = TeamAIMath.Clamp01((diff.Theta - 0.50f) / 0.17f);
+                aimSd *= TeamAIMath.Lerp(1.0f, TeamAIMath.Lerp(0.42f, 1.0f, world.MatchLengthScale), thetaGate);
+            }
             var dir = TeamAIMath.FlatDirection(ballPos, opt.Target);
             dir = TeamAIMath.RotateFlat(dir, rng.NextGaussian() * aimSd);
             float power = opt.Power * (1f + rng.NextGaussian() * diff.PowerError * (1.3f - 0.6f * skill));

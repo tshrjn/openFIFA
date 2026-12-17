@@ -28,7 +28,17 @@ namespace OpenFifa.Core
         private readonly string[] _names;
         private readonly string[] _ids;
         private readonly string[] _teamNames;
-        private readonly List<CommentaryEvent> _out = new List<CommentaryEvent>(4);
+        private readonly List<CommentaryEvent> _out = new List<CommentaryEvent>(32);
+        private const int PoolSize = 64;
+        private readonly CommentaryEvent[] _pool = CreatePool();
+        private int _poolCursor;
+
+        private static CommentaryEvent[] CreatePool()
+        {
+            var a = new CommentaryEvent[PoolSize];
+            for (int i = 0; i < PoolSize; i++) a[i] = new CommentaryEvent();
+            return a;
+        }
 
         private int _passCount;
         private SimTeam _passTeam = SimTeam.None;
@@ -211,7 +221,9 @@ namespace OpenFifa.Core
                     case MatchEventType.Tackle:
                         if (e.Detail == 1)
                         {
-                            Add(CommentaryEventType.Tackle, e, now, e.PlayerId);
+                            // Only call commentary on high-impact slide tackles or penalty-box challenges (routine midfield standing tackles shouldn't duck crowd bed).
+                            if (e.Action == IntentAction.SlideTackle || SimMath.Abs(e.Position.Z) > _sim.Config.Pitch.HalfLength - 22f)
+                                Add(CommentaryEventType.Tackle, e, now, e.PlayerId);
                             _tackleWinner = e.PlayerId;
                             _tackleTick = e.Tick;
                         }
@@ -326,64 +338,72 @@ namespace OpenFifa.Core
             return CommentaryEventType.OnTheBall;
         }
 
-        /// <summary>Creates a <see cref="CommentaryEventType.TacticShift"/> event for runtime tactical adjustments.</summary>
+        /// <summary>Creates a <see cref="CommentaryEventType.TacticShift"/> event from the pre-allocated pool (zero-alloc).</summary>
         public CommentaryEvent EmitTacticShift(SimTeam team, double now, string playerName = null)
         {
             var s = _sim.State;
             int t = team == SimTeam.Away ? 1 : 0;
-            return new CommentaryEvent
-            {
-                Type = CommentaryEventType.TacticShift,
-                Time = now,
-                Minute = Minute(_sim),
-                Team = t,
-                TeamName = _teamNames[t],
-                PlayerName = playerName,
-                HomeScore = s.HomeScore,
-                AwayScore = s.AwayScore,
-            };
+            var c = _pool[_poolCursor];
+            _poolCursor = (_poolCursor + 1) & (PoolSize - 1);
+            c.Type = CommentaryEventType.TacticShift;
+            c.Time = now;
+            c.Minute = Minute(_sim);
+            c.Team = t;
+            c.TeamName = _teamNames[t];
+            c.PlayerId = null;
+            c.PlayerName = playerName;
+            c.SecondaryPlayerId = null;
+            c.SecondaryPlayerName = null;
+            c.HomeScore = s.HomeScore;
+            c.AwayScore = s.AwayScore;
+            c.ShotQuality = 0f;
+            return c;
         }
 
-        /// <summary>Creates a <see cref="CommentaryEventType.PreMatchIntro"/> event before kick-off.</summary>
+        /// <summary>Creates a <see cref="CommentaryEventType.PreMatchIntro"/> event from the pre-allocated pool (zero-alloc).</summary>
         public CommentaryEvent EmitPreMatchIntro(double now, SimTeam team = SimTeam.Home)
         {
             var s = _sim.State;
             int t = team == SimTeam.Away ? 1 : 0;
-            return new CommentaryEvent
-            {
-                Type = CommentaryEventType.PreMatchIntro,
-                Time = now,
-                Minute = 0,
-                Team = t,
-                TeamName = _teamNames[t],
-                HomeScore = s.HomeScore,
-                AwayScore = s.AwayScore,
-            };
+            var c = _pool[_poolCursor];
+            _poolCursor = (_poolCursor + 1) & (PoolSize - 1);
+            c.Type = CommentaryEventType.PreMatchIntro;
+            c.Time = now;
+            c.Minute = 0;
+            c.Team = t;
+            c.TeamName = _teamNames[t];
+            c.PlayerId = null;
+            c.PlayerName = null;
+            c.SecondaryPlayerId = null;
+            c.SecondaryPlayerName = null;
+            c.HomeScore = s.HomeScore;
+            c.AwayScore = s.AwayScore;
+            c.ShotQuality = 0f;
+            return c;
         }
 
         private CommentaryEvent Add(CommentaryEventType type, in MatchEvent e, double now, int player, int other = -1)
         {
             var s = _sim.State;
-            var c = new CommentaryEvent
-            {
-                Type = type,
-                Time = now,
-                Minute = Minute(_sim, e),
-                Team = e.Team == SimTeam.Away ? 1 : 0,
-                TeamName = _teamNames[e.Team == SimTeam.Away ? 1 : 0],
-                HomeScore = s.HomeScore,
-                AwayScore = s.AwayScore,
-            };
-            if (player >= 0 && player < MatchSimState.PlayerCount)
-            {
-                c.PlayerId = _ids[player];
-                c.PlayerName = _names[player];
-            }
-            if (other >= 0 && other < MatchSimState.PlayerCount)
-            {
-                c.SecondaryPlayerId = _ids[other];
-                c.SecondaryPlayerName = _names[other];
-            }
+            var c = _pool[_poolCursor];
+            _poolCursor = (_poolCursor + 1) & (PoolSize - 1);
+            c.Type = type;
+            c.Time = now;
+            c.Minute = Minute(_sim, e);
+            c.Team = e.Team == SimTeam.Away ? 1 : 0;
+            c.TeamName = _teamNames[c.Team];
+            c.HomeScore = s.HomeScore;
+            c.AwayScore = s.AwayScore;
+            c.PlayerId = player >= 0 && player < MatchSimState.PlayerCount ? _ids[player] : null;
+            c.PlayerName = player >= 0 && player < MatchSimState.PlayerCount ? _names[player] : null;
+            c.SecondaryPlayerId = other >= 0 && other < MatchSimState.PlayerCount ? _ids[other] : null;
+            c.SecondaryPlayerName = other >= 0 && other < MatchSimState.PlayerCount ? _names[other] : null;
+            c.ShotQuality = 0f;
+            c.DistanceMetres = 0f;
+            c.Situation = GoalSituation.OpenPlay;
+            c.PassCount = 0;
+            c.PlayerGoals = 0;
+            c.CrowdIntensity = -1f;
             _out.Add(c);
             return c;
         }

@@ -46,9 +46,14 @@ namespace OpenFifa.Core
         {
             var opp = profile.OpponentDifficulty;
             var mate = profile.TeammateDifficulty;
-            return humanTeam == 0
+            var dir = humanTeam == 0
                 ? new TeamAIDirector(pitch, home, away, mate, opp, seed)
                 : new TeamAIDirector(pitch, home, away, opp, mate, seed);
+            // Higher tactical tiers scan the pitch more frequently (zero stat buffs — pure decision cadence).
+            if (opp.Theta >= 0.95f) dir.DecisionInterval = 0.033f;
+            else if (opp.Theta >= 0.86f) dir.DecisionInterval = 0.050f;
+            else if (opp.Theta >= 0.80f) dir.DecisionInterval = 0.067f;
+            return dir;
         }
 
         /// <summary>Advance by dt. Returns true when a decision tick ran and Commands were refreshed.</summary>

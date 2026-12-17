@@ -19,6 +19,7 @@ namespace OpenFifa.Core
 
         private readonly List<ControlPlayerInfo> _candidates = new List<ControlPlayerInfo>(11);
         private readonly List<ControlPlayerInfo> _teammates = new List<ControlPlayerInfo>(11);
+        private readonly List<ControlPlayerInfo> _opponents = new List<ControlPlayerInfo>(11);
         private float _lastManualSwitch = -100f;
 
         public HumanPlayerSelector(SimTeam team, int initialId)
@@ -29,6 +30,9 @@ namespace OpenFifa.Core
 
         /// <summary>Teammates of the controlled player (all 11, outfield and keeper), for aim assist. Refreshed by <see cref="Update"/>.</summary>
         public IReadOnlyList<ControlPlayerInfo> Teammates => _teammates;
+
+        /// <summary>Active opponents on the pitch, for lane-occlusion aware pass aim assist. Refreshed by <see cref="Update"/>.</summary>
+        public IReadOnlyList<ControlPlayerInfo> Opponents => _opponents;
 
         private long _blocked;
 
@@ -156,6 +160,7 @@ namespace OpenFifa.Core
         {
             _candidates.Clear();
             _teammates.Clear();
+            _opponents.Clear();
             int first = MatchSim.FirstId(Team);
             var cfg = sim.Config;
             for (int id = first; id < first + MatchSetup.PlayersPerTeam; id++)
@@ -163,9 +168,19 @@ namespace OpenFifa.Core
                 ref readonly var p = ref sim.State.Players[id];
                 if (p.SentOff) continue;
                 var info = new ControlPlayerInfo(id, p.Position,
-                    PlayerKinematics.SprintSpeed(sim.AttributesOf(id), cfg.Kinematics, p.Stamina));
+                    PlayerKinematics.SprintSpeed(sim.AttributesOf(id), cfg.Kinematics, p.Stamina),
+                    p.Velocity);
                 _teammates.Add(info);
                 if (id != MatchSim.KeeperId(Team) && (_blocked & (1L << id)) == 0) _candidates.Add(info);
+            }
+            int oppFirst = MatchSim.FirstId(MatchSim.Opponent(Team));
+            for (int id = oppFirst; id < oppFirst + MatchSetup.PlayersPerTeam; id++)
+            {
+                ref readonly var p = ref sim.State.Players[id];
+                if (p.SentOff) continue;
+                _opponents.Add(new ControlPlayerInfo(id, p.Position,
+                    PlayerKinematics.SprintSpeed(sim.AttributesOf(id), cfg.Kinematics, p.Stamina),
+                    p.Velocity));
             }
         }
 

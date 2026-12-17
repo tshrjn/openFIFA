@@ -110,8 +110,8 @@ namespace OpenFifa.Core
         private readonly TeamMatchStats[] _teams = new TeamMatchStats[2];
         private readonly PlayerMatchStats[] _players = new PlayerMatchStats[MatchSimState.PlayerCount];
         private readonly List<PlayerMatchStats> _substitutedOff = new List<PlayerMatchStats>(16);
-        private readonly List<MatchGoalRecord> _goalTimeline = new List<MatchGoalRecord>(16);
-        private readonly List<MatchCardRecord> _cardTimeline = new List<MatchCardRecord>(16);
+        private readonly List<MatchGoalRecord> _goalTimeline = new List<MatchGoalRecord>(64);
+        private readonly List<MatchCardRecord> _cardTimeline = new List<MatchCardRecord>(64);
 
         private readonly float[][] _heatmapRaw = { new float[HeatmapSize], new float[HeatmapSize] };
         private readonly float[][] _heatmapNorm = { new float[HeatmapSize], new float[HeatmapSize] };
@@ -694,6 +694,12 @@ namespace OpenFifa.Core
                     if (!validPlayer || (e.PlayerId != 0 && e.PlayerId != MatchSetup.PlayersPerTeam))
                     {
                         _shotPending[0] = _shotPending[1] = false;
+                        if (e.Type == MatchEventType.PossessionChange)
+                        {
+                            _lastShotXG[0] = _lastShotXG[1] = 0f;
+                            _lastShotSpeed[0] = _lastShotSpeed[1] = 0f;
+                            _lastShooterId[0] = _lastShooterId[1] = -1;
+                        }
                     }
                     break;
 

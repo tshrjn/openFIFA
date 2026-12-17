@@ -72,15 +72,18 @@ namespace OpenFifa.Core
         /// <summary>_actions[i] is an unconfirmed prediction.</summary>
         private readonly bool[] _predicted = new bool[MatchSimState.PlayerCount];
         private readonly bool[] _refreshed = new bool[MatchSimState.PlayerCount];
-        private SimVec3[] _path = new SimVec3[1];
-        private SimVec3[] _pathVel = new SimVec3[1];
+        private SimVec3[] _path = new SimVec3[1024];
+        private SimVec3[] _pathVel = new SimVec3[1024];
         /// <summary>Full ball state at each path tick, so the next tick can tell whether the sim followed the prediction.</summary>
-        private SimBall[] _pathBall = new SimBall[1];
+        private SimBall[] _pathBall = new SimBall[1024];
         /// <summary>Tick the cached path was built on (-1 = none) and the sim it belongs to.</summary>
         private int _pathTick = -1;
         private int _pathSteps;
         private MatchSim _pathSim;
         private int _nextId = 1;
+        private static readonly float SkillMoveContactLead = ActionClipLibrary.Default(AnimActionKind.SkillMove).ContactTime;
+        private readonly int[] _celebIds = new int[4];
+        private readonly float[] _celebDist2 = new float[4];
 
         /// <summary>Monotonic sim time of the last update (s).</summary>
         public float SimTime { get; private set; }
@@ -143,7 +146,9 @@ namespace OpenFifa.Core
                     case MatchEventType.Save:
                         if (e.PlayerId >= 0)
                         {
-                            AnimActionKind saveKind = e.Detail == 1
+                            // Always trigger a diving animation when pure horizontal reach exceeds standing reach (even on diving catches).
+                            bool wideDive = e.Value > sim.Config.Actions.GkStandingReach;
+                            AnimActionKind saveKind = (!wideDive && e.Detail == 1)
                                 ? AnimActionKind.GkCatch
                                 : (e.Position.Y >= 1.10f ? AnimActionKind.GkDiveHigh : AnimActionKind.GkDiveLow);
                             Resolve(sim, e.PlayerId, saveKind, false, e.Tick, e.Position,
@@ -263,7 +268,7 @@ namespace OpenFifa.Core
         {
             var s = sim.State;
             ref readonly var p = ref s.Players[id];
-            float contactLead = ActionClipLibrary.Default(AnimActionKind.SkillMove).ContactTime;
+            float contactLead = SkillMoveContactLead;
             int contactTick = s.Tick + sim.Config.SecondsToTicks(contactLead);
             float relYaw = SimMath.DeltaAngle(p.SkillEntryYaw, p.SkillExitYaw);
             ActionSide side = System.Math.Abs(relYaw) > 1e-3f
@@ -303,8 +308,9 @@ namespace OpenFifa.Core
             SimVec3 anchor = scorerId >= 0 ? s.Players[scorerId].Position : s.Ball.Position;
             int first = MatchSim.FirstId(scoringTeam);
             const int maxMates = 4;
-            int[] bestIds = { -1, -1, -1, -1 };
-            float[] bestDist2 = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+            int[] bestIds = _celebIds;
+            float[] bestDist2 = _celebDist2;
+            for (int slot = 0; slot < maxMates; slot++) { bestIds[slot] = -1; bestDist2[slot] = float.MaxValue; }
             for (int i = first; i < first + MatchSetup.PlayersPerTeam; i++)
             {
                 if (i == scorerId || s.Players[i].SentOff) continue;

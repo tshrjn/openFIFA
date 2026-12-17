@@ -47,31 +47,32 @@ namespace OpenFifa.Core
             return u < 0f ? 0f : (u > 1f ? 1f : u);
         }
 
-        /// <summary>Multiplier on kick error sigma: Green -40%, Yellow neutral, Red +85%.</summary>
+        /// <summary>Multiplier on kick error sigma: Green -86%, Yellow -50%, None neutral, Red +95%.</summary>
         public static float ErrorScale(TimedFinishGrade grade)
         {
             switch (grade)
             {
-                case TimedFinishGrade.Green: return 0.60f;
-                case TimedFinishGrade.Red: return 1.85f;
+                case TimedFinishGrade.Green: return 0.14f;
+                case TimedFinishGrade.Yellow: return 0.50f;
+                case TimedFinishGrade.Red: return 1.95f;
                 default: return 1.00f;
             }
         }
 
-        /// <summary>Multiplier on shot pace: Green +10%, Yellow +2%, Red -18%.</summary>
+        /// <summary>Multiplier on shot pace: Green +36%, Yellow +16%, Red -22%.</summary>
         public static float PaceScale(TimedFinishGrade grade)
         {
             switch (grade)
             {
-                case TimedFinishGrade.Green: return 1.10f;
-                case TimedFinishGrade.Yellow: return 1.02f;
-                case TimedFinishGrade.Red: return 0.82f;
+                case TimedFinishGrade.Green: return 1.36f;
+                case TimedFinishGrade.Yellow: return 1.16f;
+                case TimedFinishGrade.Red: return 0.78f;
                 default: return 1.00f;
             }
         }
 
-        /// <summary>Multiplier on shot spin: Green +15%.</summary>
+        /// <summary>Multiplier on shot spin: Green +35% dipping topspin keeps high-velocity strikes under the crossbar.</summary>
         public static float SpinScale(TimedFinishGrade grade) =>
-            grade == TimedFinishGrade.Green ? 1.15f : 1.00f;
+            grade == TimedFinishGrade.Green ? 1.35f : (grade == TimedFinishGrade.Yellow ? 1.12f : 1.00f);
     }
 }

@@ -76,6 +76,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
         [Tooltip("Ball height on screen as a fraction from the top.")] public float BallFromTop = BroadcastFraming.BallScreenFromTop;
         /// <summary>Set each frame by the match: +1/-1 = the team in possession attacks +Z/-Z, 0 = loose ball (keeps the last lead).</summary>
         public int AttackDirection { get; set; }
+        /// <summary>Live sim player array / owner / team fed from SinglePlayerMatchController for passing-lane framing bias.</summary>
+        public SimPlayer[] PassingLanePlayers { get; set; }
+        public int PassingLaneOwner { get; set; } = -1;
+        public SimTeam PassingLaneTeam { get; set; } = SimTeam.None;
         /// <summary>Set each frame by the match: a shot is live (drives the zoom-in near goal).</summary>
         public bool ShotLive { get; set; }
         /// <summary>Set each frame by the match: +1/-1 = dead-ball pause after a goal in the +Z/-Z goal, 0 = otherwise.</summary>
@@ -86,8 +90,21 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public bool GoalCameraActive => _goalCam.Active;
         /// <summary>Fired when the goal camera cuts in (true) and back (false).</summary>
         public event System.Action<bool> GoalCameraChanged;
-        /// <summary>Additive micro-impulse applied by <see cref="MatchVfxController"/> on woodwork hits, goals, and power shots.</summary>
-        public Vector3 CameraImpulseOffset { get; set; }
+        /// <summary>Dedicated behind-the-taker penalty kick camera override (non-serialized C# properties).</summary>
+        public bool PenaltyCameraActive { get; set; }
+        public Vector3 PenaltySpot { get; set; }
+        public int PenaltyAttackSign { get; set; } = 1;
+        /// <summary>Dedicated behind-the-thrower touchline camera override framing overhead hold &amp; nearby receivers.</summary>
+        public bool ThrowInCameraActive { get; set; }
+        public Vector3 ThrowInSpot { get; set; }
+        /// <summary>Dedicated behind-the-ball attacking direct free kick camera framing taker, 9.15 m wall, and goal.</summary>
+        public bool FreeKickCameraActive { get; set; }
+        public Vector3 FreeKickSpot { get; set; }
+        public int FreeKickAttackSign { get; set; } = 1;
+        /// <summary>Dedicated elevated corner-kick camera framing the taker, entire penalty box, aerial runners, and goal.</summary>
+        public bool CornerCameraActive { get; set; }
+        public Vector3 CornerSpot { get; set; }
+        public int CornerAttackSign { get; set; } = 1;
         /// <summary>True while <see cref="MatchReplayDirector"/> or another cut holds an override camera pose.</summary>
         public bool HasCustomOverride { get; private set; }
         [Tooltip("Largest broadcast yaw towards a goal (deg).")] public float MaxYawDegrees = 25f;
@@ -103,6 +120,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private float _zoom, _zoomVel, _sinceShot = float.MaxValue;
         private readonly GoalCamera.Director _goalCam = new GoalCamera.Director();
         private float _broadcastYaw = float.NaN;
+        private BroadcastFraming.BroadcastPoseSmoother _poseSmoother;
         private Vector3 _overridePos;
         private Vector3 _overrideLookAt;
         private float _overrideFov;
@@ -292,8 +310,82 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (HasCustomOverride)
             {
                 cam.fieldOfView = _overrideFov;
-                transform.position = _overridePos + CameraImpulseOffset * 0.35f;
+                transform.position = _overridePos;
                 transform.LookAt(_overrideLookAt);
+                return;
+            }
+
+            if (PenaltyCameraActive && CameraMode == Mode.Broadcast)
+            {
+                cam.fieldOfView = BroadcastRig.PenaltyCamFov;
+                int psign = PenaltyAttackSign >= 0 ? 1 : -1;
+                Vector3 penPos = new Vector3(
+                    PenaltySpot.x + psign * BroadcastRig.PenaltyCamSideOffset,
+                    BroadcastRig.PenaltyCamHeight,
+                    PenaltySpot.z - psign * BroadcastRig.PenaltyCamBack);
+                Vector3 penLook = new Vector3(PenaltySpot.x, BroadcastRig.PenaltyCamLookHeight, psign * HalfLength);
+                transform.position = penPos;
+                transform.LookAt(penLook);
+                _broadcastYaw = psign > 0 ? 0f : Mathf.PI;
+                return;
+            }
+
+            if (CornerCameraActive && CameraMode == Mode.Broadcast)
+            {
+                cam.fieldOfView = BroadcastRig.CornerCamFov;
+                int csign = CornerAttackSign >= 0 ? 1 : -1;
+                float xSign = CornerSpot.x >= 0f ? 1f : -1f;
+                // Position behind/outside the corner quadrant so the corner flag, ball on arc, taker, 18-yard box, and both goalposts are all cleanly framed.
+                Vector3 cPos = new Vector3(
+                    CornerSpot.x + xSign * BroadcastRig.CornerCamBackX,
+                    BroadcastRig.CornerCamHeight,
+                    CornerSpot.z + csign * BroadcastRig.CornerCamBackZ);
+                Vector3 cLook = new Vector3(
+                    xSign * BroadcastRig.CornerCamLookXOffset,
+                    BroadcastRig.CornerCamLookHeight,
+                    csign * (HalfLength - BroadcastRig.CornerCamLookZInset));
+                transform.position = cPos;
+                transform.LookAt(cLook);
+                Vector3 toBox = cLook - cPos;
+                _broadcastYaw = Mathf.Atan2(toBox.x, toBox.z);
+                return;
+            }
+
+            if (FreeKickCameraActive && CameraMode == Mode.Broadcast)
+            {
+                cam.fieldOfView = BroadcastRig.FreeKickCamFov;
+                int fsign = FreeKickAttackSign >= 0 ? 1 : -1;
+                Vector3 goalCenter = new Vector3(0f, 0f, fsign * HalfLength);
+                Vector3 toGoal = goalCenter - new Vector3(FreeKickSpot.x, 0f, FreeKickSpot.z);
+                toGoal.y = 0f;
+                Vector3 fwd = toGoal.sqrMagnitude > 0.1f ? toGoal.normalized : new Vector3(0f, 0f, fsign);
+                Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+                Vector3 fkPos = new Vector3(FreeKickSpot.x, 0f, FreeKickSpot.z)
+                    - fwd * BroadcastRig.FreeKickCamBack
+                    + right * BroadcastRig.FreeKickCamSideOffset
+                    + Vector3.up * BroadcastRig.FreeKickCamHeight;
+                Vector3 fkLook = new Vector3(goalCenter.x * 0.65f + FreeKickSpot.x * 0.35f, BroadcastRig.FreeKickCamLookHeight, goalCenter.z);
+                transform.position = fkPos;
+                transform.LookAt(fkLook);
+                _broadcastYaw = Mathf.Atan2(fwd.x, fwd.z);
+                return;
+            }
+
+            if (ThrowInCameraActive && CameraMode == Mode.Broadcast)
+            {
+                cam.fieldOfView = BroadcastRig.ThrowInCamFov;
+                float sideSign = ThrowInSpot.x >= 0f ? 1f : -1f;
+                Vector3 tiPos = new Vector3(
+                    ThrowInSpot.x + sideSign * BroadcastRig.ThrowInCamBack,
+                    BroadcastRig.ThrowInCamHeight,
+                    ThrowInSpot.z - 2.2f);
+                Vector3 tiLook = new Vector3(
+                    ThrowInSpot.x - sideSign * BroadcastRig.ThrowInCamLookInfield,
+                    BroadcastRig.ThrowInCamLookHeight,
+                    ThrowInSpot.z + 1.5f);
+                transform.position = tiPos;
+                transform.LookAt(tiLook);
+                _broadcastYaw = sideSign > 0f ? -Mathf.PI * 0.5f : Mathf.PI * 0.5f;
                 return;
             }
 
@@ -327,10 +419,16 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
             Vector3 target = Vector3.Lerp(ball, player, 0.15f);
             target.y = 0f;
+            float laneBiasX = 0f, laneBiasZ = 0f;
+            if (PassingLanePlayers != null && PassingLaneTeam != SimTeam.None && AttackDirection != 0)
+            {
+                BroadcastFraming.ComputePassingLaneBias(new SimVec3(ball.x, ball.y, ball.z), PassingLaneOwner,
+                    PassingLaneTeam, PassingLanePlayers, AttackDirection, 5.5f, 3.5f, out laneBiasX, out laneBiasZ);
+            }
             // Ends: the framed point may go to 3 m short of the goal line (it stopped 8 m short, so play on the line
             // sat at the frame edge).
-            target.z = Mathf.Clamp(target.z + _lead + _attackLead, -HalfLength + 3f, HalfLength - 3f);
-            target.x = Mathf.Clamp(target.x, -HalfWidth, HalfWidth);
+            target.z = Mathf.Clamp(target.z + _lead + _attackLead + laneBiasZ, -HalfLength + 3f, HalfLength - 3f);
+            target.x = Mathf.Clamp(target.x + laneBiasX, -HalfWidth, HalfWidth);
             if (snap || !_snapped || dt <= 0f)
             {
                 _focus = target;
@@ -408,13 +506,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
                             GoalCamera.Pose(_goalCam.GoalSign, ball.x, HalfWidth, HalfLength,
                                 out float gx, out float gy, out float gz, out float lx, out float ly, out float lz);
                             cam.fieldOfView = GoalCamera.GoalCamFov;
-                            transform.position = new Vector3(gx, gy, gz) + CameraImpulseOffset * 0.35f;
+                            transform.position = new Vector3(gx, gy, gz);
                             transform.LookAt(new Vector3(lx, ly, lz));
                             return;
                         }
 
                         cam.fieldOfView = e2eFov;
-                        transform.position = new Vector3(ex, ey, ez) + CameraImpulseOffset;
+                        transform.position = new Vector3(ex, ey, ez);
                         transform.LookAt(eLook);
                         return;
                     }
@@ -433,6 +531,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     BroadcastRig.Pose(_focus.x, _focus.z, HalfWidth, HalfLength, rigHeight, nearSetback,
                         farSetback, fov, ballFromTop, maxYaw, minPitch, maxPitch,
                         out float cx, out float cy, out float cz, out float yawDeg, out float pitchDeg);
+                    float hDist = Mathf.Sqrt((cx - _focus.x) * (cx - _focus.x) + (cz - _focus.z) * (cz - _focus.z));
+                    pitchDeg = BroadcastRig.SoftKneePitchDegrees(cy, hDist, fov, ballFromTop, minPitch, maxPitch);
                     // Sim-facing yaw: atan2 of the horizontal aim in single precision, exactly as the old rig's
                     // atan2(forward) gave it, so a straight-across camera reports the same yaw bit for bit (the capture
                     // probe builds its session from it; a one-ulp change reshuffles the whole bot match).
@@ -443,16 +543,22 @@ namespace OpenFifa.Gameplay.SinglePlayer
                         GoalCamera.Pose(_goalCam.GoalSign, ball.x, HalfWidth, HalfLength,
                             out float gx, out float gy, out float gz, out float lx, out float ly, out float lz);
                         cam.fieldOfView = GoalCamera.GoalCamFov;
-                        transform.position = new Vector3(gx, gy, gz) + CameraImpulseOffset * 0.35f;
+                        transform.position = new Vector3(gx, gy, gz);
                         transform.LookAt(new Vector3(lx, ly, lz));
                         return;
                     }
-                    cam.fieldOfView = fov;
-                    transform.SetPositionAndRotation(new Vector3(cx, cy, cz) + CameraImpulseOffset, Quaternion.Euler(pitchDeg, yawDeg, 0f));
+                    var followCfg = BroadcastFraming.BroadcastFollowConfig.EaTeleDefault;
+                    if (snapNow || !_poseSmoother.Initialized)
+                        _poseSmoother.SnapContainingBall(cx, cy, cz, yawDeg, pitchDeg, ball.x, ball.y, ball.z, fov, cam.aspect);
+                    else
+                        _poseSmoother.Step(cx, cy, cz, yawDeg, pitchDeg, dt, followCfg.PoseSmoothTime, ball.x, ball.y, ball.z, fov, cam.aspect);
+                    cam.fieldOfView = _poseSmoother.DynamicFovDeg > 1f ? _poseSmoother.DynamicFovDeg : fov;
+                    transform.SetPositionAndRotation(new Vector3(_poseSmoother.X, _poseSmoother.Y, _poseSmoother.Z),
+                        Quaternion.Euler(_poseSmoother.PitchDeg, _poseSmoother.YawDeg, 0f));
                     return;
                 }
             }
-            transform.position = pos + CameraImpulseOffset;
+            transform.position = pos;
             transform.LookAt(look);
         }
 
@@ -460,9 +566,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
         {
             if (BroadcastPreset == BroadcastCameraPreset.EaTele || BroadcastPreset == BroadcastCameraPreset.Dynamic)
             {
-                leadSeconds = Mathf.Min(LeadSeconds, 0.42f);
-                maxLead = Mathf.Min(MaxLead, 4.5f);
-                maxBallOffset = Mathf.Min(MaxBallOffset, 6.2f);
+                var cfg = BroadcastFraming.BroadcastFollowConfig.EaTeleDefault;
+                leadSeconds = Mathf.Min(LeadSeconds, cfg.LeadSeconds);
+                maxLead = Mathf.Min(MaxLead, cfg.MaxLead);
+                maxBallOffset = Mathf.Min(MaxBallOffset, cfg.MaxBallOffset);
             }
             else
             {
@@ -480,10 +587,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
             switch (preset)
             {
                 case BroadcastCameraPreset.EaTele:
-                    height = BroadcastRig.EaTeleHeight;
-                    near = BroadcastRig.EaTeleNearSetback;
-                    far = BroadcastRig.EaTeleFarSetback;
-                    fov = BroadcastRig.EaTeleFov;
+                    // Single source of truth in OpenFifa.Core.BroadcastRig (shared identically with GameplayBench).
+                    height = BroadcastRig.EaTeleWideHeight;
+                    near = BroadcastRig.EaTeleWideNearSetback;
+                    far = BroadcastRig.EaTeleWideFarSetback;
+                    fov = BroadcastRig.EaTeleWideFov;
                     maxYaw = BroadcastRig.EaTeleMaxYawDegrees;
                     minPitch = BroadcastRig.EaTeleMinPitchDegrees;
                     maxPitch = BroadcastRig.EaTeleMaxPitchDegrees;

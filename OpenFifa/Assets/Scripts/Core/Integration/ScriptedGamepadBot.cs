@@ -104,8 +104,20 @@ namespace OpenFifa.Core
                 if (d > 0.3f) frame.LeftStick = HumanControlAdapter.PitchToStick(to / d, yaw);
                 if (d > 6f) frame.RightTrigger = 1f;
                 bool oppOwns = s.Owner >= 0 && MatchSim.TeamOf(s.Owner) != team;
-                if (oppOwns && d < 1.8f && _cooldown == 0 && _holding == GamepadButton.None)
-                    Press(GamepadButton.East, 2); // standing tackle
+                // Only commit to a standing tackle when genuinely front-on to the carrier (prevents reckless fouls from behind/side).
+                bool frontOn = false;
+                if (oppOwns)
+                {
+                    var carrier = s.Players[s.Owner];
+                    SimVec3 rel = (me.Position - carrier.Position).Flat;
+                    float relLen = rel.Magnitude;
+                    frontOn = relLen > 0.2f && SimVec3.Dot(rel / relLen, carrier.FacingDir) > 0.30f;
+                }
+                if (oppOwns && frontOn && d < 1.35f && _cooldown == 0 && _holding == GamepadButton.None)
+                {
+                    Press(GamepadButton.East, 2); // clean front-on standing tackle
+                    _cooldown = 120;
+                }
                 else if (d > 15f && _switchCooldown == 0 && _holding == GamepadButton.None)
                 {
                     Press(GamepadButton.LeftShoulder, 2);

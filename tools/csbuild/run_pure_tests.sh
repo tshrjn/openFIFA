@@ -4,7 +4,12 @@ set -uo pipefail
 ROOT="$(cd "${1:-$(dirname "$0")/../..}" && pwd)"
 U="$HOME/Unity/6000.3.10f1/Editor/Data"; DOTNET="$U/NetCoreRuntime/dotnet"; CSC="$U/DotNetSdkRoslyn/csc.dll"
 FW="$(ls -d "$U"/NetCoreRuntime/shared/Microsoft.NETCore.App/*/ | head -1)"
-NUNIT="$(find "$ROOT/OpenFifa/Library/PackageCache" -path '*com.unity.ext.nunit*/net40/unity-custom/nunit.framework.dll' | head -1)"
+LIB="${UNITY_LIBRARY_DIR:-$ROOT/OpenFifa/Library}"
+if [ ! -d "$LIB/PackageCache" ]; then
+  COMMON="$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null || true)"
+  [ -n "$COMMON" ] && LIB="$(cd "$ROOT" && cd "$COMMON/.." && pwd)/OpenFifa/Library"
+fi
+NUNIT="$(find "$LIB/PackageCache" -path '*com.unity.ext.nunit*/net40/unity-custom/nunit.framework.dll' | head -1)"
 OUT="${OUT:-$ROOT/build/csbuild/pure}"; rm -rf "$OUT"; mkdir -p "$OUT"
 refs=(); for f in "$FW"*.dll; do case "$(basename "$f")" in Microsoft.VisualBasic*|*Native*) ;; *) refs+=("-r:$f");; esac; done
 core=$(find "$ROOT/OpenFifa/Assets/Scripts/Core" -name '*.cs')

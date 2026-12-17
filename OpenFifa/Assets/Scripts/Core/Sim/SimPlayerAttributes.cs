@@ -77,6 +77,23 @@ namespace OpenFifa.Core
 
         public SimPlayerAttributes Clone() => (SimPlayerAttributes)MemberwiseClone();
 
+        /// <summary>Copies all attribute fields from <paramref name="src"/> without heap allocation.</summary>
+        public void CopyFrom(SimPlayerAttributes src)
+        {
+            if (src == null) return;
+            Pace = src.Pace; Acceleration = src.Acceleration; Agility = src.Agility; Balance = src.Balance;
+            Stamina = src.Stamina; Strength = src.Strength; Reactions = src.Reactions;
+            Dribbling = src.Dribbling; BallControl = src.BallControl; ShortPassing = src.ShortPassing;
+            LongPassing = src.LongPassing; Crossing = src.Crossing; Vision = src.Vision;
+            Finishing = src.Finishing; ShotPower = src.ShotPower; LongShots = src.LongShots;
+            Curve = src.Curve; Heading = src.Heading; Composure = src.Composure;
+            StandingTackle = src.StandingTackle; SlidingTackle = src.SlidingTackle; Aggression = src.Aggression;
+            GkDiving = src.GkDiving; GkHandling = src.GkHandling; GkReflexes = src.GkReflexes; GkPositioning = src.GkPositioning;
+            WeakFoot = src.WeakFoot; SkillMoves = src.SkillMoves; Weight = src.Weight;
+            PreferredFoot = src.PreferredFoot; Height = src.Height; IsGoalkeeper = src.IsGoalkeeper;
+            AccelerationTypeOverride = src.AccelerationTypeOverride;
+        }
+
         public static SimPlayerAttributes DefaultGoalkeeper() => new SimPlayerAttributes
         {
             IsGoalkeeper = true,

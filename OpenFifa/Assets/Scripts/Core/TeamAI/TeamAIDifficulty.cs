@@ -24,7 +24,7 @@ namespace OpenFifa.Core
         public readonly float ReactionBonus;
 
         /// <summary>Shortest reaction delay any bonus can produce (s).</summary>
-        public const float MinReactionDelay = 0.03f;
+        public const float MinReactionDelay = 0.025f;
 
         public TeamAIDifficulty(float theta) : this(theta, 0f) { }
 
@@ -37,13 +37,13 @@ namespace OpenFifa.Core
             float t = TeamAIMath.Clamp01(theta);
             Theta = t;
             ReactionBonus = reactionBonus > 0f ? reactionBonus : 0f;
-            ReactionDelay = TeamAIMath.Lerp(0.55f, 0.08f, t) - ReactionBonus;
+            ReactionDelay = TeamAIMath.Lerp(1.55f, 0.195f, t) - ReactionBonus;
             if (ReactionDelay < MinReactionDelay) ReactionDelay = MinReactionDelay;
-            DecisionNoise = TeamAIMath.Lerp(0.30f, 0.02f, t);
-            AimError = TeamAIMath.Lerp(0.14f, 0.015f, t);
-            PowerError = TeamAIMath.Lerp(0.18f, 0.02f, t);
-            PressAggression = TeamAIMath.Lerp(0.7f, 1.15f, t);
-            LapseChance = TeamAIMath.Lerp(0.25f, 0.0f, t);
+            DecisionNoise = TeamAIMath.Lerp(0.40f, 0.012f, t);
+            AimError = TeamAIMath.Lerp(0.58f, 0.012f, t);
+            PowerError = TeamAIMath.Lerp(0.52f, 0.025f, t);
+            PressAggression = TeamAIMath.Lerp(0.08f, 1.85f, t > 0.88f ? 0.88f : t);
+            LapseChance = TeamAIMath.Lerp(0.60f, 0.015f, t);
         }
     }
 }

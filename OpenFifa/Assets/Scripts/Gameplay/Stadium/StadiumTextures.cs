@@ -263,15 +263,17 @@ namespace OpenFifa.Gameplay
         public static void FillLed(Texture2D tex, Color home, Color away)
             => FillLed(tex, home, away, null, null);
 
-        /// <summary>Populates the LED strip with Home/Away club colours and optional Home/Away club nameplates.</summary>
-        public static void FillLed(Texture2D tex, Color home, Color away, string homeName, string awayName)
+        /// <summary>Populates the LED strip with Home/Away club colours, club names, and canonical 3-letter short codes.</summary>
+        public static void FillLed(Texture2D tex, Color home, Color away, string homeName, string awayName,
+            string homeShort = null, string awayShort = null)
         {
-            tex.SetPixels(LedPixels(tex.width, tex.height, home, away, homeName, awayName));
+            tex.SetPixels(LedPixels(tex.width, tex.height, home, away, homeName, awayName, homeShort, awayShort));
             tex.Apply(true, false);
         }
 
         /// <summary>Pixels for <see cref="FillLed"/> (row-major, y = 0 at the bottom).</summary>
-        public static Color[] LedPixels(int w, int h, Color home, Color away, string homeName = null, string awayName = null)
+        public static Color[] LedPixels(int w, int h, Color home, Color away, string homeName = null, string awayName = null,
+            string homeShort = null, string awayShort = null)
         {
             var px = new Color[w * h];
             Color homeDark = Shade(home, 0.42f);
@@ -297,8 +299,11 @@ namespace OpenFifa.Gameplay
             if (!string.IsNullOrEmpty(awayWord)) words[3] = awayWord;
             if (!string.IsNullOrEmpty(homeWord) && !string.IsNullOrEmpty(awayWord))
             {
-                string matchTitle = ShortToken(homeWord) + " V " + ShortToken(awayWord);
-                if (matchTitle.Length <= 21) words[7] = matchTitle;
+                // Use canonical 3-letter roster short codes (matching HUD scorebug 100%, e.g. KMU V ASH).
+                string hTag = !string.IsNullOrEmpty(homeShort) ? SanitizeLedWord(homeShort) : ShortCode(homeWord);
+                string aTag = !string.IsNullOrEmpty(awayShort) ? SanitizeLedWord(awayShort) : ShortCode(awayWord);
+                if (!string.IsNullOrEmpty(hTag) && !string.IsNullOrEmpty(aTag))
+                    words[7] = hTag + " V " + aTag;
             }
 
             int row = LedRowPx;
@@ -352,14 +357,23 @@ namespace OpenFifa.Gameplay
         {
             if (string.IsNullOrWhiteSpace(raw)) return null;
             string upper = raw.Trim().ToUpperInvariant();
-            var sb = new System.Text.StringBuilder(16);
-            for (int i = 0; i < upper.Length && sb.Length < 15; i++)
+            var sb = new System.Text.StringBuilder(20);
+            for (int i = 0; i < upper.Length && sb.Length < 20; i++)
             {
                 char ch = upper[i];
                 if (PixelFont.Supports(ch)) sb.Append(ch);
             }
             string s = sb.ToString().Trim();
             return s.Length >= 2 ? s : null;
+        }
+
+        private static string ShortCode(string cleanUpper)
+        {
+            string[] parts = cleanUpper.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && parts[0].Length >= 2 && parts[1].Length >= 1)
+                return parts[0].Substring(0, 2) + parts[1].Substring(0, 1);
+            string tok = ShortToken(cleanUpper);
+            return tok.Length > 3 ? tok.Substring(0, 3) : tok;
         }
 
         private static string ShortToken(string cleanUpper)
@@ -371,11 +385,11 @@ namespace OpenFifa.Gameplay
             return token.Length > 9 ? token.Substring(0, 9) : token;
         }
 
-        /// <summary>Pixel-font text centred in a cellW x cellH cell at an integer scale (shrunk to fit). y = 0 is the bottom row.</summary>
+        /// <summary>Pixel-font text centred in a cellW x cellH cell at an integer scale (enforces legible min scale >= 2). y = 0 is the bottom row.</summary>
         private static bool TextInk(string text, int x, int y, int cellW, int cellH, int scale)
         {
             int tw = PixelFont.Width(text);
-            while (scale > 1 && tw * scale > cellW - 8) scale--;
+            while (scale > 2 && tw * scale > cellW - 8) scale--;
             int ox = (cellW - tw * scale) / 2, oy = (cellH - PixelFont.GlyphHeight * scale) / 2;
             int fx = x - ox, fy = y - oy;
             if (fx < 0 || fy < 0) return false;

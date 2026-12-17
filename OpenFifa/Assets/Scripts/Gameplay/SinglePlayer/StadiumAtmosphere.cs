@@ -265,17 +265,20 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (_mc == null) return;
             string homeName = _mc.HomeClub != null ? _mc.HomeClub.Name : "HOME";
             string awayName = _mc.AwayClub != null ? _mc.AwayClub.Name : "AWAY";
+            string homeShort = _mc.HomeShort;
+            string awayShort = _mc.AwayShort;
             Color hc = _mc.HomeColour;
             Color ac = _mc.AwayColour;
 
             int hash = (homeName?.GetHashCode() ?? 0) ^ ((awayName?.GetHashCode() ?? 0) * 397)
+                       ^ ((homeShort?.GetHashCode() ?? 0) * 17) ^ ((awayShort?.GetHashCode() ?? 0) * 53)
                        ^ hc.GetHashCode() ^ (ac.GetHashCode() * 31) ^ (_mc.Started ? 1 : 0);
             if (hash == _lastClubHash) return;
             _lastClubHash = hash;
 
             if (_stadium != null)
             {
-                _stadium.SetClubNames(homeName, awayName);
+                _stadium.SetClubNames(homeName, awayName, homeShort, awayShort);
                 _stadium.SetTeamColours(hc, ac);
             }
             if (_pitchBuilder != null)

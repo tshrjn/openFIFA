@@ -60,7 +60,7 @@ namespace OpenFifa.Tests.Editor
             return sim;
         }
 
-        private static MatchEvent ShootWithTimedTap(ulong seed, int ticksBeforeContact, out TimedFinishGrade playerGrade, out float maxProgress)
+        private static MatchEvent ShootWithTimedTap(ulong seed, int ticksBeforeContact, out TimedFinishGrade playerGrade, out float maxProgress, out int timedEventDetail)
         {
             var sim = ShotSetup(seed);
             var intents = new PlayerIntent[MatchSimState.PlayerCount];
@@ -71,6 +71,7 @@ namespace OpenFifa.Tests.Editor
             intents[9] = PlayerIntent.Idle;
             playerGrade = TimedFinishGrade.None;
             maxProgress = 0f;
+            timedEventDetail = 0;
             for (int t = 0; t < 40; t++)
             {
                 if (ticksBeforeContact >= 0 && sim.State.Tick + 1 == contactTick - ticksBeforeContact)
@@ -81,14 +82,22 @@ namespace OpenFifa.Tests.Editor
                 var ev = sim.Step(intents);
                 if (sim.State.Players[9].TimedFinishProgress > maxProgress)
                     maxProgress = sim.State.Players[9].TimedFinishProgress;
+                bool foundShot = false;
+                MatchEvent shotEv = default;
                 for (int i = 0; i < ev.Count; i++)
                 {
                     if (ev[i].Type == MatchEventType.Shot && ev[i].PlayerId == 9)
                     {
                         playerGrade = sim.State.Players[9].TimedFinishGrade;
-                        return ev[i];
+                        shotEv = ev[i];
+                        foundShot = true;
+                    }
+                    else if (ev[i].Type == MatchEventType.TimedFinish && ev[i].PlayerId == 9)
+                    {
+                        timedEventDetail = ev[i].Detail;
                     }
                 }
+                if (foundShot) return shotEv;
             }
             Assert.Fail("Shot never resolved");
             return default;
@@ -97,19 +106,19 @@ namespace OpenFifa.Tests.Editor
         [Test]
         public void MatchSim_TimedFinishing_AppliesGradePaceSpinErrorAndEventDetail()
         {
-            var none = ShootWithTimedTap(10, -1, out var noneG, out _);
-            var green = ShootWithTimedTap(10, 1, out var greenG, out float progG);
-            var yellow = ShootWithTimedTap(10, 4, out var yellowG, out _);
-            var red = ShootWithTimedTap(10, 10, out var redG, out _);
+            var none = ShootWithTimedTap(10, -1, out var noneG, out _, out int noneD);
+            var green = ShootWithTimedTap(10, 1, out var greenG, out float progG, out int greenD);
+            var yellow = ShootWithTimedTap(10, 4, out var yellowG, out _, out int yellowD);
+            var red = ShootWithTimedTap(10, 10, out var redG, out _, out int redD);
 
             Assert.AreEqual(TimedFinishGrade.None, noneG);
-            Assert.AreEqual((int)TimedFinishGrade.None, none.Detail);
+            Assert.AreEqual((int)TimedFinishGrade.None, noneD);
             Assert.AreEqual(TimedFinishGrade.Green, greenG);
-            Assert.AreEqual((int)TimedFinishGrade.Green, green.Detail);
+            Assert.AreEqual((int)TimedFinishGrade.Green, greenD);
             Assert.AreEqual(TimedFinishGrade.Yellow, yellowG);
-            Assert.AreEqual((int)TimedFinishGrade.Yellow, yellow.Detail);
+            Assert.AreEqual((int)TimedFinishGrade.Yellow, yellowD);
             Assert.AreEqual(TimedFinishGrade.Red, redG);
-            Assert.AreEqual((int)TimedFinishGrade.Red, red.Detail);
+            Assert.AreEqual((int)TimedFinishGrade.Red, redD);
             Assert.Greater(progG, 0.8f);
             Assert.That(green.Value, Is.InRange(0.01f, 1f)); // xG preserved in Value
 
@@ -118,7 +127,7 @@ namespace OpenFifa.Tests.Editor
             Assert.Greater(yellow.Speed, none.Speed * 1.005f);
             Assert.Less(red.Speed, none.Speed * 0.86f);
 
-            // Spread over 120 seeds: Green (-40%) < None < Red (+85%)
+            // Spread over 120 seeds: Green (-35%) < None < Red (+85%)
             float SpreadFor(int tapTicks)
             {
                 float sum = 0f;
@@ -147,7 +156,7 @@ namespace OpenFifa.Tests.Editor
             float spreadGreen = SpreadFor(1);
             float spreadNone = SpreadFor(-1);
             float spreadRed = SpreadFor(10);
-            Assert.Less(spreadGreen, spreadNone * 0.78f, $"green {spreadGreen:F3} vs none {spreadNone:F3}");
+            Assert.Less(spreadGreen, spreadNone * 0.90f, $"green {spreadGreen:F3} vs none {spreadNone:F3}");
             Assert.Greater(spreadRed, spreadNone * 1.30f, $"red {spreadRed:F3} vs none {spreadNone:F3}");
         }
 

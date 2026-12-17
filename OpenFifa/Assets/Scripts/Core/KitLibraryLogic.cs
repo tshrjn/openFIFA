@@ -284,50 +284,163 @@ namespace OpenFifa.Core
         /// only the colours changed (id suffixed "-alt"). Fills <see cref="MatchKitSelection.HomeKeeperKit"/> and
         /// <see cref="MatchKitSelection.AwayKeeperKit"/>.
         /// </summary>
-        public void ResolveGoalkeeperKits(MatchKitSelection selection, string homeTeamId, string awayTeamId)
+        /// <summary>Config-driven perceptual broadcast contrast &amp; hue-separation thresholds for goalkeeper kits (Law 4).</summary>
+        public readonly struct KeeperContrastConfig
         {
-            if (selection == null) return;
-            var taken = new List<SimpleColor>();
-            if (selection.HomeKit != null) taken.Add(KitDefinitionConverter.ToJerseyDesign(selection.HomeKit).PrimaryColor);
-            if (selection.AwayKit != null) taken.Add(KitDefinitionConverter.ToJerseyDesign(selection.AwayKit).PrimaryColor);
+            public readonly float MinDeltaE2000;
+            public readonly float MinChromaticHueSepDeg;
+            public readonly float ChromaFloorForHueCheck;
+            public readonly string RefereeShirtHex;
 
-            selection.HomeKeeperKit = PickKeeperKit(homeTeamId, taken);
-            if (selection.HomeKeeperKit != null)
-                taken.Add(KitDefinitionConverter.ToJerseyDesign(selection.HomeKeeperKit).PrimaryColor);
-            selection.AwayKeeperKit = PickKeeperKit(awayTeamId, taken);
+            public KeeperContrastConfig(float minDeltaE2000, float minChromaticHueSepDeg, float chromaFloorForHueCheck, string refereeShirtHex)
+            {
+                MinDeltaE2000 = minDeltaE2000;
+                MinChromaticHueSepDeg = minChromaticHueSepDeg;
+                ChromaFloorForHueCheck = chromaFloorForHueCheck;
+                RefereeShirtHex = refereeShirtHex;
+            }
+
+            public static readonly KeeperContrastConfig Default = new KeeperContrastConfig(28f, 52f, 25f, "#1A1D24");
         }
 
-        private KitDefinitionData PickKeeperKit(string teamId, List<SimpleColor> taken)
+        public static float DefaultKeeperBroadcastDeltaE => KeeperContrastConfig.Default.MinDeltaE2000;
+        public static string DefaultRefereeShirtHex => KeeperContrastConfig.Default.RefereeShirtHex;
+
+        public void ResolveGoalkeeperKits(MatchKitSelection selection, string homeTeamId, string awayTeamId)
+        {
+            ResolveGoalkeeperKits(selection, homeTeamId, awayTeamId, KeeperContrastConfig.Default);
+        }
+
+        public void ResolveGoalkeeperKits(MatchKitSelection selection, string homeTeamId, string awayTeamId, KeeperContrastConfig cfg)
+        {
+            if (selection == null) return;
+            var primaryTaken = new List<SimpleColor>();
+            var taken = new List<SimpleColor>();
+            // Always reserve the officials' dark kit colour so neither keeper wears referee black (Law 4).
+            var refCol = KitColorUtility.ParseOrDefault(cfg.RefereeShirtHex, SimpleColor.Black);
+            primaryTaken.Add(refCol);
+            taken.Add(refCol);
+            if (selection.HomeKit != null)
+            {
+                var hd = KitDefinitionConverter.ToJerseyDesign(selection.HomeKit);
+                primaryTaken.Add(hd.PrimaryColor);
+                taken.Add(hd.PrimaryColor);
+                if (!string.IsNullOrEmpty(selection.HomeKit.SecondaryColor) && selection.HomeKit.Pattern != "Solid")
+                    taken.Add(hd.SecondaryColor);
+            }
+            if (selection.AwayKit != null)
+            {
+                var ad = KitDefinitionConverter.ToJerseyDesign(selection.AwayKit);
+                primaryTaken.Add(ad.PrimaryColor);
+                taken.Add(ad.PrimaryColor);
+                if (!string.IsNullOrEmpty(selection.AwayKit.SecondaryColor) && selection.AwayKit.Pattern != "Solid")
+                    taken.Add(ad.SecondaryColor);
+            }
+
+            selection.HomeKeeperKit = PickKeeperKit(homeTeamId, taken, primaryTaken, cfg);
+            if (selection.HomeKeeperKit != null)
+            {
+                var hk = KitDefinitionConverter.ToJerseyDesign(selection.HomeKeeperKit).PrimaryColor;
+                primaryTaken.Add(hk);
+                taken.Add(hk);
+            }
+            selection.AwayKeeperKit = PickKeeperKit(awayTeamId, taken, primaryTaken, cfg);
+        }
+
+        private KitDefinitionData PickKeeperKit(string teamId, List<SimpleColor> taken, List<SimpleColor> primaryTaken, KeeperContrastConfig cfg)
         {
             var own = GetKit(teamId, KitVariant.Goalkeeper)
                       ?? ClubKitFactory.BuildKeeperKit(teamId ?? "team", ClubKitFactory.KeeperPalette[0], 0u);
-            if (IsDistinct(KitDefinitionConverter.ToJerseyDesign(own).PrimaryColor, taken)) return own;
+            var ownCol = KitDefinitionConverter.ToJerseyDesign(own).PrimaryColor;
+            if (IsDistinct(ownCol, taken, cfg.MinDeltaE2000, cfg.MinChromaticHueSepDeg, cfg.ChromaFloorForHueCheck)) return own;
 
             var palette = ClubKitFactory.KeeperPalette;
             uint start = ClubKitFactory.StableHash(teamId) % (uint)palette.Length;
+            // Tier 1: strict perceptual DeltaE + chromatic hue separation against all outfield/referee/other-GK colours.
             for (int i = 0; i < palette.Length; i++)
             {
                 string hex = palette[(start + i) % palette.Length];
-                if (!IsDistinct(KitColorUtility.ParseOrDefault(hex, SimpleColor.Black), taken)) continue;
-                var recoloured = ClubKitFactory.BuildKeeperKit(own.TeamId, hex, (uint)i);
-                var alt = ClubKitFactory.Clone(own);
-                alt.Id = own.Id + "-alt" + i;
-                alt.PrimaryColor = recoloured.PrimaryColor;
-                alt.SecondaryColor = recoloured.SecondaryColor;
-                alt.TertiaryColor = recoloured.TertiaryColor;
-                alt.ShortsColor = recoloured.ShortsColor;
-                alt.SocksColor = recoloured.SocksColor;
-                alt.NumberColor = recoloured.NumberColor;
-                alt.NumberOutlineColor = recoloured.NumberOutlineColor;
-                return alt;
+                var candidate = RecolourKeeper(own, hex, (uint)i);
+                var col = KitColorUtility.ParseOrDefault(candidate.PrimaryColor, SimpleColor.Black);
+                if (IsDistinct(col, taken, cfg.MinDeltaE2000, cfg.MinChromaticHueSepDeg, cfg.ChromaFloorForHueCheck))
+                    return candidate;
             }
-            return own;
+            // Tier 2: relax hue check before relaxing DeltaE2000 so dense multi-colour pairings still maximize perceptual separation.
+            KitDefinitionData bestFallback = null;
+            float bestFallbackMinDe = -1f;
+            for (int i = 0; i < palette.Length; i++)
+            {
+                string hex = palette[(start + i) % palette.Length];
+                var candidate = RecolourKeeper(own, hex, (uint)i);
+                var col = KitColorUtility.ParseOrDefault(candidate.PrimaryColor, SimpleColor.Black);
+                if (IsDistinct(col, taken, cfg.MinDeltaE2000, 0f, 0f))
+                    return candidate;
+                float minPrimaryDe = MinDeltaE(col, primaryTaken);
+                float minAllDe = MinDeltaE(col, taken);
+                float score = minPrimaryDe >= 20f ? (100f + minAllDe) : minPrimaryDe;
+                if (score > bestFallbackMinDe)
+                {
+                    bestFallbackMinDe = score;
+                    bestFallback = candidate;
+                }
+            }
+            return bestFallback ?? own;
         }
 
-        private static bool IsDistinct(SimpleColor c, List<SimpleColor> taken)
+        private static float MinDeltaE(SimpleColor c, List<SimpleColor> taken)
         {
+            if (taken == null || taken.Count == 0) return 100f;
+            var cLab = KitBroadcastContrast.ToLab(c);
+            float minDe = float.MaxValue;
             foreach (var t in taken)
+            {
+                float de = KitBroadcastContrast.DeltaE2000(cLab, KitBroadcastContrast.ToLab(t));
+                if (de < minDe) minDe = de;
+            }
+            return minDe;
+        }
+
+        private static KitDefinitionData RecolourKeeper(KitDefinitionData own, string hex, uint idx)
+        {
+            var recoloured = ClubKitFactory.BuildKeeperKit(own.TeamId, hex, idx);
+            var alt = ClubKitFactory.Clone(own);
+            alt.Id = own.Id + "-alt" + idx;
+            alt.PrimaryColor = recoloured.PrimaryColor;
+            alt.SecondaryColor = recoloured.SecondaryColor;
+            alt.TertiaryColor = recoloured.TertiaryColor;
+            alt.ShortsColor = recoloured.ShortsColor;
+            alt.SocksColor = recoloured.SocksColor;
+            alt.NumberColor = recoloured.NumberColor;
+            alt.NumberOutlineColor = recoloured.NumberOutlineColor;
+            return alt;
+        }
+
+        private static bool IsDistinct(SimpleColor c, List<SimpleColor> taken, float minDeltaE,
+            float minHueSepDeg = 0f, float chromaFloor = 25f)
+        {
+            var cLab = (minDeltaE > 0f || minHueSepDeg > 0f) ? KitBroadcastContrast.ToLab(c) : default;
+            float cChroma = minHueSepDeg > 0f ? (float)Math.Sqrt(cLab.A * cLab.A + cLab.B * cLab.B) : 0f;
+            float cHue = cChroma >= chromaFloor ? (float)(Math.Atan2(cLab.B, cLab.A) * (180.0 / Math.PI)) : 0f;
+            foreach (var t in taken)
+            {
                 if (JerseyComparer.ColorDistance(c, t) <= KeeperClashThreshold) return false;
+                if (minDeltaE > 0f || minHueSepDeg > 0f)
+                {
+                    var tLab = KitBroadcastContrast.ToLab(t);
+                    if (minDeltaE > 0f && KitBroadcastContrast.DeltaE2000(cLab, tLab) < minDeltaE) return false;
+                    if (minHueSepDeg > 0f && cChroma >= chromaFloor)
+                    {
+                        float tChroma = (float)Math.Sqrt(tLab.A * tLab.A + tLab.B * tLab.B);
+                        if (tChroma >= chromaFloor)
+                        {
+                            float tHue = (float)(Math.Atan2(tLab.B, tLab.A) * (180.0 / Math.PI));
+                            float dHue = Math.Abs(cHue - tHue);
+                            if (dHue > 180f) dHue = 360f - dHue;
+                            if (dHue < minHueSepDeg) return false;
+                        }
+                    }
+                }
+            }
             return true;
         }
 
