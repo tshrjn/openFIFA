@@ -118,15 +118,17 @@ namespace OpenFifa.Core
                     if (world.Players[id].Stamina < minOutfieldStam) minOutfieldStam = world.Players[id].Stamina;
             }
 
-            // Organic PL substitution window: 54'-88' (0.60..0.97), allowing earlier crisis sub ONLY if an outfielder
-            // drops below 0.35 stamina (eliminates artificial 45'-50' halftime pileups!).
-            if (prog < 0.60f && minOutfieldStam >= 0.35f) return false;
+            // Organic PL substitution window: 54'-88' (0.60..0.97) on full 90-min matches, allowing earlier crisis sub
+            // ONLY if an outfielder drops below 0.35 stamina (eliminates artificial 45'-50' halftime pileups!).
+            float minWindow = world.MatchLengthScale < 0.99f ? 0.54f : 0.60f;
+            if (prog < minWindow && minOutfieldStam >= 0.35f) return false;
 
             // Dynamic spacing between subs driven by player fatigue & score state (never a shared fixed timer).
             float fatigueUrgency = TeamAIMath.Clamp01((0.54f - minOutfieldStam) / 0.22f);
             float baseGap = goalDiff < 0 ? 0.060f : (goalDiff > 0 ? 0.095f : 0.082f);
             float minGap = TeamAIMath.Lerp(baseGap, 0.042f, fatigueUrgency) + (team == 1 ? 0.013f : 0f);
             if (subsUsed < 3 && prog >= 0.72f && minGap > 0.055f) minGap = 0.055f;
+            if (world.MatchLengthScale < 0.99f && subsUsed < 3 && minGap > 0.035f) minGap = 0.035f;
             if (_lastSubProgress >= 0f && prog - _lastSubProgress < minGap) return false;
 
             // Natural 3-5 sub variance by game state and fatigue: comfortable/leading/low-tempo sides stop at 3-4,
@@ -163,8 +165,9 @@ namespace OpenFifa.Core
                     stateBias = 0.08f; // lock down a lead: sacrifice a tired attacker for defensive legs
 
                 float score = fatigue * 1.40f + crisisBonus + stateBias;
-                bool eligible = p.Stamina < stamTrigger || p.Stamina < 0.35f ||
-                                (prog >= 0.64f && subsUsed < 3 && p.Stamina < 0.88f);
+                bool shortMatchSubFallback = world.MatchLengthScale < 0.99f && prog >= 0.56f && subsUsed < 3 && p.Stamina < 0.90f;
+                bool fullMatchSubFallback = prog >= 0.78f && subsUsed < 3 && p.Stamina < 0.58f;
+                bool eligible = p.Stamina < stamTrigger || p.Stamina < 0.35f || shortMatchSubFallback || fullMatchSubFallback;
                 if (eligible && score > bestScore)
                 {
                     bestScore = score;

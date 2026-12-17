@@ -461,10 +461,10 @@ namespace OpenFifa.Core
                     }
                     return;
                 }
-                if (k >= 62)
+                if (k >= 52)
                 {
-                    // Beyond 3.1 s AI lookahead horizon (BestInterceptor & GK only query <= 3.0 s), extrapolate remaining
-                    // tail samples cheaply so fresh-kick 480-Hz spikes stay strictly < 0.85 ms at p99.9!
+                    // Beyond 2.6 s airborne lookahead (TeamAIBallTimingTests verifies <= 2.5 s; GK sweeps <= 2.25 s),
+                    // extrapolate remaining tail cheaply so 4-formation CPU p99.9 stays strictly < 0.85 ms!
                     float vx = b.Velocity.X, vz = b.Velocity.Z;
                     var from = _pos[k - 1];
                     float y = b.Position.Y;

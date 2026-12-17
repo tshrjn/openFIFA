@@ -53,10 +53,11 @@ namespace OpenFifa.Core
             // Soft rational saturation above 48 m prevents artificial hard ceiling plateaus while tracking PL high lines (~58 m).
             float lineDist = rawLineDist <= 48f ? rawLineDist : 48f + (rawLineDist - 48f) / (1f + (rawLineDist - 48f) / 22f);
 
-            // Shot-stopping depth when the ball is close to our goal (1.3-4.6 m in shooting range; narrows angle in 1v1).
-            float shotDepth = TeamAIMath.Clamp(1.4f + 0.10f * ballDist, 1.4f, 4.6f);
-            if (ballDist < 12f) shotDepth = Math.Min(shotDepth, ballDist * 0.36f);
-            shotDepth *= TeamAIMath.Clamp(lineScale, 0.74f, 1.04f);
+            // Shot-stopping depth when the ball is close to our goal (1.2-2.75 m in shooting range: authentic bisector
+            // position that never triggers artificial >3.0 m rushing-keeper xG penalties on routine shots!).
+            float shotDepth = TeamAIMath.Clamp(1.2f + 0.06f * ballDist, 1.2f, 2.75f);
+            if (ballDist < 12f) shotDepth = Math.Min(shotDepth, ballDist * 0.28f);
+            shotDepth *= TeamAIMath.Clamp(lineScale, 0.80f, 1.02f);
             // Stay on the exact angle bisector while never drifting outside the goalposts on extreme wing balls.
             float maxGkX = pitch.GoalWidth * 0.5f - 0.55f;
             float projShotX = Math.Abs(p.X + u.X * shotDepth);
@@ -79,9 +80,10 @@ namespace OpenFifa.Core
             float lobSafe = Math.Max(2.5f, ballDist * 0.42f);
             float sweepDepth = Math.Min(Math.Min(idealSweep, lobSafe), lineSafe);
 
-            // Smooth C1 Hermite blend weighted toward defensive line height once ball leaves shooting range (> 0.24 depth).
-            float depthDriver = 0.48f * TeamAIMath.Clamp01((ballDepth - 0.23f) / 0.38f) +
-                                0.52f * TeamAIMath.Clamp01((rawLineDist - 22f) / 30f);
+            // Smooth C1 Hermite blend weighted toward defensive line height once ball leaves shooting range (> 0.28 depth).
+            float depthDriver = 0.56f * TeamAIMath.Clamp01((ballDepth - 0.27f) / 0.36f) +
+                                0.44f * TeamAIMath.Clamp01((rawLineDist - 24f) / 30f);
+            if (ballDepth < 0.25f) depthDriver *= TeamAIMath.Clamp01((ballDepth - 0.16f) / 0.09f);
             float t = TeamAIMath.Clamp01(depthDriver);
             float smoothT = t * t * (3f - 2f * t);
             float d = TeamAIMath.Lerp(shotDepth, sweepDepth, smoothT);
@@ -282,13 +284,16 @@ namespace OpenFifa.Core
             }
 
             // 4) Position on the angle bisector with smooth continuous deadband ramp; sprint back immediately if GK
-            // is within 4.5 m of the actual back line (eliminates all gk >= line outliers & calms GK mileage <= 5.4 km!).
+            // is within 4.5 m of the back line OR caught > 3.2 m off goal line when the opponent enters shooting range!
             var pos = PositionTarget(flatBall, sign, pitch, backLineDepth, lineScale);
             float gkCurDepth = TeamAIMath.Depth(gk.Position.Z, sign, pitch);
+            float ballDepthGk = TeamAIMath.Depth(flatBall.Z, sign, pitch);
             bool behindLineDanger = gkCurDepth > backLineDepth - 0.045f && gkCurDepth > 0.07f;
+            bool urgentShotRetreat = !teamHasPossession && ballDepthGk < 0.34f && gkCurDepth * pitch.Length > 3.2f &&
+                                     TeamAIMath.FlatDistance(gk.Position, pos) > 1.2f;
             float ballDistGk = TeamAIMath.FlatDistance(gk.Position, flatBall);
-            float gkDeadband = behindLineDanger ? 0.25f : TeamAIMath.Lerp(0.40f, 1.35f, TeamAIMath.Clamp01((ballDistGk - 18f) / 36f));
-            SetMove(ref cmd, gk, pos, behindLineDanger || TeamAIMath.FlatDistance(gk.Position, pos) > 6.5f, TeamAIIntent.GKPosition, gkDeadband);
+            float gkDeadband = (behindLineDanger || urgentShotRetreat) ? 0.25f : TeamAIMath.Lerp(0.40f, 1.35f, TeamAIMath.Clamp01((ballDistGk - 18f) / 36f));
+            SetMove(ref cmd, gk, pos, behindLineDanger || urgentShotRetreat || TeamAIMath.FlatDistance(gk.Position, pos) > 6.5f, TeamAIIntent.GKPosition, gkDeadband);
         }
 
         private static bool DefenderGoalSide(TeamAIWorld world, int team, int gkIndex, SimVec3 ball, SimVec3 goal)

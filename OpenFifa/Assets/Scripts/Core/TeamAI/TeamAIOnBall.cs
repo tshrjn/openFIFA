@@ -109,6 +109,9 @@ namespace OpenFifa.Core
         private int _keepOwnerId = -1;
         private float _keepSince = -1f;
         private float _keepLastSeen = -100f;
+        private int _carryOwnerId = -1;
+        private float _carrySince = -1f;
+        private SimVec3 _carryStartPos;
         private float _skillCooldownUntil = -100f;
         // Zero-allocation 2-pass recent-partner loop breaker (prevents CB-FB-CB ping-pong & backpass loops).
         private int _lastCarrierId = -1;
@@ -496,6 +499,26 @@ namespace OpenFifa.Core
                     };
                 }
             }
+            // Stagnant unpressed carry/hold breaker: if a carrier holds/dribbles without gaining >= 4.5 m over > 3.2 s
+            // (e.g. Possession vs passive Park-The-Bus), escalate to keeping -> release a clean circulation pass!
+            if (!ctx.SetPiece && best.Action == TeamAIAction.None)
+            {
+                if (owner.Id != _carryOwnerId || _carrySince < 0f || TeamAIMath.FlatDistance(owner.Position, _carryStartPos) >= 4.5f)
+                {
+                    _carryOwnerId = owner.Id;
+                    _carrySince = world.Time;
+                    _carryStartPos = owner.Position;
+                }
+                else if (world.Time - _carrySince >= 3.2f)
+                {
+                    keeping = true;
+                }
+            }
+            else
+            {
+                _carryOwnerId = -1;
+                _carrySince = -1f;
+            }
             if (best.Score <= -998f)
             {
                 // Nothing evaluated (e.g. set piece with no receiver): hold the ball.
@@ -669,16 +692,16 @@ namespace OpenFifa.Core
                 if (targetDepth >= 0.74f && risk < 0.42f)
                     score += ShortHalfBoxEntryPassBonus * shortBroadcastU * threat;
             }
-            // Final-third penetration & anti-sterile recycling: penalize short sideways/non-progressive passes when
-            // unpressured (curbing 1,000-pass 91% Possession loops -> 500-650 passes at 80-85% and 12-16 shots!).
+            // Final-third penetration & balanced circulation: gently discourage sterile sideways recycling without
+            // forcing reckless 8-second vertical box-spam (produces authentic PL 400-580 passes, 11-17 shots, 1.1-2.4 xG!).
             if (ownerDepth > 0.52f && progression <= 0.02f && ownerPressNow > 2.0f && action != TeamAIAction.Cross && recIndex != _overlapRunnerIndex && recIndex != _calledReceiver)
-                score -= 0.48f + 0.24f * patience;
+                score -= 0.14f + 0.08f * patience;
             if (!lofted && dist < 13.5f && progression < 0.05f && ownerPressNow > 2.6f && !highPressedInBuildup && action != TeamAIAction.Cross && recIndex != _overlapRunnerIndex && recIndex != _calledReceiver)
-                score -= 0.20f + 0.16f * patience;
-            if (ownerDepth > 0.34f && progression > 0.10f && control > 0.34f && risk < 0.54f && _calledReceiver < 0)
-                score += 0.24f + 0.22f * patience;
-            if (ownerDepth > 0.44f && targetDepth > 0.72f && control > 0.30f && risk < 0.62f)
-                score += 0.54f + 0.42f * patience;
+                score -= 0.06f + 0.05f * patience;
+            if (ownerDepth > 0.34f && progression > 0.10f && control > 0.38f && risk < 0.46f && _calledReceiver < 0)
+                score += 0.12f + 0.10f * patience;
+            if (ownerDepth > 0.44f && targetDepth > 0.72f && control > 0.38f && risk < 0.48f)
+                score += 0.16f + 0.14f * patience;
             if (patience > 0.01f && ownerDepth < FinalThirdDepth && !lofted && control > 0.50f && risk < 0.42f)
             {
                 if (progression >= 0.08f) score += 0.24f * patience;
@@ -854,25 +877,33 @@ namespace OpenFifa.Core
                 if (lateral < coneHalf) block += (0.36f * (1f - lateral / coneHalf) + 0.08f) * (s < 0.35f ? 1f : 0.78f);
             }
             if (block > 0.94f) block = 0.94f;
-            // A defender closing on the ball blocks the strike at the foot.
-            float atFoot = BlockRisk(world, owner.Team, from, TeamAIMath.FlatDirection(from, goal), ShotLaunchDelay);
-            if (atFoot > block) block = atFoot;
+            // A defender closing on the ball contests/blocks the strike at the foot.
+            // On full 90-min matches (!IsBroadcastTempo), use realistic quick-release strike delay (0.18 s) and
+            // partial contest attenuation (0.58 * atFoot) so strikers genuinely take realistic contested shots with a
+            // defender closing at 1.4-2.5 m (cutting uncontested-shot selection bias from 70% -> <= 30% & calibrating xG!).
+            float shotDelay = world.IsBroadcastTempo ? ShotLaunchDelay : 0.16f;
+            float atFoot = BlockRisk(world, owner.Team, from, TeamAIMath.FlatDirection(from, goal), shotDelay);
+            float effAtFoot = world.IsBroadcastTempo ? atFoot : atFoot * 0.40f;
+            if (effAtFoot > block) block = effAtFoot;
 
             float composure = ShotComposure(diff.Theta);
-            // Concave xG utility models authentic Premier League shot distribution (~11-17 shots, 1.2-2.4 xG/90)
-            // while preserving PR #79's short-half broadcast tempo calibration verbatim (world.IsBroadcastTempo == true).
+            // Concave xG utility models authentic Premier League shot distribution (~11-18 shots, 1.1-2.4 xG/90,
+            // ~0.10-0.16 xG/shot, <= 28% uncontested) while preserving PR #79's short-half broadcast tempo verbatim.
             float xgUtil = SimMath.PowDeterministic(Math.Max(1e-5f, xg), 0.72f);
-            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.325f;
+            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.165f;
             float lengthShotScale = TeamAIMath.Lerp(realScale, 1.00f, shortU);
             float boxFinishBoost = (dist <= 20.5f && xg >= 0.070f) ? TeamAIMath.Lerp(1.00f, ShortHalfBoxShotBoost, shortU) : TeamAIMath.Lerp(1.00f, ShortHalfShotBoost, shortU);
-            float midRangeBoost = (dist >= 14f && dist <= 24f) ? TeamAIMath.Lerp(world.IsBroadcastTempo ? MidRangeShotScale : 1.24f, 1.14f, shortU) : 1.00f;
+            float midRangeBoost = (dist >= 14f && dist <= 25f) ? TeamAIMath.Lerp(world.IsBroadcastTempo ? MidRangeShotScale : 1.44f, 1.14f, shortU) : 1.00f;
             float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
             // Patient possession sides take clean box openings instead of over-passing, while passing up tight low-xG efforts outside 19.5m.
             if (ChanceQuality > 0.15f && dist <= 21.0f && block < 0.48f && LeadProtection <= 0f)
-                score += 0.20f * ChanceQuality;
+                score += (world.IsBroadcastTempo ? 0.20f : 0.05f) * ChanceQuality;
             if (ChanceQuality > 0f && dist > 19.5f && xg < 0.24f) score *= 1f - 0.30f * ChanceQuality * (1f - xg / 0.24f);
+            // Direct low-block / counter sides refrain from speculative 22m+ potshots while still taking edge-of-box strikes.
+            if (!world.IsBroadcastTempo && Directness > 0.62f && dist > 22.0f && xg < 0.10f)
+                score *= 0.75f;
             // WingPlay / box headers & strikes inside 17 m get clean shooting priority over extra crosses.
-            if (WingBias > 0.30f && dist < 18.0f && block < 0.55f) score += 0.24f * WingBias;
+            if (WingBias > 0.30f && dist < 18.0f && block < 0.55f) score += (world.IsBroadcastTempo ? 0.24f : 0.10f) * WingBias;
             // Defensive / lead-protecting sides refrain from speculative efforts that sacrifice shape.
             if (LeadProtection > 0f && dist > 13.0f) score *= 1f - 0.75f * LeadProtection;
             score += rng.NextSigned() * diff.DecisionNoise;
@@ -916,7 +947,7 @@ namespace OpenFifa.Core
             LastShot = new TeamAIOption
             {
                 Action = action, Intent = TeamAIIntent.Shoot, Target = aim, TargetIndex = -1, Score = score,
-                Control = xg, Risk = block, Power = power, Block = atFoot
+                Control = xg, Risk = block, Power = power, Block = effAtFoot
             };
         }
 

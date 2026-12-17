@@ -175,8 +175,9 @@ namespace OpenFifa.Core
                         }
                         else if (phase == TeamAIPhase.BuildUp)
                         {
-                            // Hold fullbacks wide & high (>= 0.40 depth, +10 m ahead of CBs, outside penalty area) so RCB/RB never overlap!
-                            blockDepth = System.Math.Max(blockDepth + 0.38f, 0.40f);
+                            // Hold fullbacks wide & staggered (+10 m ahead of CBs, outside penalty area) so RCB/RB never overlap
+                            // without stranding FBs 18 m ahead of CBs on BuildUp turnovers!
+                            blockDepth = System.Math.Max(blockDepth + 0.26f, 0.28f);
                             lateral = (lateral < 0f ? -1f : 1f) * System.Math.Max(TeamAIMath.Abs(lateral), 0.92f);
                         }
                         else if (isFarSide && ballSideMag > 0.14f)
@@ -187,9 +188,9 @@ namespace OpenFifa.Core
                         }
                         else if (isBallSide && tactics.ForwardRuns >= 0.48f)
                         {
-                            // Ball-side fullback advances into overlapping/underlapping launch position (+10-14 m ahead of CBs)
-                            // while weak-side FB tucks inside for rest defense (lifts HP & 4-2-3-1 overlaps to 8-14/90!).
-                            blockDepth = phase == TeamAIPhase.FinalThird ? 0.30f : 0.24f;
+                            // Ball-side fullback holds staggered launch platform (+8-9 m ahead of CBs) ready to trigger
+                            // overlaps/underlaps without stranding 16+ m ahead of CBs on routine turnovers!
+                            blockDepth = phase == TeamAIPhase.FinalThird ? 0.20f : 0.16f;
                         }
                         else
                         {
@@ -267,32 +268,32 @@ namespace OpenFifa.Core
                             }
                         }
                     }
-                    // 4-2-3-1 AM occupies ball-side half-space pocket strictly >= 12 m behind ST (0.54..0.56 vs ST 0.96)
-                    // so AM and ST NEVER fuse on pass networks and 4-2-3-1 occupies half-spaces >= 38%!
+                    // 4-2-3-1 AM occupies ball-side half-space pocket strictly >= 12 m behind ST (0.50..0.54 vs ST 0.96)
+                    // so AM and ST NEVER fuse on pass networks or FinalThird snapshots!
                     if (slot.Role == TeamAIRole.AM && phase != TeamAIPhase.BuildUp)
                     {
                         float amSide = ballLat >= 0f ? 1f : -1f;
                         lateral = TeamAIMath.Abs(ballLat) > 0.10f ? amSide * 0.48f : (flankBias >= 0f ? 0.46f : -0.46f);
-                        blockDepth = phase == TeamAIPhase.FinalThird ? 0.56f : 0.52f;
+                        blockDepth = phase == TeamAIPhase.FinalThird ? 0.52f : 0.48f;
                     }
-                    // Double-pivot (4-2-3-1): compact centrally in BuildUp (~8-10 m), then split cleanly into BOTH half-spaces
-                    // at opponent-half depth in Progression/FinalThird (0.40/0.34 -> >= 38% dual half-space occupancy!).
+                    // Double-pivot (4-2-3-1): compact centrally in BuildUp (~8-10 m), then hold staggered half-space base
+                    // STRICTLY behind AM (0.24..0.28 vs AM 0.48..0.52 -> fixes LDM-ahead-of-AM inversion!).
                     if (doublePivot && slot.Role == TeamAIRole.DM)
                     {
                         float pivLat = phase == TeamAIPhase.BuildUp
                             ? TeamAIMath.Lerp(0.14f, 0.18f, wideFactor)
-                            : TeamAIMath.Lerp(0.46f, 0.50f, wideFactor);
+                            : TeamAIMath.Lerp(0.45f, 0.49f, wideFactor);
                         lateral = (lateral < 0f ? -1f : 1f) * pivLat;
                         if (phase == TeamAIPhase.BuildUp)
                         {
-                            if (isBallSide) blockDepth = 0.17f;
-                            else if (isFarSide) blockDepth = 0.31f;
+                            if (isBallSide) blockDepth = 0.16f;
+                            else if (isFarSide) blockDepth = 0.26f;
                         }
                         else
                         {
-                            if (isBallSide) blockDepth = 0.40f;
-                            else if (isFarSide) blockDepth = 0.32f;
-                            else blockDepth = 0.36f;
+                            if (isBallSide) blockDepth = 0.28f;
+                            else if (isFarSide) blockDepth = 0.21f;
+                            else blockDepth = 0.24f;
                         }
                     }
                     // 3-5-2 central CB: stay level on the back-3 platform (0.02) without breaking 5-3-2 WB push margin!
