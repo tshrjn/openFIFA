@@ -19,6 +19,11 @@ on:
         description: simulator build, launch check, screenshots and video
         type: boolean
         default: true
+      roster_packs:
+        description: league packs in StreamingAssets/Rosters/Packs (exclude = ship only the fictional league)
+        type: choice
+        options: [exclude, include]
+        default: exclude
 
 permissions:
   contents: read
@@ -83,6 +88,7 @@ jobs:
             -ipadOutDir build/ipad
             -ipadBuildNumber ${{ env.BUILD_NUMBER }}
             -appleTeamId ${{ vars.APPLE_TEAM_ID }}
+            -ipadRosterPacks ${{ inputs.roster_packs || 'exclude' }}
 
       # tar keeps exec bits and symlinks that upload-artifact would drop.
       - name: Pack Xcode projects
