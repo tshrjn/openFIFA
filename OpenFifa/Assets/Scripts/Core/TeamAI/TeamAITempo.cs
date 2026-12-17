@@ -19,19 +19,19 @@ namespace OpenFifa.Core
     /// </summary>
     public static class TeamAITempo
     {
-        public const float WalkSpeed = 1.05f;
+        public const float WalkSpeed = 0.85f;
         /// <summary>A brisk walk (m/s), reached <see cref="BriskWalkDistance"/> m from the spot.</summary>
-        public const float BriskWalk = 1.70f;
+        public const float BriskWalk = 1.40f;
         public const float BriskWalkDistance = 7f;
-        public const float EasyJog = 2.65f;
-        public const float Jog = 3.55f;
+        public const float EasyJog = 2.05f;
+        public const float Jog = 2.75f;
         /// <summary>Distance (m) at which a holder reaches an easy jog.</summary>
         public const float WalkToJogDistance = 13f;
         /// <summary>A shape spot this far away (m) is a real shift: full jog.</summary>
         public const float ShiftDistance = 23f;
         public const float UrgentShiftDistance = 24f;
         /// <summary>Margin (m/s) over a moving spot's own speed, so a holder keeps up with the block.</summary>
-        public const float TrackMargin = 0.3f;
+        public const float TrackMargin = 0.25f;
         public const float SupportSprintDistance = 38f;
         public const float MaxShadowSpeed = 4.0f;
         /// <summary>Tempo multiplier for an attack in progress (Progression, FinalThird).</summary>
@@ -55,37 +55,41 @@ namespace OpenFifa.Core
             bool inPossession = TeamAIFormationShape.InPossession(phase);
 
             float v;
-            if (d <= 2f) v = WalkSpeed;
-            else if (d < BriskWalkDistance) v = WalkSpeed + (BriskWalk - WalkSpeed) * (d - 2f) / (BriskWalkDistance - 2f);
+            if (d <= 2.4f) v = WalkSpeed;
+            else if (d < BriskWalkDistance) v = WalkSpeed + (BriskWalk - WalkSpeed) * (d - 2.4f) / (BriskWalkDistance - 2.4f);
             else if (d < WalkToJogDistance) v = BriskWalk + (EasyJog - BriskWalk) * (d - BriskWalkDistance) / (WalkToJogDistance - BriskWalkDistance);
             else if (d < ShiftDistance) v = EasyJog + (Jog - EasyJog) * (d - WalkToJogDistance) / (ShiftDistance - WalkToJogDistance);
             else v = Jog;
 
-            // Urgency: defending with the ball in our half, or a transition, moves quicker; play far away, slower.
+            // Urgency: defending with the ball in our half, or a transition, moves quicker; distant play rests in shape
+            // organically (no role-hardcoded speed hacks: distance differences emerge naturally from work done!).
             bool transition = phase == TeamAIPhase.Recovery || phase == TeamAIPhase.CounterPress;
             if (!inPossession && (ballDepth < 0.45f || transition)) v *= 1.15f;
-            // Attacking (Progression, FinalThird): the team pushes on at a run, so the carrier has options.
             bool attacking = phase == TeamAIPhase.Progression || phase == TeamAIPhase.FinalThird;
-            if (attacking) v *= AttackUrgency;
-            if (ballDist > 35f) v *= 0.8f;
+            if (attacking && ballDist < 32f) v *= AttackUrgency;
+            if (ballDist > 28f && !transition && d < 8f) v = Math.Min(v, WalkSpeed);
+            else if (ballDist > 34f && !transition) v = Math.Min(v, BriskWalk);
             if (deadBall && d <= ShiftDistance) v = Math.Min(v, EasyJog);
             v *= DifficultyFactor(theta);
 
-            // Never fall behind a moving spot.
-            float keep = targetVelocity.Magnitude + TrackMargin;
-            if (v < keep) v = keep;
+            // Never fall behind a moving spot; when already near target with distant play, avoid chasing micro-drift.
+            float maxTrack = ballDist > 24f ? EasyJog : (transition ? 3.8f : 3.2f);
+            float spotTrackSpeed = (ballDist > 24f && d < 4.5f && !transition)
+                ? 0f
+                : Math.Min(targetVelocity.Magnitude + TrackMargin, maxTrack);
+            if (v < spotTrackSpeed) v = spotTrackSpeed;
 
             // Sprint only for an urgent long shift.
             sprint = sprint && !deadBall && !inPossession && d > UrgentShiftDistance && ballDepth < 0.5f;
             return v;
         }
 
-        /// <summary>Supporters jog: 2.6 m/s plus 0.12 m/s per metre to the spot, up to 4.4 m/s, times the difficulty factor.</summary>
+        /// <summary>Supporters jog: 2.85 m/s plus 0.10 m/s per metre to the spot, up to 4.40 m/s, times the difficulty factor.</summary>
         public static float SupportSpeed(float distance, float theta) =>
-            TeamAIMath.Clamp(3.05f + 0.14f * distance, 3.05f, 5.10f) * DifficultyFactor(theta);
+            TeamAIMath.Clamp(2.85f + 0.10f * distance, 2.85f, 4.40f) * DifficultyFactor(theta);
 
         /// <summary>Cover-shadow players jog with the lane they cut: its speed plus a margin, at least an easy jog.</summary>
         public static float CoverSpeed(float distance, float laneSpeed, float theta) =>
-            Math.Max(EasyJog + 0.1f * distance, laneSpeed + TrackMargin) * DifficultyFactor(theta);
+            Math.Max(EasyJog + 0.08f * distance, Math.Min(laneSpeed + TrackMargin, MaxShadowSpeed)) * DifficultyFactor(theta);
     }
 }

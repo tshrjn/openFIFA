@@ -5,12 +5,32 @@ namespace OpenFifa.Core
     /// <summary>Allocation-free math helpers for the team AI.</summary>
     public static class TeamAIMath
     {
+        public const float Pi = 3.14159265f;
+        public const float TwoPi = 6.28318531f;
+        public const float HalfPi = 1.57079633f;
+
         public static float Clamp(float v, float lo, float hi) => v < lo ? lo : (v > hi ? hi : v);
         public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
         public static float Lerp(float a, float b, float t) => a + (b - a) * t;
         public static float Abs(float v) => v < 0f ? -v : v;
         public static float Sqrt(float v) => (float)Math.Sqrt(v);
-        public static float Sigmoid(float x) => 1f / (1f + (float)Math.Exp(-x));
+
+        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Exp (unified with <see cref="SimMath.ExpDet"/>, &lt;1 ULP of float32).</summary>
+        public static float ExpDet(float x) => SimMath.ExpDet(x);
+
+        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Sin (unified with <see cref="SimMath.SinDet"/>, &lt;1 ULP of float32).</summary>
+        public static float SinDet(float x) => SimMath.SinDet(x);
+
+        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Cos (unified with <see cref="SimMath.CosDet"/>, &lt;1 ULP of float32).</summary>
+        public static float CosDet(float x) => SimMath.CosDet(x);
+
+        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Atan2 (unified with <see cref="SimMath.Atan2Det"/>, &lt;1 ULP of float32).</summary>
+        public static float Atan2Det(float y, float x) => SimMath.Atan2Det(y, x);
+
+        /// <summary>Cross-platform bit-exact t^1.25 using only IEEE-754 Sqrt.</summary>
+        public static float Pow125Det(float t) => t <= 0f ? 0f : t * Sqrt(Sqrt(t));
+
+        public static float Sigmoid(float x) => 1f / (1f + ExpDet(-x));
 
         public static float FlatDistance(SimVec3 a, SimVec3 b)
         {
@@ -103,17 +123,17 @@ namespace OpenFifa.Core
             float hw = goalWidth * 0.5f;
             float ax = goalCentre.X - hw - from.X, az = goalCentre.Z - from.Z;
             float bx = goalCentre.X + hw - from.X, bz = goalCentre.Z - from.Z;
-            float a1 = (float)Math.Atan2(az, ax);
-            float a2 = (float)Math.Atan2(bz, bx);
+            float a1 = Atan2Det(az, ax);
+            float a2 = Atan2Det(bz, bx);
             float d = Abs(a1 - a2);
-            if (d > (float)Math.PI) d = 2f * (float)Math.PI - d;
+            if (d > Pi) d = TwoPi - d;
             return d;
         }
 
         /// <summary>Rotate a flat vector by an angle in radians around Y.</summary>
         public static SimVec3 RotateFlat(SimVec3 v, float radians)
         {
-            float c = (float)Math.Cos(radians), s = (float)Math.Sin(radians);
+            float c = CosDet(radians), s = SinDet(radians);
             return new SimVec3(v.X * c - v.Z * s, 0f, v.X * s + v.Z * c);
         }
     }

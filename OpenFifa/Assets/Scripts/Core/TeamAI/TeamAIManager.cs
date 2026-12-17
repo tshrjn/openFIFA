@@ -29,15 +29,20 @@ namespace OpenFifa.Core
         public TeamAIMentality Wanted { get; private set; } = TeamAIMentality.Balanced;
         /// <summary>Number of mentality changes so far (tests, commentary).</summary>
         public int Changes { get; private set; }
+        /// <summary>Number of AI-planned substitutions executed so far.</summary>
+        public int PlannedSubs { get; private set; }
 
         private float _wantedSince = -1f;
+        private float _lastSubProgress = -1f;
 
         public void Reset()
         {
             Current = TeamAIMentality.Balanced;
             Wanted = TeamAIMentality.Balanced;
             _wantedSince = -1f;
+            _lastSubProgress = -1f;
             Changes = 0;
+            PlannedSubs = 0;
         }
 
         /// <summary>
@@ -72,18 +77,136 @@ namespace OpenFifa.Core
         }
 
         /// <summary>
-        /// Settings for an AI side of difficulty theta (0..1). Chasing a game: no change on Beginner and Amateur
-        /// (theta under 0.3: a weak side that pushes on when behind takes the user's comeback away), one step
-        /// (Attacking) up to World Class, all-out attack at Legendary and Ultimate. Protecting a lead: one step (Defensive) below World Class
-        /// (theta 0.75), none above it, so a top side that leads late keeps threatening instead of sitting deep (which
-        /// compressed the ladder: Ultimate goals fell by about a third). Style execution 0.25 at theta 0 to 1 at theta 1.
+        /// Settings for an AI side of difficulty theta (0..1). Chasing a game: no change on Beginner/Amateur
+        /// (theta &lt; 0.3), Attacking (+1) on SemiPro/Professional, AllOutAttack (+2) from World Class (0.75) up.
+        /// Protecting a lead: Defensive (-1) below 0.65, UltraDefensive (-2) at 0.65..0.97, and 0 at Ultimate (1.0)
+        /// where elite sides keep attacking per the difficulty-ladder contract.
         /// </summary>
         public void ForDifficulty(float theta)
         {
             Enabled = true;
-            MaxAttack = theta >= 0.9f ? 2 : (theta >= 0.3f ? 1 : 0);
-            MaxDefend = theta >= 0.75f ? 0 : 1;
+            MaxAttack = theta >= 0.75f ? 2 : (theta >= 0.3f ? 1 : 0);
+            MaxDefend = theta >= 0.98f ? 0 : (theta >= 0.65f ? 2 : 1);
             StyleExecution = TeamAIMath.Lerp(0.25f, 1f, TeamAIMath.Clamp01(theta));
+        }
+
+        /// <summary>
+        /// Deterministic, zero-allocation Premier League substitution planner. Triggers 3-5 like-for-like or
+        /// score-driven tactical substitutions between minutes 55' and 87' (MatchProgress 0.60..0.96) at stoppages
+        /// (or urgent fatigue windows), prioritizing the most fatigued high-workrate outfielder and matching to the
+        /// best available outfield bench player (never subbing a GK onto outfield).
+        /// </summary>
+        public bool PlanSubstitution(TeamAIWorld world, int team, SimPlayerAttributes[] bench, int benchUsedMask,
+            int subsUsed, long humanMask, out int outSlot, out int benchIndex)
+        {
+            outSlot = -1;
+            benchIndex = -1;
+            if (!Enabled || bench == null || bench.Length == 0 || subsUsed >= MatchSetup.MaxSubstitutions) return false;
+            float prog = world.MatchProgress;
+            if (prog < 0.50f || prog > 0.97f) return false;
+
+            int goalDiff = world.Score[team] - world.Score[1 - team];
+            int first = team * MatchSetup.PlayersPerTeam;
+
+            // Compute genuine team fatigue urgency from the most exhausted active outfielder (drives organic,
+            // non-synchronized substitution timing — high-tempo sides naturally sub earlier than low blocks!).
+            float minOutfieldStam = 1f;
+            for (int s = 1; s < MatchSetup.PlayersPerTeam; s++)
+            {
+                int id = first + s;
+                if (id < world.PlayerCount && world.Players[id].Active && world.Players[id].Role != TeamAIRole.GK)
+                    if (world.Players[id].Stamina < minOutfieldStam) minOutfieldStam = world.Players[id].Stamina;
+            }
+
+            // Dynamic spacing between subs driven by player fatigue & score state (never a shared fixed timer).
+            float fatigueUrgency = TeamAIMath.Clamp01((0.54f - minOutfieldStam) / 0.22f);
+            float baseGap = goalDiff < 0 ? 0.060f : (goalDiff > 0 ? 0.095f : 0.082f);
+            float minGap = TeamAIMath.Lerp(baseGap, 0.042f, fatigueUrgency) + (team == 1 ? 0.013f : 0f);
+            if (_lastSubProgress >= 0f && prog - _lastSubProgress < minGap) return false;
+
+            // Natural 3-5 sub variance by game state and fatigue: comfortable/leading/low-tempo sides stop at 3-4,
+            // while trailing or high-intensity pressing sides use 4-5.
+            if (subsUsed >= 3 && goalDiff >= 1 && minOutfieldStam > 0.42f) return false;
+            if (subsUsed >= 3 && goalDiff == 0 && minOutfieldStam > 0.50f && prog < 0.88f) return false;
+            if (subsUsed >= 4 && goalDiff >= 0 && minOutfieldStam > 0.40f && prog < 0.92f) return false;
+
+            // Genuine per-player fatigue threshold: early subs (< 68') ONLY fire when a player genuinely drops below
+            // 0.48 stamina (preventing both teams subbing simultaneously at 50'-52' with 0.56+ stamina left!).
+            float stamTrigger = prog < 0.72f ? (goalDiff < 0 ? 0.51f : 0.47f)
+                : (prog < 0.83f ? (goalDiff < 0 ? 0.59f : 0.55f) : 0.64f);
+
+            // 1. Pick the most genuinely fatigued outfielder relative to role workrate demand, with mild score-state bias.
+            float bestScore = -999f;
+            int bestSimId = -1;
+            for (int s = 1; s < MatchSetup.PlayersPerTeam; s++)
+            {
+                int id = first + s;
+                if (id >= world.PlayerCount) break;
+                ref readonly var p = ref world.Players[id];
+                if (!p.Active || p.Role == TeamAIRole.GK || (humanMask & (1L << id)) != 0) continue;
+
+                float roleDemand = (p.Role == TeamAIRole.W || p.Role == TeamAIRole.CM || p.Role == TeamAIRole.AM) ? 1.08f
+                    : (p.Role == TeamAIRole.FB || p.Role == TeamAIRole.DM ? 1.04f : (p.Role == TeamAIRole.ST ? 1.02f : 0.92f));
+                float fatigue = (1f - p.Stamina) * roleDemand;
+                float stateBias = 0f;
+                if (goalDiff < 0 && (p.Role == TeamAIRole.ST || p.Role == TeamAIRole.W || p.Role == TeamAIRole.AM)) stateBias = 0.035f;
+                else if (goalDiff > 0 && (p.Role == TeamAIRole.DM || p.Role == TeamAIRole.CM || p.Role == TeamAIRole.FB)) stateBias = 0.035f;
+
+                float score = fatigue * 1.40f + stateBias;
+                bool eligible = p.Stamina < stamTrigger || (prog >= 0.76f && subsUsed < 3 && p.Stamina < 0.74f);
+                if (eligible && score > bestScore)
+                {
+                    bestScore = score;
+                    bestSimId = id;
+                    outSlot = s;
+                }
+            }
+            if (outSlot < 0 || bestSimId < 0) return false;
+
+            // 2. Match to best available outfield bench player by specific role-position profile (CB vs FB vs DM vs CM vs W vs ST).
+            var outRole = world.Players[bestSimId].Role;
+            float bestBenchScore = -999f;
+            for (int b = 0; b < bench.Length; b++)
+            {
+                if (bench[b] == null || (benchUsedMask & (1 << b)) != 0) continue;
+                if (bench[b].IsGoalkeeper) continue;
+                var a = bench[b];
+                float fit;
+                switch (outRole)
+                {
+                    case TeamAIRole.ST:
+                        fit = 1.4f * a.Finishing + a.Pace + 0.8f * a.Strength + (goalDiff < 0 ? 15f : 0f);
+                        break;
+                    case TeamAIRole.W:
+                        fit = 1.4f * a.Pace + 1.1f * a.Dribbling + 0.8f * a.Crossing + (goalDiff < 0 ? 12f : 0f);
+                        break;
+                    case TeamAIRole.AM:
+                        fit = 1.2f * a.Vision + 1.1f * a.Dribbling + a.ShortPassing + (goalDiff < 0 ? 10f : 0f);
+                        break;
+                    case TeamAIRole.CB:
+                        fit = 1.4f * a.Strength + 1.3f * a.StandingTackle + 0.9f * a.Heading + (goalDiff > 0 ? 12f : 0f);
+                        break;
+                    case TeamAIRole.FB:
+                        fit = 1.3f * a.Pace + 1.1f * a.StandingTackle + 1.0f * a.Stamina + 0.8f * a.Crossing;
+                        break;
+                    case TeamAIRole.DM:
+                        fit = 1.2f * a.StandingTackle + 1.1f * a.ShortPassing + 1.0f * a.Stamina + (goalDiff > 0 ? 12f : 0f);
+                        break;
+                    default:
+                        fit = 1.2f * a.ShortPassing + 1.1f * a.Vision + 1.0f * a.Stamina + 0.9f * a.Dribbling;
+                        break;
+                }
+                if (fit > bestBenchScore)
+                {
+                    bestBenchScore = fit;
+                    benchIndex = b;
+                }
+            }
+            if (benchIndex < 0) { outSlot = -1; return false; }
+
+            _lastSubProgress = prog;
+            PlannedSubs++;
+            return true;
         }
 
         /// <summary>Advance: decide the wanted mentality and apply it when the moment allows.</summary>
@@ -141,10 +264,11 @@ namespace OpenFifa.Core
             if (m > 2) m = 2;
             output.Mentality = (TeamAIMentality)m;
             if (m == 0) return;
-            output.Depth = TeamAIMath.Clamp01(output.Depth + 0.12f * m);
+            float depthStep = TeamAIMath.Lerp(0.06f, 0.11f, TeamAIMath.Clamp01(baseTactics.Depth / 0.40f));
+            output.Depth = TeamAIMath.Clamp01(output.Depth + depthStep * m);
             output.PressingIntensity = TeamAIMath.Clamp01(output.PressingIntensity + 0.12f * m);
             output.ForwardRuns = TeamAIMath.Clamp01(output.ForwardRuns + 0.15f * m);
-            output.Width = TeamAIMath.Clamp01(output.Width + 0.05f * m);
+            output.Width = TeamAIMath.Clamp01(output.Width + (m < 0 ? 0.24f : 0.06f) * m);
             if (m >= 2) output.Directness = TeamAIMath.Clamp01(output.Directness + 0.25f);
             if (m <= -2) output.Directness = TeamAIMath.Clamp01(output.Directness + 0.2f);
         }

@@ -23,6 +23,8 @@ namespace OpenFifa.Core
         public float Goalkeeping;
         /// <summary>Ball control (0..1): sets the fastest pass he can take cleanly on the first touch.</summary>
         public float BallControl;
+        /// <summary>Current match stamina (0..1) copied from the sim each tick.</summary>
+        public float Stamina;
         public bool Active;
         public bool HumanControlled;
 
@@ -45,6 +47,7 @@ namespace OpenFifa.Core
                 Reactions = 0.7f,
                 Goalkeeping = role == TeamAIRole.GK ? 0.75f : 0.1f,
                 BallControl = 0.7f,
+                Stamina = 1f,
                 Active = true,
                 HumanControlled = false
             };

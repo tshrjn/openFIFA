@@ -414,9 +414,11 @@ namespace OpenFifa.Tests.Editor.TeamAI
             var w = TeamAITestWorlds.FullMatch(new TeamAITactics(), new TeamAITactics());
             var press = TeamAITactics.FromStyle(TeamAIStyle.HighPress);
             var dir = new TeamAIDirector(Pitch, press, new TeamAITactics(), 0.7f, 0.7f, 9);
-            // Team 1 builds up deep in its own half: team 0 is in its high press.
+            // Team 1 builds up deep in its own half with team 0's front pressers engaged: team 0 is in its high press.
             int carrier = 18;
             w.Players[carrier].Position = new SimVec3(0f, 0f, Z(0.85f));
+            w.Players[10].Position = new SimVec3(1f, 0f, Z(0.80f));
+            w.Players[8].Position = new SimVec3(-5f, 0f, Z(0.78f));
             TeamAITestWorlds.GiveBall(w, carrier);
             w.Time = 5f;
             dir.DecideNow(w, 0.1f);

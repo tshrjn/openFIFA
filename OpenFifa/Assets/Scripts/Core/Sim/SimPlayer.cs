@@ -17,6 +17,9 @@ namespace OpenFifa.Core
         /// <summary>Current stamina 0..1.</summary>
         public float Stamina;
 
+        /// <summary>Non-recoverable cumulative match fatigue ceiling 0.25..1.0 (0 treated as 1.0).</summary>
+        public float FatigueCeiling;
+
         public SimPlayerActionState ActionState;
 
         /// <summary>The action being wound up (valid while ActionState is WindUp or Sliding).</summary>
