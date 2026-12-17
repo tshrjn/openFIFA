@@ -42,6 +42,7 @@ ci/ipad/ship.sh
 - Target device **iPad only** by default. `-iosDevices universal` (env `IOS_DEVICES`) exports for iPhone and iPad; it also defers the bottom-edge home gesture, because the touch stick is dragged up from there. `ipad.yml` does not pass it and `sim-smoke.sh` tests iPad only. An App Store release with iPhone support cannot drop it later, so treat a universal upload as one-way. **Landscape left and right only**. `UIRequiresFullScreen=YES`: a landscape-only iPad app has to opt out of multitasking.
 - IL2CPP, ARM64, Metal only, IL2CPP code generation "optimize size" to cut Xcode compile time, minimum iOS 16.0.
 - `CFBundleVersion` comes from `-ipadBuildNumber` (ship.sh passes 10-second ticks, as ios-ship does). `-ipadMarketingVersion` is optional.
+- League packs: `ipad.yml` passes `-ipadRosterPacks exclude` unless it is dispatched with `roster_packs=include` (`ship.sh --roster-packs include`). So CI builds ship only the fictional league (`opd`) by default. A local `IosBuild` run still defaults to `include`.
 - `ITSAppUsesNonExemptEncryption=false` is written into Info.plist by the postprocess step.
 - Device export: `DeviceSDK`, with manual signing on the app target: `Apple Distribution` plus the profile `ios-factory com.tshrjn.openfootball`, which is the name ios-factory's `asc profile` creates. `UnityFramework` gets the identity but no profile. `DEVELOPMENT_TEAM` comes from the repo variable `APPLE_TEAM_ID`.
 - Simulator export: `SimulatorSDK` with ARM64, unsigned.
@@ -53,6 +54,7 @@ cd ~/GameDev/openfifa-fidelity
 ci/ipad/ship.sh --check            # export + iPad simulator screenshots (needs only the Unity secrets)
 ci/ipad/ship.sh                    # also TestFlight; prints TESTFLIGHT_URL
 ci/ipad/ship.sh --ref main --no-shots
+ci/ipad/ship.sh --check --roster-packs include   # also ship the real-league packs (not for public builds)
 ```
 
 `ship.sh` never pushes. The ref has to be on GitHub already. Results go to `OpenFifa/.build/<n>/`: `shots/`

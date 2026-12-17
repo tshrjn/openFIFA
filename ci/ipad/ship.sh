@@ -4,6 +4,8 @@
 # usage: ci/ipad/ship.sh [--check] [--no-shots] [--ref <branch>] [--notes "what to test"]
 #   --check     export + simulator smoke test + screenshots only (needs only the Unity secrets)
 #   (default)   also archive, sign, upload to TestFlight, wait for Apple and add the internal testers
+#   --roster-packs exclude|include  default exclude: the app ships only the fictional league (opd);
+#               include also ships the real-league packs in StreamingAssets/Rosters/Packs
 # Output: OpenFifa/.build/<build number>/{shots,logs,result.env,failed.log}
 set -euo pipefail
 REPO=${OPENFIFA_REPO:-tshrjn/openFIFA}
@@ -15,16 +17,18 @@ log() { printf '\033[1;34m==>\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit "${2:-1}"; }
 kv() { sed -n "s/^$1=//p" | tail -1; }
 
-check=0; shots=true; notes="Kick off a match and send feedback from TestFlight."
+check=0; shots=true; notes="Kick off a match and send feedback from TestFlight."; packs=exclude
 ref=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)
 while [ $# -gt 0 ]; do
   case $1 in
     --check) check=1 ;; --no-shots) shots=false ;;
     --ref) ref=$2; shift ;; --notes) notes=$2; shift ;;
+    --roster-packs) packs=${2:-}; shift ;;
     *) die "unknown option $1" ;;
   esac; shift
 done
 [ $check = 1 ] && [ $shots = false ] && die "--check with --no-shots does nothing"
+case $packs in exclude|include) ;; *) die "--roster-packs must be exclude or include, not '$packs'" ;; esac
 
 # The ref must be pushed and match local HEAD (this script never pushes; the coordinator does).
 remote_sha=$(git -C "$ROOT" ls-remote origin "refs/heads/$ref" | cut -f1)
@@ -61,8 +65,9 @@ if [ $check = 0 ]; then
 fi
 
 upload=$([ $check = 1 ] && echo false || echo true)
-log "dispatching ipad.yml on $ref (build $BN, upload=$upload, screenshots=$shots)"
-gh workflow run ipad.yml -R "$REPO" --ref "$ref" -f build_number="$BN" -f upload="$upload" -f screenshots="$shots" >/dev/null
+log "dispatching ipad.yml on $ref (build $BN, upload=$upload, screenshots=$shots, roster packs=$packs)"
+gh workflow run ipad.yml -R "$REPO" --ref "$ref" -f build_number="$BN" -f upload="$upload" -f screenshots="$shots" \
+  -f roster_packs="$packs" >/dev/null
 run=""
 for _ in $(seq 1 40); do
   run=$(gh run list -R "$REPO" -w ipad.yml -L 20 --json databaseId,displayTitle \
@@ -82,7 +87,7 @@ if [ $ok = 0 ]; then
   die "build $BN failed; logs in OpenFifa/.build/$BN" 1
 fi
 [ -d "$out/shots" ] && { log "screenshots: $out/shots"; cat "$out/shots/status.txt" 2>/dev/null || true; }
-{ echo "BUILD_NUMBER=$BN"; echo "RUN_URL=https://github.com/$REPO/actions/runs/$run"; } > "$out/result.env"
+{ echo "BUILD_NUMBER=$BN"; echo "ROSTER_PACKS=$packs"; echo "RUN_URL=https://github.com/$REPO/actions/runs/$run"; } > "$out/result.env"
 if [ $check = 1 ]; then echo "CHECK_OK=1"; echo "SHOTS=$out/shots"; exit 0; fi
 
 log "waiting for Apple to process build $BN"
