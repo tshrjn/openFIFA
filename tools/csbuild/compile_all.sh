@@ -5,16 +5,23 @@ set -uo pipefail
 P="$(cd "${1:-$(dirname "$0")/../..}" && pwd)/OpenFifa"; cd "$P"
 U="$HOME/Unity/6000.3.10f1/Editor/Data"; DOTNET="$U/NetCoreRuntime/dotnet"; CSC="$U/DotNetSdkRoslyn/csc.dll"
 OUT="${OUT:-$P/../build/csbuild/asm}"; rm -rf "$OUT"; mkdir -p "$OUT"
-DAG=$(ls -d Library/Bee/artifacts/*E.dag | head -1)
+LIB="${UNITY_LIBRARY_DIR:-$P/Library}"
+if [ ! -d "$LIB/Bee/artifacts" ] || [ ! -f "$LIB/ScriptAssemblies/Unity.InputSystem.dll" ]; then
+  COMMON="$(git -C "$P/.." rev-parse --git-common-dir 2>/dev/null || true)"
+  [ -n "$COMMON" ] && LIB="$(cd "$P/.." && cd "$COMMON/.." && pwd)/OpenFifa/Library"
+fi
+DAG=$(ls -d "$LIB"/Bee/artifacts/*E.dag | head -1)
+cat "$DAG"/*.rsp | grep '^-r:' | grep -v 'OpenFifa\.' | sed "s|^-r:\"Library/|-r:\"$LIB/|g; s|^-r:Library/|-r:$LIB/|g" | sort -u | while IFS= read -r ref; do
+  p="${ref#-r:}"; p="${p#\"}"; p="${p%\"}"
+  [ -f "$p" ] && echo "$ref"
+done > "$OUT/allrefs.txt"
 fail=0
 build() { # name asmdef-dir
   local name="$1" dir="$2" rsp="$DAG/$1.rsp"
   [ -f "$rsp" ] || { rsp="$DAG/OpenFifa.Gameplay.rsp"; }
   local nested; nested=$(find "$dir" -mindepth 2 -name '*.asmdef' -printf '%h\n')
   local new="$OUT/$name.rsp"
-  grep -v '^"Assets\|^-out:\|^-refout:\|OpenFifa\.[A-Za-z.]*\.\(dll\|ref\.dll\)"\?$\|^-warnaserror' "$rsp" > "$new"
-  # Package/engine references: union over all editor-dag response files (main may have added asmdef references).
-  cat "$DAG"/*.rsp | grep '^-r:' | grep -v 'OpenFifa\.' | sort -u > "$OUT/allrefs.txt"
+  grep -v '^"Assets\|^-out:\|^-refout:\|OpenFifa\.[A-Za-z.]*\.\(dll\|ref\.dll\)"\?$\|^-warnaserror' "$rsp" | sed "s|\"Library/|\"$LIB/|g; s|:Library/|:$LIB/|g" > "$new"
   grep -v '^-r:' "$new" > "$new.tmp"; cat "$OUT/allrefs.txt" >> "$new.tmp"; mv "$new.tmp" "$new"
   local asmdef; asmdef=$(find "$dir" -maxdepth 1 -name '*.asmdef' | head -1)
   for r in $(python3 -c "import json;print(' '.join(x for x in json.load(open('$asmdef')).get('references',[]) if x.startswith('OpenFifa')))"); do

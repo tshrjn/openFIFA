@@ -29,5 +29,8 @@ namespace OpenFifa.Core
 
         /// <summary>Throw-ins use the pass solver with a capped speed and a release height.</summary>
         public bool IsThrowIn;
+
+        /// <summary>Stationary dead-ball penalty kick from 11m (tighter spot-kick aim spread than open play).</summary>
+        public bool IsPenalty;
     }
 }

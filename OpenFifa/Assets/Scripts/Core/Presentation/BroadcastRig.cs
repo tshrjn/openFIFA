@@ -24,7 +24,7 @@ namespace OpenFifa.Core
         /// <summary>Vertical field of view (deg): players ~42 px tall at 720p in mid-pitch.</summary>
         public const float DefaultFov = 27f;
 
-        /// <summary>EA FC 26 Tele Broadcast preset constants (~79.8 px player height at 720p / ~11.1% frame height).</summary>
+        /// <summary>EA FC 26 Tele Broadcast preset constants (~79.8 px player height at 720p, ~11.1% frame height, full pitch framing).</summary>
         public const float EaTeleHeight = 18.0f;
         public const float EaTeleNearSetback = 23.0f;
         public const float EaTeleFarSetback = 10.0f;
@@ -33,6 +33,42 @@ namespace OpenFifa.Core
         public const float EaTeleMaxPitchDegrees = 32.5f;
         public const float EaTeleMaxYawDegrees = 27.0f;
         public const float EaTeleBallScreenFromTop = 0.56f;
+
+        /// <summary>Single-source-of-truth widened EA Tele Broadcast rig used by both Unity and GameplayBench (~58-62 px player height, 5+ teammates visible).</summary>
+        public const float EaTeleWideHeight = 20.5f;
+        public const float EaTeleWideNearSetback = 31.0f;
+        public const float EaTeleWideFarSetback = 18.0f;
+        public const float EaTeleWideFov = 22.0f;
+
+        /// <summary>Single-source-of-truth over-the-shoulder Behind-the-Taker Penalty Camera rig (full taker head-to-boots, ball on spot &amp; GK cleanly framed).</summary>
+        public const float PenaltyCamHeight = 3.15f;
+        public const float PenaltyCamBack = 9.90f;
+        public const float PenaltyCamSideOffset = 1.35f;
+        public const float PenaltyCamFov = 38.0f;
+        public const float PenaltyCamLookHeight = 0.85f;
+
+        /// <summary>Single-source-of-truth Throw-In Camera rig framing the touchline taker's feet on line, overhead hold, and nearest receivers.</summary>
+        public const float ThrowInCamHeight = 2.85f;
+        public const float ThrowInCamBack = 7.30f;
+        public const float ThrowInCamFov = 40.0f;
+        public const float ThrowInCamLookInfield = 8.50f;
+        public const float ThrowInCamLookHeight = 0.95f;
+
+        /// <summary>Single-source-of-truth Behind-the-Ball Attacking Direct Free Kick Camera framing full taker body, ball on grass, 9.15 m wall, and goal.</summary>
+        public const float FreeKickCamHeight = 2.75f;
+        public const float FreeKickCamBack = 9.60f;
+        public const float FreeKickCamSideOffset = 1.95f;
+        public const float FreeKickCamFov = 38.0f;
+        public const float FreeKickCamLookHeight = 1.05f;
+
+        /// <summary>Single-source-of-truth Corner Kick Camera positioned outside the corner quadrant framing the flag, ball, taker, full 18-yard box, and both goalposts.</summary>
+        public const float CornerCamHeight = 3.70f;
+        public const float CornerCamBackX = 5.60f;
+        public const float CornerCamBackZ = 6.10f;
+        public const float CornerCamFov = 51.5f;
+        public const float CornerCamLookXOffset = 6.80f;
+        public const float CornerCamLookZInset = 9.50f;
+        public const float CornerCamLookHeight = 1.12f;
 
         /// <summary>
         /// Camera depth behind the near (+X) touchline for a framed point at <paramref name="focusX"/>: linear from
@@ -63,6 +99,26 @@ namespace OpenFifa.Core
         {
             float pitch = RawPitchDegrees(height, horizontalDistance, verticalFovDegrees, fromTop);
             return pitch < minPitchDegrees ? minPitchDegrees : (pitch > maxPitchDegrees ? maxPitchDegrees : pitch);
+        }
+
+        /// <summary>
+        /// Smooth C1 soft-knee pitch compression into [<paramref name="minPitchDegrees"/>, <paramref name="maxPitchDegrees"/>]
+        /// with a <paramref name="kneeDegrees"/> easing shoulder, avoiding abrupt tilt-clamp snaps near touchlines/ends.
+        /// </summary>
+        public static float SoftKneePitchDegrees(float height, float horizontalDistance, float verticalFovDegrees, float fromTop,
+            float minPitchDegrees, float maxPitchDegrees, float kneeDegrees = 3.0f)
+        {
+            float raw = RawPitchDegrees(height, horizontalDistance, verticalFovDegrees, fromTop);
+            float lo = minPitchDegrees + kneeDegrees;
+            float hi = maxPitchDegrees - kneeDegrees;
+            if (raw >= lo && raw <= hi) return raw;
+            if (raw < lo)
+            {
+                float d = lo - raw;
+                return lo - kneeDegrees * (d / (d + kneeDegrees));
+            }
+            float du = raw - hi;
+            return hi + kneeDegrees * (du / (du + kneeDegrees));
         }
 
         /// <summary>

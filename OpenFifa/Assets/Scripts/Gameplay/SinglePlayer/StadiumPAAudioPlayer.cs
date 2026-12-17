@@ -25,8 +25,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private const int ParallelLoads = 4;
         private const float FadeSeconds = 0.15f;
-        private const double GoalDelaySeconds = 0.9;
-        private const double CardDelaySeconds = 0.25;
+        private const double GoalDelaySeconds = 1.6;
+        private const double CardDelaySeconds = 0.15;
         private const double HalfTimeDelaySeconds = 0.45;
         private const double AddedTimeDelaySeconds = 0.35;
         private const double MaxWaitForCommentaryGapSeconds = 2.6;
@@ -289,9 +289,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
                             break;
                         case MatchEventType.HalfTime:
                             EnqueueAnnouncement(PaCategoryHalfTime, presentationTime + HalfTimeDelaySeconds, true, 0f);
-                            break;
-                        case MatchEventType.YellowCard:
-                            EnqueueAnnouncement(PaCategoryYellowCard, presentationTime + CardDelaySeconds, false, pan);
                             break;
                         case MatchEventType.RedCard:
                             EnqueueAnnouncement(PaCategoryRedCard, presentationTime + CardDelaySeconds, true, pan);

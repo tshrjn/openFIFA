@@ -29,6 +29,7 @@ namespace OpenFifa.Gameplay
         // Runtime-created UI root (if no serialized references)
         private Canvas _canvas;
         private GameObject _hudRoot;
+        public bool UiCreated => _uiCreated;
         private bool _uiCreated;
 
         /// <summary>Whether the lobby HUD is currently visible.</summary>

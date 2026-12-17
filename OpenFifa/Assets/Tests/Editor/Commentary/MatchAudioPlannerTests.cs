@@ -117,11 +117,11 @@ namespace OpenFifa.Tests.Editor
             var d1 = p.Plan(new[] { new MatchEvent { Type = MatchEventType.DribbleTouch, Speed = 6f } }, ball, WeatherType.Clear, 0.2f, 0f, 1.00);
             Assert.IsTrue(HasKeyPrefix(d1, "SFX/kick_soft_"));
 
-            var d2 = p.Plan(new[] { new MatchEvent { Type = MatchEventType.DribbleTouch, Speed = 6f } }, ball, WeatherType.Clear, 0.2f, 0f, 1.08);
-            Assert.IsFalse(HasKeyPrefix(d2, "SFX/kick_soft_"), "dribble inside 0.14s must be suppressed");
+            var d2 = p.Plan(new[] { new MatchEvent { Type = MatchEventType.DribbleTouch, Speed = 6f } }, ball, WeatherType.Clear, 0.2f, 0f, 1.15);
+            Assert.IsFalse(HasKeyPrefix(d2, "SFX/kick_soft_"), "dribble inside 0.22s must be suppressed");
 
-            var d3 = p.Plan(new[] { new MatchEvent { Type = MatchEventType.DribbleTouch, Speed = 6f } }, ball, WeatherType.Clear, 0.2f, 0f, 1.15);
-            Assert.IsTrue(HasKeyPrefix(d3, "SFX/kick_soft_"), "dribble after 0.14s should play");
+            var d3 = p.Plan(new[] { new MatchEvent { Type = MatchEventType.DribbleTouch, Speed = 6f } }, ball, WeatherType.Clear, 0.2f, 0f, 1.24);
+            Assert.IsTrue(HasKeyPrefix(d3, "SFX/kick_soft_"), "dribble after 0.22s should play");
 
             // Bounce rate limit (min 0.08s apart)
             var air = new SimBall { Position = new SimVec3(0f, 0.9f, 0f), Velocity = new SimVec3(0f, -4f, 0f), Grounded = false };
@@ -287,6 +287,47 @@ namespace OpenFifa.Tests.Editor
                 return sb.ToString();
             }
             Assert.AreEqual(Run(), Run());
+        }
+
+        [Test]
+        public void AdvantageRecall_EmitsFoulWhistle_WhileAdvantageRealized_EmitsApplause()
+        {
+            var p = new MatchAudioPlanner(19u);
+            var ball = GroundedBall(8f, 12f);
+            // Foul with Value > 0.5 plays advantage: boo only, no whistle.
+            var foulAdv = p.Plan(new[] { new MatchEvent { Type = MatchEventType.Foul, Value = 1f, Position = new SimVec3(8f, 0f, 12f) } },
+                ball, WeatherType.Clear, 0.4f, 0f, 2.0);
+            Assert.IsFalse(HasKeyPrefix(foulAdv, "SFX/whistle_"), "no whistle when advantage is initially played");
+
+            // Advantage started (Detail == 0): play-on continues with ZERO whistle!
+            var started = p.Plan(new[] { new MatchEvent { Type = MatchEventType.Advantage, Detail = 0, Position = new SimVec3(8f, 0f, 12f) } },
+                ball, WeatherType.Clear, 0.4f, 0f, 2.5);
+            Assert.IsFalse(HasKeyPrefix(started, "SFX/whistle_"), "advantage start (Detail=0) must NOT blow whistle");
+
+            // Advantage recalled (Detail == 2): referee blows whistle_foul immediately!
+            var recalled = p.Plan(new[] { new MatchEvent { Type = MatchEventType.Advantage, Detail = 2, Position = new SimVec3(8f, 0f, 12f) } },
+                ball, WeatherType.Clear, 0.4f, 0f, 3.5);
+            Assert.IsTrue(HasKeyPrefix(recalled, "SFX/whistle_foul"), "recalled advantage (Detail=2) must blow foul whistle");
+
+            // Advantage realized (Detail == 1): crowd applause, no whistle!
+            var realized = p.Plan(new[] { new MatchEvent { Type = MatchEventType.Advantage, Detail = 1, Position = new SimVec3(8f, 0f, 24f) } },
+                ball, WeatherType.Clear, 0.6f, 0f, 6.0);
+            Assert.IsFalse(HasKeyPrefix(realized, "SFX/whistle_"), "realized advantage (Detail=1) must not blow whistle");
+        }
+
+        [Test]
+        public void BroadcastScreenPan_FarTouchlineAtScreenCentre_PansToZero()
+        {
+            var p = new MatchAudioPlanner(23u);
+            p.UseBroadcastScreenPan = true;
+            p.CameraFocusZ = 14f;
+            p.VisibleHalfWidth = 26f;
+            // Far touchline (X = -34 m) directly at screen centre (Z = CameraFocusZ) MUST pan to 0.0!
+            Assert.AreEqual(0f, p.ComputeBroadcastPan(new SimVec3(-34f, 0f, 14f)), 1e-5f);
+            Assert.AreEqual(0f, p.ComputeBroadcastPan(new SimVec3(34f, 0f, 14f)), 1e-5f);
+            // Screen-right (+Z) pans positive, screen-left (-Z) pans negative, both clamped cleanly to [-0.55, +0.55].
+            Assert.AreEqual(0.55f, p.ComputeBroadcastPan(new SimVec3(-30f, 0f, 48f)), 1e-5f);
+            Assert.AreEqual(-0.55f, p.ComputeBroadcastPan(new SimVec3(30f, 0f, -20f)), 1e-5f);
         }
     }
 }

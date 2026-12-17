@@ -82,6 +82,10 @@ namespace OpenFifa.Core
         /// <summary>Latest movement stick intent (used for directional first touch and agile cuts).</summary>
         public SimVec3 MoveIntent;
 
+        /// <summary>Active change-of-direction cut floor and entry speed (0 = no active cut; tick-rate invariant).</summary>
+        public float CodFloorSpeed;
+        public float CodEntrySpeed;
+
         /// <summary>Wind-up start tick and timed-finishing evaluation state for shots.</summary>
         public int WindUpStartTick;
         public TimedFinishGrade TimedFinishGrade;

@@ -127,7 +127,16 @@ namespace OpenFifa.Core
         /// the opponents' goal line from <see cref="AimAssist.ShotTarget"/>.
         /// </summary>
         public static PlayerIntent ToIntent(in ControlIntent ci, float cameraYaw, MatchSim sim, int controlledId,
-            IReadOnlyList<ControlPlayerInfo> teammates, float passAssist, float shotAssist)
+            IReadOnlyList<ControlPlayerInfo> teammates, float passAssist, float shotAssist) =>
+            ToIntent(ci, cameraYaw, sim, controlledId, teammates, passAssist, shotAssist, null);
+
+        /// <summary>
+        /// Full overload accepting live <paramref name="opponents"/> so <see cref="AimAssist.PassDirection"/> penalizes
+        /// occluded passing lanes alongside runner velocity and power-bar targeting.
+        /// </summary>
+        public static PlayerIntent ToIntent(in ControlIntent ci, float cameraYaw, MatchSim sim, int controlledId,
+            IReadOnlyList<ControlPlayerInfo> teammates, float passAssist, float shotAssist,
+            IReadOnlyList<ControlPlayerInfo> opponents)
         {
             var intent = PlayerIntent.Idle;
             if (controlledId < 0) return intent;
@@ -171,7 +180,8 @@ namespace OpenFifa.Core
 
             if (PlayerIntent.IsPassAction(act))
             {
-                SimVec3 dir = AimAssist.PassDirection(p.Position, controlledId, stick, teammates, passAssist, out int target);
+                SimVec3 dir = AimAssist.PassDirection(p.Position, controlledId, stick, teammates, passAssist, out int target,
+                    intent.Power, opponents, sim.Config.Actions, sim.Config.Ball);
                 intent.Aim = dir;
                 intent.TargetPlayerId = target;
                 if (target >= 0 && act == IntentAction.Pass)

@@ -92,11 +92,11 @@ namespace OpenFifa.Core
         private readonly CommentaryLineBank _bank;
         private readonly CommentaryConfig _config;
         private readonly CommentaryRandom _rng;
-        private readonly Dictionary<string, double> _categoryLastUsed = new Dictionary<string, double>(StringComparer.Ordinal);
-        private readonly Dictionary<string, double> _lineLastUsed = new Dictionary<string, double>(StringComparer.Ordinal);
+        private readonly Dictionary<string, double> _categoryLastUsed = new Dictionary<string, double>(64, StringComparer.Ordinal);
+        private readonly Dictionary<string, double> _lineLastUsed = new Dictionary<string, double>(256, StringComparer.Ordinal);
         private readonly int[] _maxDeficit = new int[2];
         private readonly bool[] _ctxFlags = new bool[Contexts.Length];
-        private readonly Dictionary<string, int> _goalsBy = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _goalsBy = new Dictionary<string, int>(16, StringComparer.Ordinal);
         private readonly CommentaryEvent _lull = new CommentaryEvent { Type = CommentaryEventType.Lull };
         private int _lastMinute, _lastHome, _lastAway;
         private double _lastActivity = double.NegativeInfinity;
@@ -287,7 +287,7 @@ namespace OpenFifa.Core
                     _pendingPbp = default;
                     if (!StartPbp(p, now, cues)) _pendingPbp = p;
                 }
-                else if (_pbp.Interruptible && cat.Priority > _pbp.Priority && _pbp.EndTime - now > _config.InterruptGrace)
+                else if (_pbp.Interruptible && cat.Priority > _pbp.Priority && now >= _pbp.StartTime && _pbp.EndTime - now > _config.InterruptGrace)
                 {
                     cues.Add(new CommentaryCue(CommentaryCueKind.Stop, _pbp));
                     _pbp.EndTime = now;
@@ -457,6 +457,7 @@ namespace OpenFifa.Core
         /// <summary>Starts a lead line; false when the analyst holds the floor (the caller queues it).</summary>
         private bool StartPbp(Pending p, double now, List<CommentaryCue> cues)
         {
+            if (now < _pbpIdleSince || now < _lastActivity - 1e-6) return false;
             if (AnalystHolds(p.Category)) return false;
             var u = Build(p, now);
             if (u == null) return true;

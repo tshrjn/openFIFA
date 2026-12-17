@@ -74,6 +74,13 @@ namespace OpenFifa.Core
                         _s.Players[i].Velocity -= n * dvi;
                         _s.Players[j].Velocity += n * dvj;
                     }
+                    else if (ac.CarrierLateralBargeFactor > 0f)
+                    {
+                        // Lateral-only shoulder-barge impulse: nudges lighter players off line in shoulder-to-shoulder
+                        // races without dead-stopping forward momentum.
+                        ApplyLateralBarge(ref _s.Players[i], -n, dvi * ac.CarrierLateralBargeFactor);
+                        ApplyLateralBarge(ref _s.Players[j], n, dvj * ac.CarrierLateralBargeFactor);
+                    }
 
                     if (TeamOf(i) == TeamOf(j)) continue;
                     int knocked = dvi >= dvj ? i : j;
@@ -103,9 +110,21 @@ namespace OpenFifa.Core
             return SimMath.Max(40f, m);
         }
 
+        private static void ApplyLateralBarge(ref SimPlayer p, SimVec3 dir, float mag)
+        {
+            SimVec3 vel = p.Velocity.Flat;
+            float spd = vel.Magnitude;
+            if (spd < 0.5f) return;
+            SimVec3 fwd = vel / spd;
+            SimVec3 lat = dir - fwd * SimVec3.Dot(dir, fwd);
+            if (lat.SqrMagnitude < 1e-4f) return;
+            p.Velocity = new SimVec3(vel.X + lat.X * mag, 0f, vel.Z + lat.Z * mag);
+        }
+
         /// <summary>
-        /// Applies a speed change <paramref name="dv"/> (m/s) to <paramref name="id"/>'s balance. Returns 0 held up,
-        /// 1 stumbled (off balance; a carrier spills the ball), 2 went down.
+        /// Applies a speed change <paramref name="dv"/> (m/s) to <paramref name="id"/>'s balance using a smooth
+        /// logistic model around the player's balance/strength threshold (fair, non-binary shoulder duels).
+        /// Returns 0 held up, 1 stumbled (off balance; a carrier spills the ball), 2 went down.
         /// </summary>
         private int KnockBody(int id, int by, float dv)
         {
@@ -114,7 +133,7 @@ namespace OpenFifa.Core
             SimPlayerAttributes a = AttributesOf(id);
             float steady = 0.7f * SimPlayerAttributes.N(a.Balance) + 0.3f * SimPlayerAttributes.N(a.Strength);
             float limit = ac.StumbleDeltaVMin + ac.StumbleDeltaVRange * steady;
-            if (dv <= limit || _s.Tick < p.KnockImmuneUntilTick) return 0;
+            if (_s.Tick < p.KnockImmuneUntilTick) return 0;
 
             if (dv > limit + ac.FallDeltaVOver && !a.IsGoalkeeper)
             {
@@ -122,10 +141,14 @@ namespace OpenFifa.Core
                 return 2;
             }
 
+            if (dv < limit * 0.75f) return 0;
+            float pStumble = SimMath.Logistic((dv - limit) * ac.KnockBodyLogisticSlope);
+            if (_s.Rng.NextFloat() >= pStumble) return 0;
+
             p.OffBalanceUntilTick = _s.Tick + _cfg.SecondsToTicks(ac.StumbleSeconds);
             if (_s.Owner == id && !_s.KeeperHolding)
             {
-                float over = SimMath.Clamp01((dv - limit) / ac.FallDeltaVOver);
+                float over = SimMath.Clamp01(SimMath.Max(0.25f, (dv - limit * 0.75f) / ac.FallDeltaVOver));
                 float pSpill = over * SimMath.Max(0f, ac.SpillControlBase - SimPlayerAttributes.N(a.BallControl));
                 if (_s.Rng.NextFloat() < pSpill) SpillBall(id, by);
             }

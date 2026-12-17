@@ -89,7 +89,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         private const string PrefCam = "eafc.visual.cameraPreset";
         private const string PrefQual = "eafc.visual.qualityTier";
         private const string PrefRadar = "eafc.visual.radarMode";
-        private const string PrefSubs = "eafc.visual.subtitles";
+        private const string PrefSubs = "eafc.visual.subtitles.v2";
         private const string PrefPreset = "eafc.controls.preset";
         private const string PrefTimed = "eafc.controls.timedFinishing";
         private const string PrefPassAssist = "eafc.controls.passAssist";
@@ -112,7 +112,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         public EaFcCameraPreset CameraPreset = EaFcCameraPreset.EaTele;
         public RenderQualityTier QualityTier = RenderQualityTier.High;
         public EaFcRadarMode RadarMode = EaFcRadarMode.Mode2D;
-        public bool SubtitlesEnabled = true;
+        public bool SubtitlesEnabled = false;
 
         public int ControlPresetIndex; // 0 = Classic, 1 = Alternate
         public bool TimedFinishingEnabled = true;
@@ -142,7 +142,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             QualityTier = cliQuality ? BroadcastLighting.Quality.Tier
                 : (RenderQualityTier)Mathf.Clamp(PlayerPrefs.GetInt(PrefQual, (int)defaultTier), 0, 1);
             RadarMode = (EaFcRadarMode)Mathf.Clamp(PlayerPrefs.GetInt(PrefRadar, 0), 0, 2);
-            SubtitlesEnabled = PlayerPrefs.GetInt(PrefSubs, 1) != 0;
+            SubtitlesEnabled = PlayerPrefs.GetInt(PrefSubs, 0) != 0;
 
             ControlPresetIndex = Mathf.Clamp(PlayerPrefs.GetInt(PrefPreset, 0), 0, 1);
             TimedFinishingEnabled = PlayerPrefs.GetInt(PrefTimed, 1) != 0;
@@ -684,44 +684,26 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         {
             if (s.Sim.Tick > 0 || PreMatchSheet == null) return;
 
-            var pitch = s.Sim.Config.Pitch;
-            var form = PreMatchTactics.Formation;
-            var targetArr = teamIdx == 0 ? s.Sim.Setup.Home : s.Sim.Setup.Away;
-            var formSpots = teamIdx == 0 ? s.Sim.Setup.HomeFormation : s.Sim.Setup.AwayFormation;
-            int first = teamIdx * MatchSetup.PlayersPerTeam;
-
-            for (int slot = 0; slot < MatchSetup.PlayersPerTeam; slot++)
+            int count = MatchSetup.PlayersPerTeam;
+            var attrs = new SimPlayerAttributes[count];
+            var names = new string[count];
+            var ids = new string[count];
+            int first = teamIdx * count;
+            for (int slot = 0; slot < count; slot++)
             {
-                var aiSlot = TeamAIFormations.GetSlot(form, slot);
-                var spot = RosterMatchBuilder.KickOffSpot(aiSlot, pitch, slot);
-                formSpots[slot] = spot;
-                int sign = s.Sim.AttackSign(teamIdx == 0 ? SimTeam.Home : SimTeam.Away);
-                s.Sim.State.Players[first + slot].Position = new SimVec3(spot.X * sign, 0f, spot.Z * sign);
-
-                if (PreMatchSheet.Starters[slot] != null)
-                {
-                    var rp = PreMatchSheet.Starters[slot];
-                    var attr = RosterMatchBuilder.ToSimAttributes(rp);
-                    attr.IsGoalkeeper = slot == 0;
-                    targetArr[slot] = attr;
-                    int id = first + slot;
-                    if (Controller.Names != null && id < Controller.Names.Length) Controller.Names[id] = rp.KnownAs;
-                    if (Controller.ShirtNumbers != null && id < Controller.ShirtNumbers.Length) Controller.ShirtNumbers[id] = rp.ShirtNumber;
-                    if (s.Options.PlayerIds != null && id < s.Options.PlayerIds.Length) s.Options.PlayerIds[id] = rp.Id;
-                    s.Stats.SetPlayerMetadata(id, rp.KnownAs, rp.Id);
-                }
+                var rp = PreMatchSheet.Starters[slot];
+                if (rp == null) continue;
+                attrs[slot] = RosterMatchBuilder.ToSimAttributes(rp);
+                names[slot] = rp.KnownAs;
+                ids[slot] = rp.Id;
+                int id = first + slot;
+                if (Controller.Names != null && id < Controller.Names.Length) Controller.Names[id] = rp.KnownAs;
+                if (Controller.ShirtNumbers != null && id < Controller.ShirtNumbers.Length) Controller.ShirtNumbers[id] = rp.ShirtNumber;
             }
 
-            if (PreMatchSheet.Bench != null && PreMatchSheet.Bench.Length > 0)
-            {
-                var benchNames = PreMatchSheet.GetBenchNames();
-                var benchIds = PreMatchSheet.GetBenchIds();
-                if (teamIdx == 0) { s.Options.HomeBenchNames = benchNames; s.Options.HomeBenchIds = benchIds; }
-                else { s.Options.AwayBenchNames = benchNames; s.Options.AwayBenchIds = benchIds; }
-            }
-
-            s.AI.SetFormation(teamIdx, form);
-            s.AI.RefreshRatings();
+            string[] benchNames = PreMatchSheet.Bench != null && PreMatchSheet.Bench.Length > 0 ? PreMatchSheet.GetBenchNames() : null;
+            string[] benchIds = benchNames != null ? PreMatchSheet.GetBenchIds() : null;
+            s.ApplyPreMatchFormationAndLineup(teamIdx, PreMatchTactics.Formation, attrs, names, ids, benchNames, benchIds);
             Controller.SyncVisuals();
         }
 

@@ -114,11 +114,36 @@ namespace OpenFifa.Core
 
             public float TotalDistance => _dist[_n - 1];
 
+            private static volatile RollTable[] s_sharedRoll;
+            private static readonly object s_sharedRollLock = new object();
+
             public static RollTable For(BallSimConfig cfg)
             {
                 RollTable t = cfg.CachedRollTable;
                 if (t != null && t.Matches(cfg)) return t;
+                RollTable[] shared = s_sharedRoll;
+                if (shared != null)
+                {
+                    for (int i = 0; i < shared.Length; i++)
+                        if (shared[i] != null && shared[i].Matches(cfg))
+                        {
+                            cfg.CachedRollTable = shared[i];
+                            return shared[i];
+                        }
+                }
                 t = Build(cfg);
+                lock (s_sharedRollLock)
+                {
+                    RollTable[] cur = s_sharedRoll;
+                    int sn = cur?.Length ?? 0;
+                    for (int i = 0; i < sn; i++)
+                        if (cur[i] != null && cur[i].Matches(cfg)) { cfg.CachedRollTable = cur[i]; return cur[i]; }
+                    int keepS = System.Math.Min(sn, 7);
+                    var nextS = new RollTable[keepS + 1];
+                    if (keepS > 0) System.Array.Copy(cur, sn - keepS, nextS, 0, keepS);
+                    nextS[keepS] = t;
+                    s_sharedRoll = nextS;
+                }
                 cfg.CachedRollTable = t;
                 return t;
             }

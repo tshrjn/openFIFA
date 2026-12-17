@@ -110,7 +110,8 @@ namespace OpenFifa.Core
         Tackle = 8,
         SlideTackle = 9,
         Jockey = 10,
-        Shield = 11
+        Shield = 11,
+        SkillMove = 12
     }
 
     /// <summary>Why the AI chose a command. For debugging, tests, commentary and animation urgency.</summary>
@@ -183,6 +184,8 @@ namespace OpenFifa.Core
         public float SpeedLimit;
         /// <summary>The player's current top (sprint) speed, m/s, so the adapter can turn <see cref="SpeedLimit"/> into a throttle.</summary>
         public float SprintSpeed;
+        /// <summary>Skill move to trigger when <see cref="Action"/> is <see cref="TeamAIAction.SkillMove"/>.</summary>
+        public SkillMoveKind SkillMove;
 
         public static AIPlayerCommand Idle(int id, SimVec3 pos)
         {

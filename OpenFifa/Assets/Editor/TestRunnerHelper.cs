@@ -11,6 +11,7 @@ namespace OpenFifa.Editor
         private static int _passed;
         private static int _failed;
         private static int _total;
+        public static bool IsRunning => _running;
         private static bool _running;
 
         public static void Execute()

@@ -45,7 +45,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
         // Scorebug.
         private TextMeshProUGUI _homeAbbr, _awayAbbr, _score, _clock, _halfText, _addedText;
         private Image _homeChip, _awayChip, _goalFlashImg;
-        private RectTransform _addedBadge, _goalFlashRect;
+        private RectTransform _addedBadge, _goalFlashRect, _advantageBadge;
+        private bool _advantageShown;
         private readonly Image[,] _redCardPips = new Image[2, 3];
         private readonly int[] _redCardsShown = { -1, -1 };
         private float _goalFlashTimer;
@@ -82,6 +83,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private float _timedHoldTimer;
         private TimedFinishGrade _timedHoldGrade = TimedFinishGrade.None;
 
+        // Compact set-piece aim & power telegraph pill (shown ONLY during Penalty / FreeKick / Corner restarts).
+        private RectTransform _setPiecePill, _setPieceAimPip, _setPiecePowerFill;
+        private TextMeshProUGUI _setPieceTitle;
+
         // Radar.
         private RectTransform _radar, _radarMarkings;
         private readonly RectTransform[] _radarDot = new RectTransform[MatchSimState.PlayerCount];
@@ -103,12 +108,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private SinglePlayerMatchSession _session;
         private Color _homeCol, _awayCol;
+        private bool _radarWasSuppressed;
 
         private void Awake()
         {
             _c = GetComponent<SinglePlayerMatchController>();
             _imgui = GetComponent<SinglePlayerHud>();
-            _director = GetComponent<EaFcUiDirector>();
+            _director = GetComponent<EaFcUiDirector>() ?? FindFirstObjectByType<EaFcUiDirector>();
         }
 
         private void OnDestroy()
@@ -123,7 +129,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void LateUpdate()
         {
-            if (_director == null) _director = GetComponent<EaFcUiDirector>();
+            if (_director == null) _director = GetComponent<EaFcUiDirector>() ?? FindFirstObjectByType<EaFcUiDirector>();
 
             if (!_c.Started || _c.Session == null)
             {
@@ -159,6 +165,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             UpdateScorebug();
             UpdatePanels();
             UpdateChargeAndTimedBar();
+            UpdateSetPieceWidget();
             UpdateRadar();
             UpdateSubtitle();
         }
@@ -190,6 +197,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             BuildScorebug(root);
             BuildPanels(root);
             BuildChargeAndTimedBar();
+            BuildSetPieceWidget(root);
             BuildRadar(root);
             BuildSubtitle(root);
 
@@ -204,6 +212,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             float totalW = mainW + halfW + clockW;
 
             var bug = MakeRect(root, "Scorebug", new Vector2(0f, 1f), new Vector2(20f, -16f), new Vector2(totalW, ScorebugHeight));
+            // Opaque dark broadcast backing frame so the scorebug & clock never bleed into pitchside LED ribbons behind it.
+            Img(bug, "OuterBackdrop", new Vector2(-4f, -3f), new Vector2(totalW + 8f, ScorebugHeight + 6f), new Color(0.03f, 0.04f, 0.06f, 0.96f));
             var back = Img(bug, "Back", Vector2.zero, new Vector2(mainW, ScorebugHeight), EaFcTheme.PanelDark);
             back.sprite = EaFcTheme.ChamferFillSprite;
             back.type = Image.Type.Sliced;
@@ -264,6 +274,16 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _addedText = Txt(_addedBadge, "Txt", Vector2.zero, new Vector2(addedW, ScorebugHeight - 4f), 13.5f, FontStyles.Bold, EaFcTheme.TextDark, TextAlignmentOptions.Center);
             _addedBadge.gameObject.SetActive(false);
 
+            // Minimal Law 12 Advantage play-on pill tucked cleanly beneath the scorebug with an 8 px safe gap
+            _advantageBadge = Child(bug, "AdvantageBadge", new Vector2(0f, -30f), new Vector2(120f, 22f));
+            var advBg = _advantageBadge.gameObject.AddComponent<Image>();
+            advBg.sprite = EaFcTheme.ChamferFillSprite;
+            advBg.type = Image.Type.Sliced;
+            advBg.color = EaFcTheme.AccentVolt;
+            advBg.raycastTarget = false;
+            Txt(_advantageBadge, "Txt", Vector2.zero, new Vector2(120f, 22f), 11f, FontStyles.Bold, EaFcTheme.TextDark, TextAlignmentOptions.Center).text = "ADVANTAGE";
+            _advantageBadge.gameObject.SetActive(false);
+
             // Animated goal flash overlay bar across scorebug
             _goalFlashImg = Img(bug, "GoalFlash", Vector2.zero, new Vector2(0f, ScorebugHeight), new Color(0.22f, 0.96f, 0.48f, 0f));
             _goalFlashRect = _goalFlashImg.rectTransform;
@@ -314,9 +334,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private void BuildChargeAndTimedBar()
         {
             // Attached cleanly on top of the Home player panel (re-parented dynamically if HumanTeam == Away).
-            _chargeRoot = MakeRect(_panel[0], "ChargeBar", new Vector2(0.5f, 1f), new Vector2(0f, 6f), new Vector2(PanelWidth, 8f));
+            _chargeRoot = MakeRect(_panel[0], "ChargeBar", new Vector2(0.5f, 1f), new Vector2(0f, 8f), new Vector2(PanelWidth, 8f));
             _chargeRoot.pivot = new Vector2(0.5f, 0f);
-            Img(_chargeRoot, "Bg", Vector2.zero, new Vector2(PanelWidth, 8f), new Color(0.03f, 0.04f, 0.07f, 0.88f));
+            Img(_chargeRoot, "Bg", Vector2.zero, new Vector2(PanelWidth, 8f), new Color(0.03f, 0.04f, 0.07f, 0.90f));
             var cFill = Img(_chargeRoot, "Fill", new Vector2(2f, 2f), new Vector2(PanelWidth - 4f, 4f), EaFcTheme.AccentVolt);
             _chargeFill = cFill.rectTransform;
             _chargeFill.anchorMin = Vector2.zero;
@@ -324,12 +344,14 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _chargeFill.offsetMin = new Vector2(2f, 2f);
             _chargeFill.offsetMax = new Vector2(-2f, -2f);
             _chargeFillImg = cFill;
+            var pLbl = Txt(_chargeRoot, "PowerLabel", new Vector2(PanelWidth + 6f, -3f), new Vector2(68f, 16f), 13f, FontStyles.Bold, EaFcTheme.TextPrimary, TextAlignmentOptions.MidlineLeft);
+            pLbl.text = "POWER";
             _chargeRoot.gameObject.SetActive(false);
 
-            // Timed Finishing shrinking marker bar sitting just above the charge bar
-            _timedRoot = MakeRect(_panel[0], "TimedFinishBar", new Vector2(0.5f, 1f), new Vector2(0f, 16f), new Vector2(PanelWidth, 10f));
+            // Timed Finishing shrinking marker bar sitting with clean 4px breathing room above the charge bar
+            _timedRoot = MakeRect(_panel[0], "TimedFinishBar", new Vector2(0.5f, 1f), new Vector2(0f, 20f), new Vector2(PanelWidth, 10f));
             _timedRoot.pivot = new Vector2(0.5f, 0f);
-            Img(_timedRoot, "Bg", Vector2.zero, new Vector2(PanelWidth, 10f), new Color(0.03f, 0.04f, 0.07f, 0.90f));
+            Img(_timedRoot, "Bg", Vector2.zero, new Vector2(PanelWidth, 10f), new Color(0.03f, 0.04f, 0.07f, 0.92f));
             _timedFlashImg = Img(_timedRoot, "Flash", Vector2.zero, new Vector2(PanelWidth, 10f), Color.clear);
 
             // Sweet spot center target (Green/Volt core)
@@ -341,8 +363,35 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _timedLeftMarker = leftM.rectTransform;
             var rightM = Img(_timedRoot, "RightMarker", new Vector2(PanelWidth - 5f, 0f), new Vector2(5f, 10f), EaFcTheme.AccentCyan);
             _timedRightMarker = rightM.rectTransform;
+            var tLbl = Txt(_timedRoot, "TimedLabel", new Vector2(PanelWidth + 6f, -2f), new Vector2(68f, 16f), 13f, FontStyles.Bold, EaFcTheme.AccentVolt, TextAlignmentOptions.MidlineLeft);
+            tLbl.text = "TIMING";
 
             _timedRoot.gameObject.SetActive(false);
+        }
+
+        private void BuildSetPieceWidget(RectTransform root)
+        {
+            const float w = 260f, h = 44f;
+            _setPiecePill = MakeRect(root, "SetPieceWidget", new Vector2(0.5f, 0f), new Vector2(0f, BottomInset), new Vector2(w, h));
+            _setPiecePill.pivot = new Vector2(0.5f, 0f);
+            Img(_setPiecePill, "Bg", Vector2.zero, new Vector2(w, h), new Color(0.04f, 0.06f, 0.10f, 0.90f));
+            Frame(_setPiecePill, "Border", Vector2.zero, new Vector2(w, h), new Color(1f, 1f, 1f, 0.18f));
+            _setPieceTitle = Txt(_setPiecePill, "Title", new Vector2(10f, 24f), new Vector2(w - 20f, 16f), 11f, FontStyles.Bold, EaFcTheme.TextPrimary, TextAlignmentOptions.Center);
+            _setPieceTitle.text = "SET PIECE  •  AIM & POWER";
+            // Aim track + target reticle pip
+            var aimTrack = Img(_setPiecePill, "AimTrack", new Vector2(14f, 14f), new Vector2(w - 28f, 4f), new Color(1f, 1f, 1f, 0.22f));
+            Img(aimTrack.rectTransform, "AimCenter", new Vector2((w - 28f) * 0.5f - 1f, -2f), new Vector2(2f, 8f), EaFcTheme.AccentVolt);
+            var pip = Img(aimTrack.rectTransform, "AimPip", new Vector2((w - 28f) * 0.5f - 5f, -3f), new Vector2(10f, 10f), EaFcTheme.AccentCyan);
+            _setPieceAimPip = pip.rectTransform;
+            // Power track + fill
+            var powBg = Img(_setPiecePill, "PowBg", new Vector2(14f, 5f), new Vector2(w - 28f, 5f), new Color(0.10f, 0.14f, 0.22f, 0.95f));
+            var powFill = Img(powBg.rectTransform, "PowFill", Vector2.zero, new Vector2(w - 28f, 5f), EaFcTheme.AccentVolt);
+            _setPiecePowerFill = powFill.rectTransform;
+            _setPiecePowerFill.anchorMin = Vector2.zero;
+            _setPiecePowerFill.anchorMax = new Vector2(0.45f, 1f);
+            _setPiecePowerFill.offsetMin = Vector2.zero;
+            _setPiecePowerFill.offsetMax = Vector2.zero;
+            _setPiecePill.gameObject.SetActive(false);
         }
 
         private void BuildRadar(RectTransform root)
@@ -509,8 +558,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 _halfText.text = halfCode == 4 ? "FT" : (halfCode == 3 ? "HT" : (halfCode == 2 ? "2ND" : "1ST"));
             }
 
-            // Clock
-            int clock = _c.ClockSeconds();
+            // Clock: scaled match minutes (00:00..90:00 via MatchClock.ToDisplayedMinutes) so scorebug matches event cards.
+            float dispMin = MatchClock.ToDisplayedMinutes(st.Half, st.Clock, cfg.HalfDurationSeconds);
+            int clock = Mathf.Max(0, Mathf.FloorToInt(dispMin * 60f));
             if (clock != _clockKey)
             {
                 _clockKey = clock;
@@ -529,17 +579,24 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 if (showAdded) _addedText.text = $"+{st.AddedTimeMinutes}'";
             }
 
-            // Goal flash bar animation
+            // Advantage play-on pill (zero-alloc visibility toggle)
+            if (_advantageBadge != null && st.AdvantageActive != _advantageShown)
+            {
+                _advantageShown = st.AdvantageActive;
+                _advantageBadge.gameObject.SetActive(_advantageShown);
+            }
+
+            // Goal flash accent bar animation (top 3px stripe only so the dark scorebug stays 100% crisp and legible)
             if (_goalFlashTimer > 0f)
             {
                 _goalFlashTimer = Mathf.Max(0f, _goalFlashTimer - Time.unscaledDeltaTime);
                 float u = 1f - (_goalFlashTimer / 2.2f);
                 float sweep = Mathf.Clamp01(u * 2.5f);
-                float alpha = Mathf.Sin(u * Mathf.PI) * 0.65f;
+                float alpha = Mathf.Sin(u * Mathf.PI) * 0.90f;
                 var c = _goalFlashImg.color;
                 c.a = alpha;
                 _goalFlashImg.color = c;
-                _goalFlashRect.sizeDelta = new Vector2(Mathf.Lerp(20f, 360f, sweep), ScorebugHeight);
+                _goalFlashRect.sizeDelta = new Vector2(Mathf.Lerp(20f, 360f, sweep), 3f);
                 if (_goalFlashTimer <= 0f) _goalFlashImg.enabled = false;
             }
         }
@@ -602,8 +659,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     _yellowPip[side].enabled = yellows > 0;
                 }
 
-                float target = live && id >= 0 ? 1f : 0f;
-                _panelAlpha[side] = Mathf.MoveTowards(_panelAlpha[side], target, dt * 4f);
+                bool overlayHides = _director != null && _director.Overlays != null && _director.Overlays.HidesRadar;
+                // EA FC broadcast clarity: in single-player show only the user's controlled-player plate during open play.
+                bool showSide = session.HumanSlots.Count != 1 || team == session.HumanSlots[0].Team;
+                float target = (!overlayHides && showSide && live && id >= 0) ? 1f : 0f;
+                if (overlayHides) _panelAlpha[side] = 0f;
+                else _panelAlpha[side] = Mathf.MoveTowards(_panelAlpha[side], target, dt * 4f);
                 if (_panelGroup[side].alpha != _panelAlpha[side]) _panelGroup[side].alpha = _panelAlpha[side];
                 var pos = new Vector2(side == 0 ? SideInset : -SideInset, side == 0 ? leftY : rightY);
                 if (_panel[side].anchoredPosition != pos) _panel[side].anchoredPosition = pos;
@@ -640,8 +701,15 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 _timedRoot.SetParent(_panel[side], false);
             }
 
-            // Shot / pass charge bar
+            // Shot / pass charge bar (live input charge, or active controlled-player kick wind-up power)
             float charge = input != null ? Mathf.Clamp01(input.Last.Charge) : 0f;
+            int ctrlId = session.ControlledId;
+            if (charge <= 0.005f && ctrlId >= 0 && ctrlId < MatchSimState.PlayerCount)
+            {
+                ref readonly var cp = ref session.Sim.State.Players[ctrlId];
+                if (cp.ActionState == SimPlayerActionState.WindUp && cp.PendingPower > 0.01f)
+                    charge = Mathf.Clamp01(cp.PendingPower);
+            }
             bool showCharge = charge > 0.005f;
             if (_chargeRoot.gameObject.activeSelf != showCharge) _chargeRoot.gameObject.SetActive(showCharge);
             if (showCharge)
@@ -705,6 +773,42 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (_timedRoot.gameObject.activeSelf != showTimed) _timedRoot.gameObject.SetActive(showTimed);
         }
 
+        private void UpdateSetPieceWidget()
+        {
+            if (_setPiecePill == null) return;
+            var session = _c.Session;
+            if (session == null) { _setPiecePill.gameObject.SetActive(false); return; }
+            var st = session.Sim.State;
+            bool active = st.Phase == SimMatchPhase.AwaitingRestart
+                && (st.PendingRestart == RestartType.Penalty || st.PendingRestart == RestartType.DirectFreeKick || st.PendingRestart == RestartType.Corner);
+            if (_setPiecePill.gameObject.activeSelf != active) _setPiecePill.gameObject.SetActive(active);
+            if (!active) return;
+
+            _setPieceTitle.text = st.PendingRestart == RestartType.Penalty
+                ? "PENALTY  •  AIM & POWER"
+                : (st.PendingRestart == RestartType.DirectFreeKick ? "DIRECT FREE KICK  •  AIM & POWER" : "CORNER KICK  •  DELIVERY & POWER");
+            float aimFrac = 0.5f;
+            float powFrac = 0f;
+            if (_c.Input != null)
+            {
+                var li = _c.Input.Last;
+                if (Mathf.Abs(li.Aim.X) > 0.05f) aimFrac = Mathf.Clamp01(0.5f + li.Aim.X * 0.45f);
+                if (li.Charge > 0.01f) powFrac = Mathf.Clamp01(li.Charge);
+            }
+            if (powFrac <= 0.005f && st.RestartTakerId >= 0 && st.RestartTakerId < MatchSimState.PlayerCount)
+            {
+                var taker = st.Players[st.RestartTakerId];
+                float yaw = taker.Facing;
+                aimFrac = Mathf.Clamp01(0.5f + Mathf.Sin(yaw) * 0.25f);
+                if (taker.ActionState == SimPlayerActionState.WindUp && taker.PendingPower > 0.01f)
+                    powFrac = Mathf.Clamp01(taker.PendingPower);
+            }
+            const float trackW = 260f - 28f;
+            _setPieceAimPip.anchoredPosition = new Vector2(aimFrac * trackW - 5f, -3f);
+            _setPiecePowerFill.gameObject.SetActive(powFrac > 0.005f);
+            _setPiecePowerFill.anchorMax = new Vector2(Mathf.Clamp01(powFrac), 1f);
+        }
+
         private int PanelPlayer(SinglePlayerMatchSession session, SimTeam team)
         {
             var st = session.Sim.State;
@@ -763,11 +867,24 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void UpdateRadarFade()
         {
-            if (_director != null && _director.Overlays != null && _director.Overlays.HidesRadar)
+            var stGoal = _c.Session != null ? _c.Session.Sim.State : null;
+            bool inGoalStoppage = stGoal != null && stGoal.Phase == SimMatchPhase.Stoppage
+                && stGoal.PendingRestart == RestartType.KickOff && stGoal.Tick > 60;
+            bool inSetPieceCam = _c.BroadcastCamera != null && (_c.BroadcastCamera.PenaltyCameraActive
+                || _c.BroadcastCamera.ThrowInCameraActive || _c.BroadcastCamera.FreeKickCameraActive
+                || _c.BroadcastCamera.CornerCameraActive);
+            if (inGoalStoppage || inSetPieceCam || (_director != null && _director.Overlays != null && _director.Overlays.HidesRadar))
             {
                 _radarAlpha = 0f;
                 if (_radarGroup.alpha != 0f) _radarGroup.alpha = 0f;
+                _radarWasSuppressed = true;
                 return;
+            }
+            if (_radarWasSuppressed)
+            {
+                _radarWasSuppressed = false;
+                _radarAlpha = 1f;
+                if (_radarGroup.alpha != 1f) _radarGroup.alpha = 1f;
             }
             var rig = _c.BroadcastCamera;
             if (_radarCam == null && rig != null) _radarCam = rig.GetComponent<Camera>();
@@ -789,6 +906,23 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     Vector3 head = cam.WorldToScreenPoint(rig.Player.position + Vector3.up * 1.85f);
                     covered = feet.z > 0f && HudRadarFade.CoversSpan(minX, minY, maxX, maxY, feet.x, feet.y, head.y, margin);
                 }
+                if (!covered && _c.Session != null)
+                {
+                    var st = _c.Session.Sim.State;
+                    for (int i = 0; i < MatchSimState.PlayerCount; i++)
+                    {
+                        if (st.Players[i].SentOff) continue;
+                        var p = st.Players[i].Position;
+                        Vector3 feet = cam.WorldToScreenPoint(new Vector3(p.X, 0f, p.Z));
+                        if (feet.z <= 0f) continue;
+                        Vector3 head = cam.WorldToScreenPoint(new Vector3(p.X, 1.85f, p.Z));
+                        if (HudRadarFade.CoversSpan(minX, minY, maxX, maxY, feet.x, feet.y, head.y, margin))
+                        {
+                            covered = true;
+                            break;
+                        }
+                    }
+                }
             }
             if (rig != null && rig.GoalCameraActive) covered = true;
             float dt = (float)PresentationClock.FrameSeconds(Time.captureDeltaTime, Time.unscaledDeltaTime);
@@ -805,9 +939,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void UpdateSubtitle()
         {
-            bool subsOn = _director == null || _director.Settings.SubtitlesEnabled;
+            bool overlayHides = _director != null && _director.Overlays != null && _director.Overlays.HidesRadar;
+            bool subsOn = _director != null && _director.Settings.SubtitlesEnabled;
             string sub = _c.Subtitle;
-            bool show = subsOn && !string.IsNullOrEmpty(sub) && Time.unscaledTime <= _c.SubtitleUntil;
+            bool show = !overlayHides && subsOn && !string.IsNullOrEmpty(sub) && Time.unscaledTime <= _c.SubtitleUntil;
             if (show && !ReferenceEquals(sub, _subtitleShown))
             {
                 _subtitleShown = sub;

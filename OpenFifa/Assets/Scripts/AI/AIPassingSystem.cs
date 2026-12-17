@@ -11,6 +11,7 @@ namespace OpenFifa.AI
         [SerializeField] private float _passForceMultiplier = 0.5f;
         [SerializeField] private float _minPassForce = 4f;
         [SerializeField] private float _maxPassForce = 20f;
+        public float EvaluationInterval => _evaluationInterval;
         [SerializeField] private float _evaluationInterval = 0.5f;
 
         private PassEvaluator _evaluator;

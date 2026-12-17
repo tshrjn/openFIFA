@@ -19,29 +19,29 @@ namespace OpenFifa.Core
     /// </summary>
     public static class TeamAITempo
     {
-        public const float WalkSpeed = 1.1f;
+        public const float WalkSpeed = 1.05f;
         /// <summary>A brisk walk (m/s), reached <see cref="BriskWalkDistance"/> m from the spot.</summary>
-        public const float BriskWalk = 1.9f;
+        public const float BriskWalk = 1.70f;
         public const float BriskWalkDistance = 7f;
-        public const float EasyJog = 2.6f;
-        public const float Jog = 3.4f;
+        public const float EasyJog = 2.65f;
+        public const float Jog = 3.55f;
         /// <summary>Distance (m) at which a holder reaches an easy jog.</summary>
         public const float WalkToJogDistance = 13f;
         /// <summary>A shape spot this far away (m) is a real shift: full jog.</summary>
-        public const float ShiftDistance = 20f;
-        public const float UrgentShiftDistance = 18f;
+        public const float ShiftDistance = 23f;
+        public const float UrgentShiftDistance = 24f;
         /// <summary>Margin (m/s) over a moving spot's own speed, so a holder keeps up with the block.</summary>
         public const float TrackMargin = 0.3f;
-        public const float SupportSprintDistance = 16f;
-        public const float MaxShadowSpeed = 4.5f;
+        public const float SupportSprintDistance = 38f;
+        public const float MaxShadowSpeed = 4.0f;
         /// <summary>Tempo multiplier for an attack in progress (Progression, FinalThird).</summary>
-        public const float AttackUrgency = 1.4f;
+        public const float AttackUrgency = 1.06f;
 
         /// <summary>
         /// Difficulty factor on all limits and on the block's slide speed: 0.8 (theta 0) to 1.2 (theta 1). A weak side
         /// shifts late and leaves space; a strong one is always in shape.
         /// </summary>
-        public static float DifficultyFactor(float theta) => 0.8f + 0.4f * TeamAIMath.Clamp01(theta);
+        public static float DifficultyFactor(float theta) => 0.72f + 0.48f * TeamAIMath.Clamp01(theta);
 
         /// <summary>Speed limit for a shape holder going to <paramref name="target"/>; may set or clear the sprint flag.</summary>
         public static float ShapeSpeed(TeamAIWorld world, int team, in TeamAIPlayer p, SimVec3 target, SimVec3 targetVelocity,
@@ -80,9 +80,9 @@ namespace OpenFifa.Core
             return v;
         }
 
-        /// <summary>Supporters jog: 3 m/s plus 0.15 m/s per metre to the spot, up to 5.5 m/s, times the difficulty factor.</summary>
+        /// <summary>Supporters jog: 2.6 m/s plus 0.12 m/s per metre to the spot, up to 4.4 m/s, times the difficulty factor.</summary>
         public static float SupportSpeed(float distance, float theta) =>
-            TeamAIMath.Clamp(3.0f + 0.15f * distance, 3.0f, 5.5f) * DifficultyFactor(theta);
+            TeamAIMath.Clamp(3.05f + 0.14f * distance, 3.05f, 5.10f) * DifficultyFactor(theta);
 
         /// <summary>Cover-shadow players jog with the lane they cut: its speed plus a margin, at least an easy jog.</summary>
         public static float CoverSpeed(float distance, float laneSpeed, float theta) =>

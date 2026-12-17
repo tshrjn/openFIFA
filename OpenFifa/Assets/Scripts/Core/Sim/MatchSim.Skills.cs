@@ -216,42 +216,82 @@ namespace OpenFifa.Core
             {
                 ref SimPlayer d = ref _s.Players[j];
                 if (d.SentOff) continue;
-                if (d.ActionState != SimPlayerActionState.Free && d.ActionState != SimPlayerActionState.Recovery) continue;
+                bool lungingTackle = d.ActionState == SimPlayerActionState.WindUp &&
+                                     (d.PendingAction == IntentAction.Tackle || d.PendingAction == IntentAction.SlideTackle);
+                if (d.ActionState != SimPlayerActionState.Free && d.ActionState != SimPlayerActionState.Recovery && !lungingTackle) continue;
                 SimVec3 to = (d.Position - c.Position).Flat;
                 float dist = to.Magnitude;
                 if (dist > ac.SkillBiteRadius || dist < 1e-3f) continue;
                 if (SimVec3.Dot(to / dist, entry) < -0.3f) continue; // behind the carrier: he cannot see the fake
 
                 SimPlayerAttributes da = AttributesOf(j);
-                float read = 0.5f * da.Reactions + 0.25f * da.Agility + 0.25f * da.StandingTackle;
-                float z = ac.SkillBiteBase * prof.FakeStrength + (sell - read) / ac.SkillBiteSkillScale
-                          + (c.SkillQuality - 0.5f) + (0.4f - 0.3f * dist);
-                if (d.Jockeying) z -= ac.SkillBiteJockeyMalus;
+                float read = 0.50f * da.Reactions + 0.25f * da.Agility + 0.25f * da.StandingTackle;
+                // Config-driven star-, commitment- & defender-awareness-scaled bite logit:
+                // defender's actual closing velocity toward the carrier drives commitment; RNG adds perceptual variance.
+                SimVec3 towardCarrier = -to / dist;
+                float closingSpeed = SimMath.Max(0f, SimVec3.Dot(d.Velocity.Flat, towardCarrier));
+                float commitmentBonus = ac.SkillBiteCommitmentScale * SimMath.Clamp01(closingSpeed / 5.5f);
+                float starBonus = ac.SkillBiteStarBonus * (prof.RequiredStars - 1);
+                float timingBonus = (c.SkillQuality - 0.58f) * ac.SkillBiteTimingScale;
+                // Smooth C1 distance falloff (zero piecewise kink at 2.8 m).
+                float distFarU = SimMath.Clamp01((dist - 2.3f) / 1.4f);
+                float distSmooth = distFarU * distFarU * (3f - 2f * distFarU);
+                float distBonus = 0.35f - 0.50f * dist - 1.35f * distSmooth;
+                float lungeBonus = lungingTackle ? ac.SkillBiteLungeBonus : 0f;
+                float z = ac.SkillBiteBase + ac.SkillBiteFakeScale * prof.FakeStrength + starBonus
+                          + (sell - read) / ac.SkillBiteSkillScale + timingBonus + distBonus + commitmentBonus + lungeBonus;
+                if (d.Jockeying) z -= ac.SkillBiteJockeyMalus + 1.05f * distSmooth;
                 if (_s.Rng.NextFloat() >= SimMath.Logistic(z)) continue;
 
-                d.WrongFootedUntilTick = _s.Tick + _cfg.SecondsToTicks(ac.WrongFootSeconds);
-                SimVec3 lunge = c.Skill == SkillMoveKind.FakeShot
-                    ? (-to / dist) // throws himself at the shot
-                    : SimMath.FromYaw(c.SkillEntryYaw - side * 1.5707964f);
+                float wfMul = c.Skill == SkillMoveKind.FakeShot ? 1.25f : 1.0f;
+                d.WrongFootedUntilTick = _s.Tick + _cfg.SecondsToTicks(ac.WrongFootSeconds * wfMul);
+                if (lungingTackle)
+                {
+                    // Lunging blindly into a well-timed feint whiffs cleanly into recovery!
+                    d.ActionState = SimPlayerActionState.Recovery;
+                    d.PendingAction = IntentAction.None;
+                    d.StateEndTick = _s.Tick + _cfg.SecondsToTicks(ac.WrongFootSeconds * 0.75f);
+                }
+                SimVec3 lunge;
+                if (c.Skill == SkillMoveKind.FakeShot || c.Skill == SkillMoveKind.DragBack)
+                    lunge = -to / dist; // defender commits forward toward the shot / entry line
+                else if (c.Skill == SkillMoveKind.BallRoll)
+                    lunge = SimMath.FromYaw(c.SkillEntryYaw - side * 1.15f); // lateral momentum shift opposite roll
+                else
+                    lunge = SimMath.FromYaw(c.SkillEntryYaw - side * 1.5707964f);
                 d.Velocity = d.Velocity.Flat + lunge * ac.WrongFootLunge;
                 d.Facing = SimMath.WrapAngle(d.Facing + SimMath.Clamp(SimMath.DeltaAngle(d.Facing, SimMath.Yaw(lunge)), -0.45f, 0.45f));
                 Emit(MatchEventType.WrongFooted, j, id, d.Team, d.Position, value: c.SkillQuality, detail: (int)c.Skill);
             }
         }
 
-        /// <summary>A move bursts at sprint pace: it costs stamina like sprinting (and recovers nothing).</summary>
+        /// <summary>A move bursts at sprint pace: uses the exact same live-BiP metabolic stamina law as PlayerKinematics.</summary>
         private void DrainSkillStamina(ref SimPlayer p, SimPlayerAttributes a, float speed, float dt)
         {
             var kc = _cfg.Kinematics;
             float sprint = PlayerKinematics.SprintSpeed(a, kc, p.Stamina);
             p.Sprinting = speed > sprint * kc.JogFraction;
             if (!p.Sprinting) return;
-            float drain = kc.SprintDrainPerSecond * (1.4f - SimPlayerAttributes.N(a.Stamina));
+            float measuredBiP = _s.TotalMatchTicks >= 600
+                ? (_s.InPlayMatchTicks / (float)_s.TotalMatchTicks)
+                : _cfg.ReferenceActivePlayShare;
+            float inPlayScale = MatchClock.EffectiveInPlayStaminaScale(_cfg.HalfDurationSeconds, measuredBiP, _cfg.ReferenceActivePlayShare, _cfg.Kinematics);
+            float staminaResist = 1.45f - 0.65f * SimPlayerAttributes.N(a.Stamina);
+            float glycogenLoad = 1f + 0.68f * SimMath.Clamp01((0.75f - p.Stamina) / 0.75f);
+            float drain = kc.SprintDrainPerSecond * staminaResist * glycogenLoad * inPlayScale;
             p.Stamina = SimMath.Clamp01(p.Stamina - drain * dt);
         }
 
-        /// <summary>Turn/acceleration multiplier for a player who is wrong-footed or off balance this tick.</summary>
-        private float Responsiveness(in SimPlayer p) =>
-            _s.Tick < p.WrongFootedUntilTick || _s.Tick < p.OffBalanceUntilTick ? _cfg.Actions.WrongFootResponsiveness : 1f;
+        /// <summary>Turn/acceleration multiplier with smooth C1 recovery ramp over the final 0.15 s of wrong-footing.</summary>
+        private float Responsiveness(in SimPlayer p)
+        {
+            int until = p.WrongFootedUntilTick > p.OffBalanceUntilTick ? p.WrongFootedUntilTick : p.OffBalanceUntilTick;
+            int rem = until - _s.Tick;
+            if (rem <= 0) return 1f;
+            float remSec = rem * _cfg.Dt;
+            float u = SimMath.Clamp01(remSec / 0.15f);
+            float smooth = u * u * (3f - 2f * u);
+            return SimMath.Lerp(1f, _cfg.Actions.WrongFootResponsiveness, smooth);
+        }
     }
 }

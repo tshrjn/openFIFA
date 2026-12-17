@@ -234,6 +234,15 @@ namespace OpenFifa.Core
             float inHalf = s.Clock / half;
             if (inHalf > 1f) inHalf = 1f;
             World.MatchProgress = s.Phase == SimMatchPhase.FullTime ? 1f : 0.5f * (s.Half - 1) + 0.5f * inHalf;
+            // Smooth sub-linear length scale (22% inverse-time + 78% linear): maps <=360s -> 0.0, 600s -> 0.182,
+            // 900s -> 0.332, 2700s -> 1.0 so goals scale strictly monotonically 240 < 360 < 600 < 2700s.
+            float clampedHalf = SimMath.Clamp(cfg.HalfDurationSeconds, 360f, 2700f);
+            const float Inv360 = 1f / 360f;
+            const float Inv2700 = 1f / 2700f;
+            float invScale = SimMath.Clamp01((Inv360 - 1f / clampedHalf) / (Inv360 - Inv2700));
+            float linScale = SimMath.Clamp01((clampedHalf - 360f) / (2700f - 360f));
+            World.MatchLengthScale = 0.22f * invScale + 0.78f * linScale;
+            World.IsBroadcastTempo = cfg.IsBroadcastTempo;
             MapPhase(s, out World.MatchPhase, out World.RestartTeam);
             World.IndirectFreeKick = s.Phase != SimMatchPhase.InPlay && s.PendingRestart == RestartType.IndirectFreeKick;
         }
@@ -328,6 +337,7 @@ namespace OpenFifa.Core
                 case TeamAIAction.SlideTackle: return IntentAction.SlideTackle;
                 case TeamAIAction.Jockey: return IntentAction.Jockey;
                 case TeamAIAction.Shield: return IntentAction.Shield;
+                case TeamAIAction.SkillMove: return IntentAction.SkillMove;
                 default: return IntentAction.None;
             }
         }
@@ -505,6 +515,7 @@ namespace OpenFifa.Core
             if (act != IntentAction.None && (held || allowOneShot))
             {
                 intent.Action = act;
+                intent.Skill = act == IntentAction.SkillMove ? cmd.SkillMove : SkillMoveKind.None;
                 intent.Power = SimMath.Clamp01(cmd.Power);
                 SimVec3 aim = cmd.Aim.Flat;
                 if (aim.SqrMagnitude < 1e-6f) aim = (cmd.ActionTarget - player.Position).Flat;

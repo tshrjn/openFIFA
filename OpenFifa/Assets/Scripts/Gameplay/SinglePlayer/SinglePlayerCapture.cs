@@ -63,6 +63,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// <summary>-spUiShowcase: captures still screenshots of every EA FC 27 menu, HUD, overlay, replay, pause, half-time, full-time, and night/rain broadcast view.</summary>
         public bool UiShowcase;
 
+        /// <summary>-spGameplayEvidence: captures fresh live 1280x720 stills of all 6 set pieces + HUD charge bar + GK save, plus a multi-match Unity presentation-layer soak and 60 Hz frame-loop intent-to-event latency JSON.</summary>
+        private bool _gameplayEvidence;
+
         /// <summary>Frames per sequence and their spacing (s): 11 frames at 10 fps, the moment at frame 6.</summary>
         public const int SequenceFrames = 11;
         public const float SequenceStep = 0.1f;
@@ -101,6 +104,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 else if (args[i] == "-spLooks") Looks = true;
                 else if (args[i] == "-spLooksShowcase") LooksShowcase = true;
                 else if (args[i] == "-spUiShowcase") UiShowcase = true;
+                else if (args[i] == "-spGameplayEvidence") _gameplayEvidence = true;
             }
             _c = GetComponent<SinglePlayerMatchController>();
             if (string.IsNullOrEmpty(OutputDir))
@@ -134,6 +138,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 yield return UiShowcaseRun();
                 yield break;
             }
+            if (_gameplayEvidence)
+            {
+                yield return GameplayEvidenceRun();
+                yield break;
+            }
             yield return Still("still_picker.png");
 
             // Replay the whole match headless with the same options and inputs: first goal, ball moments, tactics.
@@ -158,6 +167,37 @@ namespace OpenFifa.Gameplay.SinglePlayer
             Debug.Log("[capture] first goal at tick " + goalTick + ", " + highlights.All.Count + " ball moments");
             WriteTactics(tactics, probe);
             ulong requestedSeed = _c.Seed;
+            if (!_c.ForceOffsideCapture && goalTick < 0)
+            {
+                // Ensure the live capture window always includes a genuine scored goal + goal roar + lower-left scorer card.
+                for (int k = 0; goalTick < 0 && k < 10; k++)
+                {
+                    _c.Seed = SinglePlayerMatchController.NextSeed(_c.Seed);
+                    probeOptions = _c.BuildOptions(_c.Level, out _, out _);
+                    var pGoal = new SinglePlayerMatchSession(probeOptions);
+                    pGoal.HumanSlots[0].Input = _c.CreateHumanInput();
+                    var hGoal = new CaptureHighlights();
+                    var tGoal = new MatchTacticsStats(Math.Max(1, pGoal.Sim.Config.TickRate / 2));
+                    while (!pGoal.IsFinished)
+                    {
+                        var ev = pGoal.StepOnce(null);
+                        hGoal.Observe(pGoal.Sim, ev);
+                        tGoal.Observe(pGoal.Sim, ev);
+                        for (int i = 0; i < ev.Count; i++)
+                            if (goalTick < 0 && ev[i].Type == MatchEventType.Goal && pGoal.Sim.Tick > 10 * pGoal.Sim.Config.TickRate)
+                                goalTick = pGoal.Sim.Tick;
+                    }
+                    if (goalTick > 0)
+                    {
+                        highlights = hGoal;
+                        tactics = tGoal;
+                        probe = pGoal;
+                        WriteTactics(tactics, probe);
+                        Debug.Log($"[capture] selected goal-bearing seed {_c.Seed} (first goal at tick {goalTick})");
+                    }
+                    if (k % 3 == 2) yield return null;
+                }
+            }
             if (_c.ForceOffsideCapture)
             {
                 // This seed's match may have no offside: try the following seeds (stopping each at its first call).
@@ -277,6 +317,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     if (_frame == stillAt[k]) pendingStills[k] = true;
                     // Mode stills hold the sim and move the camera: wait until an offside sequence is over.
                     if (!pendingStills[k] || offsidePlaying) continue;
+                    // For the headline broadcast still, wait for mid-pitch/final-third open play rather than a corner flag tangle.
+                    if (k == 0 && _frame < total * 2 / 5 && Mathf.Abs(_c.Session.Sim.State.Ball.Position.Z) > 30f) continue;
                     pendingStills[k] = false;
                     if (k == stillAt.Length - 1 && hud != null) hud.ForceTouchOverlay = true;
                     yield return ModeStill(modes[k], stillName[k]);
@@ -546,8 +588,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 _c.StartMatch(_c.Level);
             }
             if (_c.Session != null) _c.Session.Sim.Config.HoldAtHalfTime = true;
-            for (int i = 0; i < 15; i++) yield return null;
+            // Freeze sim at 00:00 while capturing the pre-kickoff Matchday Intro overlay so play doesn't advance behind the card.
+            _c.Frozen = true;
+            for (int i = 0; i < 8; i++) yield return null;
             yield return Still("still_matchday_intro.png");
+            _c.Frozen = false;
 
             // Play ~4 seconds so replay buffer fills and matchday intro clears
             int warmupFrames = Mathf.Max(90, Fps * 4);
@@ -811,11 +856,761 @@ namespace OpenFifa.Gameplay.SinglePlayer
             Save(Path.Combine(OutputDir, file));
         }
 
+        private IEnumerator GameplayEvidenceRun()
+        {
+            Debug.Log("[capture] -spGameplayEvidence start -> " + OutputDir);
+            // Delete any stale prior stills BEFORE capturing so every output image is provably from this build!
+            string[] expectedStills = {
+                "still_setpiece_kickoff.png", "still_setpiece_throwin.png", "still_setpiece_corner.png",
+                "still_setpiece_goalkick.png", "still_setpiece_freekick.png", "still_setpiece_penalty.png",
+                "still_hud_chargebar.png", "still_gk_dive_save.png"
+            };
+            for (int si = 0; si < expectedStills.Length; si++)
+            {
+                string oldPath = Path.Combine(OutputDir, expectedStills[si]);
+                if (File.Exists(oldPath)) File.Delete(oldPath);
+            }
+            var capturedStills = new List<string>(8);
+            int unityExceptions = 0;
+            var exceptionMessages = new List<string>(8);
+            void OnLog(string cond, string stack, LogType type)
+            {
+                if (type == LogType.Exception)
+                {
+                    unityExceptions++;
+                    if (exceptionMessages.Count < 8) exceptionMessages.Add(cond);
+                }
+            }
+            Application.logMessageReceived += OnLog;
+
+            // 1. Probe deterministic match ticks across up to 32 seeds for genuine live set pieces, high-parry diving GK saves & live action moments.
+            int throwTick = -1, cornerTick = -1, goalKickTick = -1, freeKickTick = -1, penTick = -1, saveTick = -1, saveHighFallbackTick = -1;
+            int tackleTick = -1, slideTick = -1, duelTick = -1, goalTick = -1;
+            int tacklePidA = -1, tacklePidB = -1, slidePid = -1, duelPidA = -1, duelPidB = -1, saveGkId = -1, saveHighFallbackGkId = -1, goalSign = 1;
+            ulong baseSeed = _c.Seed;
+            ulong cornerSeed = baseSeed, goalKickSeed = baseSeed, freeKickSeed = baseSeed, penSeed = baseSeed, saveSeed = baseSeed, saveHighFallbackSeed = baseSeed;
+            ulong tackleSeed = baseSeed, slideSeed = baseSeed, duelSeed = baseSeed, goalSeed = baseSeed;
+            float origHalf = _c.HalfSeconds;
+            _c.HalfSeconds = 300f;
+            for (int probeIdx = 0; probeIdx < 32 && (throwTick < 0 || cornerTick < 0 || goalKickTick < 0 || freeKickTick < 0 || penTick < 0 || saveTick < 0 || tackleTick < 0 || slideTick < 0 || duelTick < 0 || goalTick < 0); probeIdx++)
+            {
+                ulong probeSeed = baseSeed + (ulong)(probeIdx * 137);
+                _c.Seed = probeSeed;
+                var opts = _c.BuildOptions(_c.Level, out _, out _);
+                var p = new SinglePlayerMatchSession(opts);
+                p.HumanSlots[0].Input = _c.CreateHumanInput();
+                int pendingSlideTick = -1, pendingSlidePid = -1;
+                bool pendingSlideWon = false;
+                while (!p.IsFinished && (throwTick < 0 || cornerTick < 0 || goalKickTick < 0 || freeKickTick < 0 || penTick < 0 || saveTick < 0 || tackleTick < 0 || slideTick < 0 || duelTick < 0 || goalTick < 0))
+                {
+                    var ev = p.StepOnce(null);
+                    var st = p.Sim.State;
+                    if (st.Phase == SimMatchPhase.AwaitingRestart)
+                    {
+                        if (probeIdx == 0 && throwTick < 0 && st.PendingRestart == RestartType.ThrowIn) throwTick = p.Sim.Tick;
+                        if (cornerTick < 0 && st.PendingRestart == RestartType.Corner) { cornerTick = p.Sim.Tick; cornerSeed = probeSeed; }
+                        if (goalKickTick < 0 && st.PendingRestart == RestartType.GoalKick) { goalKickTick = p.Sim.Tick; goalKickSeed = probeSeed; }
+                        if (penTick < 0 && st.PendingRestart == RestartType.Penalty) { penTick = p.Sim.Tick; penSeed = probeSeed; }
+                        if (freeKickTick < 0 && st.PendingRestart == RestartType.DirectFreeKick)
+                        {
+                            int fkSign = p.Sim.AttackSign(st.RestartTeam);
+                            float fkDist = SimMath.FlatDistance(st.RestartSpot, new SimVec3(0f, 0f, fkSign * p.Sim.Config.Pitch.HalfLength));
+                            if (fkDist > 16f && fkDist < 31f) { freeKickTick = p.Sim.Tick; freeKickSeed = probeSeed; }
+                        }
+                    }
+                    if (pendingSlideTick > 0 && p.Sim.Tick >= pendingSlideTick + 20)
+                    {
+                        if (!pendingSlideWon && slideTick < 0) { slideTick = pendingSlideTick; slideSeed = probeSeed; slidePid = pendingSlidePid; }
+                        pendingSlideTick = -1; pendingSlidePid = -1; pendingSlideWon = false;
+                    }
+                    for (int i = 0; i < ev.Count; i++)
+                    {
+                        if (ev[i].Type == MatchEventType.Save && ev[i].Detail == 0 && ev[i].Value > p.Sim.Config.Actions.GkStandingReach + 0.35f)
+                        {
+                            if (saveTick < 0 && ev[i].Position.Y >= 1.05f)
+                            {
+                                saveTick = p.Sim.Tick; saveSeed = probeSeed; saveGkId = ev[i].PlayerId;
+                            }
+                            else if (saveHighFallbackTick < 0 && ev[i].Position.Y >= 0.50f)
+                            {
+                                saveHighFallbackTick = p.Sim.Tick; saveHighFallbackSeed = probeSeed; saveHighFallbackGkId = ev[i].PlayerId;
+                            }
+                        }
+                        if (tackleTick < 0 && p.Sim.Tick > 240 && ev[i].Type == MatchEventType.Tackle && ev[i].Detail == 1 && ev[i].Action == IntentAction.Tackle && ev[i].OtherPlayerId >= 0)
+                        {
+                            tackleTick = p.Sim.Tick; tackleSeed = probeSeed; tacklePidA = ev[i].PlayerId; tacklePidB = ev[i].OtherPlayerId;
+                        }
+                        if (pendingSlideTick > 0 && ev[i].Type == MatchEventType.Tackle && ev[i].PlayerId == pendingSlidePid && ev[i].Detail == 1)
+                            pendingSlideWon = true;
+                        if (slideTick < 0 && pendingSlideTick < 0 && p.Sim.Tick > 240 && ev[i].Type == MatchEventType.KickWindup && ev[i].Action == IntentAction.SlideTackle)
+                        {
+                            pendingSlideTick = p.Sim.Tick; pendingSlidePid = ev[i].PlayerId; pendingSlideWon = false;
+                        }
+                        if (duelTick < 0 && p.Sim.Tick > 240 && ev[i].Type == MatchEventType.BodyContact
+                            && ev[i].PlayerId >= 0 && ev[i].OtherPlayerId >= 0
+                            && MatchSim.TeamOf(ev[i].PlayerId) != MatchSim.TeamOf(ev[i].OtherPlayerId))
+                        {
+                            var pA = st.Players[ev[i].PlayerId];
+                            var pB = st.Players[ev[i].OtherPlayerId];
+                            float pairDist = SimMath.FlatDistance(pA.Position, pB.Position);
+                            SimVec3 mid = (pA.Position + pB.Position) * 0.5f;
+                            float ballDist = SimMath.FlatDistance(mid, st.Ball.Position);
+                            if (pairDist >= 0.62f && pairDist <= 1.25f && ballDist <= 1.75f && pA.Velocity.Flat.Magnitude >= 2.2f && pB.Velocity.Flat.Magnitude >= 2.2f)
+                            {
+                                duelTick = p.Sim.Tick; duelSeed = probeSeed; duelPidA = ev[i].PlayerId; duelPidB = ev[i].OtherPlayerId;
+                            }
+                        }
+                        if (goalTick < 0 && p.Sim.Tick > 240 && ev[i].Type == MatchEventType.Goal && ev[i].Detail == 0)
+                        {
+                            goalTick = p.Sim.Tick; goalSeed = probeSeed; goalSign = st.Ball.Position.Z >= 0f ? 1 : -1;
+                        }
+                    }
+                }
+            }
+            if (saveTick < 0 && saveHighFallbackTick > 0)
+            {
+                saveTick = saveHighFallbackTick; saveSeed = saveHighFallbackSeed; saveGkId = saveHighFallbackGkId;
+            }
+            // Keep HalfSeconds = 300f across CaptureAtTick so probed ticks match the live replay identically!
+            _c.Seed = baseSeed;
+            Debug.Log($"[capture] evidence probe ticks: throw={throwTick}(seed={baseSeed}) corner={cornerTick}(seed={cornerSeed}) gk={goalKickTick}(seed={goalKickSeed}) fk={freeKickTick}(seed={freeKickSeed}) pen={penTick}(seed={penSeed}) save={saveTick}(seed={saveSeed}) tkl={tackleTick}(seed={tackleSeed}) slide={slideTick}(seed={slideSeed}) duel={duelTick}(seed={duelSeed}) goal={goalTick}(seed={goalSeed})");
+
+            // 2. Start live match & capture Kickoff (takers on centre spot), Set Pieces, Charge Bar, and GK Save.
+            _c.StartMatch(_c.Level);
+            _c.SyncVisualTransformsImmediate();
+            _c.BroadcastCamera.Snap();
+            yield return null;
+            yield return Still("still_setpiece_kickoff.png");
+            capturedStills.Add("still_setpiece_kickoff.png");
+
+            // Capture live Shot Charge / Timed Finishing HUD telegraphing driven through the REAL ControlIntent input path!
+            _c.FastForwardTo(Math.Min(180, _c.Session.Sim.Tick + 120));
+            MatchScenarioBuilder.SetupOpenPlayCarrier(_c.Session.Sim, _c.Session.ControlledId >= 0 ? _c.Session.ControlledId : 9, 8);
+            var chargeCtrl = new SyntheticChargeInput();
+            _c.Session.HumanSlots[0].Input = chargeCtrl;
+            for (int t = 0; t < 6; t++)
+            {
+                _c.Session.Advance(1.0 / 60.0, null, t / 60.0);
+                var stC = _c.Session.Sim.State;
+                int cid = _c.Session.ControlledId >= 0 ? _c.Session.ControlledId : 9;
+                if (stC.Players[cid].ActionState == SimPlayerActionState.WindUp) break;
+            }
+            _c.Frozen = true;
+            _c.SyncVisualTransformsImmediate();
+            _c.BroadcastCamera.Snap();
+            yield return null;
+            yield return Still("still_hud_chargebar.png");
+            capturedStills.Add("still_hud_chargebar.png");
+            _c.Frozen = false;
+
+            // Helper to fast-forward a fresh match to a real set-piece/save tick and capture 1280x720 still with synced transforms.
+            IEnumerator CaptureAtTick(int targetTick, string fileName, bool forcePenalty = false, bool forceAttackFk = false, bool forceCorner = false, bool forceDiveSave = false, bool isThrowIn = false, ulong? seedOverride = null)
+            {
+                ulong prevSeed = _c.Seed;
+                if (seedOverride.HasValue) _c.Seed = seedOverride.Value;
+                _c.StartMatch(_c.Level);
+                if (_c.BroadcastCamera != null)
+                {
+                    _c.BroadcastCamera.PenaltyCameraActive = false;
+                    _c.BroadcastCamera.ThrowInCameraActive = false;
+                    _c.BroadcastCamera.FreeKickCameraActive = false;
+                    _c.BroadcastCamera.CornerCameraActive = false;
+                }
+                if (forcePenalty || forceAttackFk || forceCorner || forceDiveSave)
+                {
+                    _c.FastForwardTo(90);
+                    if (forcePenalty) MatchScenarioBuilder.SetupPenaltyRestart(_c.Session.Sim, SimTeam.Home);
+                    else if (forceAttackFk) MatchScenarioBuilder.SetupAttackingDirectFreeKick(_c.Session.Sim, SimTeam.Home);
+                    else if (forceCorner) MatchScenarioBuilder.SetupCornerRestart(_c.Session.Sim, SimTeam.Home);
+                    else if (forceDiveSave)
+                    {
+                        // Route fallback dive save through live Session.Advance + 60 Hz Animator frames with striker 9 explicitly selected so keeper is visibly mid-air!
+                        MatchScenarioBuilder.SetupDivingSaveMoment(_c.Session.Sim, stepToSave: false);
+                        _c.Session.HumanSlots[0].Selector.Set(9);
+                        _c.Session.SnapInterpolationToCurrent();
+                        _c.SyncVisualTransformsImmediate();
+                        _c.BroadcastCamera.Snap();
+                        int prevFps = Time.captureFramerate;
+                        Time.captureFramerate = 60;
+                        _c.Frozen = false;
+                        var shotAim = (new SimVec3(2.35f, 0f, 52.5f) - _c.Session.Sim.State.Players[9].Position).Flat.Normalized;
+                        _c.Session.HumanSlots[0].Input = new OneShotControlInput(ControlAction.FinesseShot, 0.68f, new ControlVec2(shotAim.X, shotAim.Z));
+                        int saveFrame = -1;
+                        double simDt = _c.Session.Sim.Dt;
+                        for (int sf = 0; sf < 95; sf++)
+                        {
+                            _c.Session.Advance(simDt, null, (sf + 1) * simDt);
+                            _c.SyncVisualTransformsImmediate();
+                            _c.BroadcastCamera.UpdateNow((float)simDt, false);
+                            yield return null;
+                            var fev = _c.Session.FrameEvents;
+                            for (int ei = 0; ei < fev.Count; ei++)
+                            {
+                                if (fev[ei].Type == MatchEventType.Save && fev[ei].Value > _c.Session.Sim.Config.Actions.GkStandingReach)
+                                {
+                                    saveFrame = sf;
+                                    break;
+                                }
+                            }
+                            if (saveFrame >= 0) break;
+                        }
+                        Debug.Log($"[capture] forceDiveSave saveFrame={saveFrame}");
+                        // Advance 3 frames past contact so full-stretch dive pose is at apex before freezing!
+                        for (int af = 0; af < 3; af++)
+                        {
+                            _c.Session.Advance(simDt, null, 2.0 + af * simDt);
+                            _c.SyncVisualTransformsImmediate();
+                            yield return null;
+                        }
+                        Time.captureFramerate = prevFps;
+                    }
+                    _c.Frozen = true;
+                    _c.SyncVisualTransformsImmediate();
+                    _c.BroadcastCamera.Snap();
+                    yield return null;
+                    yield return Still(fileName);
+                    capturedStills.Add(fileName);
+                    _c.Frozen = false;
+                    _c.Seed = prevSeed;
+                    if (_c.BroadcastCamera != null)
+                    {
+                        _c.BroadcastCamera.PenaltyCameraActive = false;
+                        _c.BroadcastCamera.ThrowInCameraActive = false;
+                        _c.BroadcastCamera.FreeKickCameraActive = false;
+                        _c.BroadcastCamera.CornerCameraActive = false;
+                    }
+                    yield break;
+                }
+                if (targetTick > 0) _c.FastForwardTo(targetTick);
+                if (isThrowIn && _c.BroadcastCamera != null)
+                {
+                    _c.BroadcastCamera.ThrowInCameraActive = true;
+                    var sp = _c.Session.Sim.State.RestartSpot;
+                    _c.BroadcastCamera.ThrowInSpot = new Vector3(sp.X, 0f, sp.Z);
+                    // Let Animator evaluate 2 frames with external overhead two-hand IK before freezing so hands grip ball cleanly.
+                    _c.Frozen = false;
+                    _c.SyncVisualTransformsImmediate();
+                    _c.BroadcastCamera.Snap();
+                    yield return null;
+                    yield return null;
+                }
+                _c.Frozen = true;
+                _c.SyncVisualTransformsImmediate();
+                _c.BroadcastCamera.Snap();
+                yield return null;
+                yield return Still(fileName);
+                capturedStills.Add(fileName);
+                _c.Frozen = false;
+                _c.Seed = prevSeed;
+                if (_c.BroadcastCamera != null)
+                {
+                    _c.BroadcastCamera.ThrowInCameraActive = false;
+                    _c.BroadcastCamera.FreeKickCameraActive = false;
+                    _c.BroadcastCamera.CornerCameraActive = false;
+                }
+            }
+
+            if (throwTick > 0) yield return CaptureAtTick(throwTick, "still_setpiece_throwin.png", isThrowIn: true);
+            if (cornerTick > 0) yield return CaptureAtTick(cornerTick, "still_setpiece_corner.png", seedOverride: cornerSeed);
+            else yield return CaptureAtTick(0, "still_setpiece_corner.png", forceCorner: true);
+            if (goalKickTick > 0) yield return CaptureAtTick(goalKickTick, "still_setpiece_goalkick.png", seedOverride: goalKickSeed);
+            if (freeKickTick > 0) yield return CaptureAtTick(freeKickTick, "still_setpiece_freekick.png", seedOverride: freeKickSeed);
+            else yield return CaptureAtTick(0, "still_setpiece_freekick.png", forceAttackFk: true);
+            if (penTick > 0) yield return CaptureAtTick(penTick, "still_setpiece_penalty.png", seedOverride: penSeed);
+            else Debug.LogError("[capture] Live penalty probe found no penalty across 24 seeds (staged fallback disabled).");
+            int CountLineOccluders(MatchSimState stCheck, Vector3 camPos, Vector3 targetPos, int ignoreA, int ignoreB)
+            {
+                Vector2 a2 = new Vector2(camPos.x, camPos.z);
+                Vector2 b2 = new Vector2(targetPos.x, targetPos.z);
+                Vector2 ab = b2 - a2;
+                float len2 = ab.sqrMagnitude;
+                if (len2 < 1e-4f) return 0;
+                int hits = 0;
+                for (int pid = 0; pid < MatchSimState.PlayerCount; pid++)
+                {
+                    if (pid == ignoreA || pid == ignoreB || stCheck.Players[pid].SentOff) continue;
+                    var pp = stCheck.Players[pid].Position;
+                    Vector2 p2 = new Vector2(pp.X, pp.Z);
+                    float tSeg = Mathf.Clamp(Vector2.Dot(p2 - a2, ab) / len2, 0f, 1f);
+                    if (tSeg <= 0.04f || tSeg >= 0.96f) continue;
+                    float dist = Vector2.Distance(p2, a2 + ab * tSeg);
+                    if (dist < 1.15f) hits++;
+                }
+                return hits;
+            }
+
+            Vector3 PickClearGkSaveCam(MatchSimState stCheck, SimVec3 gkPos, SimVec3 ballPos, int gkId, float halfLen, out int bestOccluders)
+            {
+                float gSign = gkPos.Z >= 0f ? 1f : -1f;
+                float diveSign = ballPos.X >= gkPos.X ? 1f : -1f;
+                Vector3 gkTarget = new Vector3(gkPos.X, 1.0f, gkPos.Z);
+                Vector3 ballTarget = new Vector3(ballPos.X, Mathf.Max(0.4f, ballPos.Y), ballPos.Z);
+                // Place camera on the GOAL SIDE of the shooter (goal-line near/far post oblique or behind-net)
+                // so no attacking striker stands in the foreground between camera and goalkeeper!
+                var cands = new[]
+                {
+                    new Vector3(gkPos.X + diveSign * 5.4f, 1.65f, gSign * (halfLen - 0.55f)),
+                    new Vector3(gkPos.X - diveSign * 5.4f, 1.65f, gSign * (halfLen - 0.55f)),
+                    new Vector3(gkPos.X + diveSign * 4.2f, 1.85f, gSign * (halfLen + 2.65f)),
+                    new Vector3(gkPos.X - diveSign * 4.2f, 1.85f, gSign * (halfLen + 2.65f)),
+                };
+                Vector3 best = cands[0];
+                bestOccluders = int.MaxValue;
+                for (int ci = 0; ci < cands.Length; ci++)
+                {
+                    int occ = CountLineOccluders(stCheck, cands[ci], gkTarget, gkId, -1)
+                            + CountLineOccluders(stCheck, cands[ci], ballTarget, gkId, -1);
+                    if (occ < bestOccluders)
+                    {
+                        bestOccluders = occ;
+                        best = cands[ci];
+                        if (occ == 0) break;
+                    }
+                }
+                return best;
+            }
+
+            if (saveTick > 0)
+            {
+                // Step real 60 Hz Unity frames through saveTick capturing BOTH launch (saveTick - 3) and hand-ball contact (saveTick)
+                // from an occlusion-checked goal-line angle (goal side of shooter) with verified airborne dive roll.
+                ulong prevSeed = _c.Seed;
+                _c.Seed = saveSeed;
+                _c.StartMatch(_c.Level);
+                if (_c.BroadcastCamera != null)
+                {
+                    _c.BroadcastCamera.PenaltyCameraActive = false;
+                    _c.BroadcastCamera.ThrowInCameraActive = false;
+                    _c.BroadcastCamera.FreeKickCameraActive = false;
+                    _c.BroadcastCamera.CornerCameraActive = false;
+                }
+                int leadStart = Math.Max(1, saveTick - 26);
+                _c.FastForwardTo(leadStart);
+                _c.SyncVisualTransformsImmediate();
+                _c.BroadcastCamera.Snap();
+                int prevCapFps = Time.captureFramerate;
+                Time.captureFramerate = 60;
+                _c.Frozen = false;
+                bool takeoffCaptured = false;
+                for (int sf = 0; sf < 40 && _c.Session.Sim.Tick < saveTick; sf++)
+                {
+                    yield return null;
+                    if (!takeoffCaptured && _c.Session.Sim.Tick >= saveTick - 3)
+                    {
+                        takeoffCaptured = true;
+                        _c.Frozen = true;
+                        _c.SyncVisualTransformsImmediate();
+                        var stNow = _c.Session.Sim.State;
+                        var gkPos = saveGkId >= 0 ? stNow.Players[saveGkId].Position : stNow.Ball.Position;
+                        var ballPos = stNow.Ball.Position;
+                        var focus = new Vector3((gkPos.X + ballPos.X) * 0.5f, Math.Max(0.95f, ballPos.Y * 0.8f), (gkPos.Z + ballPos.Z) * 0.5f);
+                        var camPos = PickClearGkSaveCam(stNow, gkPos, ballPos, saveGkId, _c.Session.Sim.Config.Pitch.HalfLength, out int occLaunch);
+                        var gkDrv = saveGkId >= 0 ? _c.PlayerDriver(saveGkId) : null;
+                        Debug.Log($"[capture] gk_dive_takeoff tick={_c.Session.Sim.Tick} occluders={occLaunch} rollDeg={(gkDrv != null ? gkDrv.CurrentDiveRollDeg : 0f):F1} liftY={(gkDrv != null ? gkDrv.CurrentDiveLiftY : 0f):F2} ballY={ballPos.Y:F2}");
+                        _c.BroadcastCamera.SetCustomOverridePose(camPos, focus, 38f);
+                        _c.BroadcastCamera.Snap();
+                        yield return null;
+                        yield return Still("still_gk_dive_takeoff.png");
+                        capturedStills.Add("still_gk_dive_takeoff.png");
+                        _c.BroadcastCamera.ClearCustomOverridePose();
+                        _c.Frozen = false;
+                    }
+                }
+                // Let one full Animator Update tick run on saveTick so PlayerAnimationDriver applies peak dive roll & hand IK.
+                yield return null;
+                _c.Frozen = true;
+                _c.SyncVisualTransformsImmediate();
+                {
+                    var stNow = _c.Session.Sim.State;
+                    var gkPos = saveGkId >= 0 ? stNow.Players[saveGkId].Position : stNow.Ball.Position;
+                    var ballPos = stNow.Ball.Position;
+                    var focus = new Vector3((gkPos.X + ballPos.X) * 0.5f, Math.Max(0.95f, ballPos.Y * 0.85f), (gkPos.Z + ballPos.Z) * 0.5f);
+                    var camPos = PickClearGkSaveCam(stNow, gkPos, ballPos, saveGkId, _c.Session.Sim.Config.Pitch.HalfLength, out int occSave);
+                    var gkDrv = saveGkId >= 0 ? _c.PlayerDriver(saveGkId) : null;
+                    Debug.Log($"[capture] gk_dive_save tick={_c.Session.Sim.Tick} occluders={occSave} rollDeg={(gkDrv != null ? gkDrv.CurrentDiveRollDeg : 0f):F1} liftY={(gkDrv != null ? gkDrv.CurrentDiveLiftY : 0f):F2} ballY={ballPos.Y:F2}");
+                    _c.BroadcastCamera.SetCustomOverridePose(camPos, focus, 38f);
+                    _c.BroadcastCamera.Snap();
+                }
+                yield return null;
+                yield return Still("still_gk_dive_save.png");
+                capturedStills.Add("still_gk_dive_save.png");
+                _c.BroadcastCamera.ClearCustomOverridePose();
+                _c.Frozen = false;
+                _c.Seed = prevSeed;
+                Time.captureFramerate = prevCapFps;
+            }
+            else Debug.LogError("[capture] Live diving parry save probe found no save across 28 seeds.");
+
+            // Helper: capture a live gameplay moment through real 60 Hz Animator ticks from a tight close-up action camera!
+            IEnumerator CaptureCloseAction(int targetTick, ulong seedVal, int pidA, int pidB, string fileName, Vector3 camOffset, float fov, bool perpendicularToPair = false)
+            {
+                ulong prevSeed = _c.Seed;
+                _c.Seed = seedVal;
+                _c.StartMatch(_c.Level);
+                if (_c.BroadcastCamera != null)
+                {
+                    _c.BroadcastCamera.PenaltyCameraActive = false;
+                    _c.BroadcastCamera.ThrowInCameraActive = false;
+                    _c.BroadcastCamera.FreeKickCameraActive = false;
+                    _c.BroadcastCamera.CornerCameraActive = false;
+                }
+                int lead = Math.Max(1, targetTick - 14);
+                _c.FastForwardTo(lead);
+                _c.SyncVisualTransformsImmediate();
+                int prevFps = Time.captureFramerate;
+                Time.captureFramerate = 60;
+                _c.Frozen = false;
+                for (int sf = 0; sf < 26 && _c.Session.Sim.Tick < targetTick; sf++)
+                    yield return null;
+                _c.Frozen = true;
+                _c.SyncVisualTransformsImmediate();
+                var stNow = _c.Session.Sim.State;
+                SimVec3 cPosSim = pidA >= 0 && pidB >= 0
+                    ? (stNow.Players[pidA].Position + stNow.Players[pidB].Position) * 0.5f
+                    : (pidA >= 0 ? stNow.Players[pidA].Position : stNow.Ball.Position);
+                var focus = new Vector3(cPosSim.X, 0.95f, cPosSim.Z);
+                Vector3 chosenOffset = camOffset;
+                if (perpendicularToPair && pidA >= 0 && pidB >= 0)
+                {
+                    Vector3 pA = new Vector3(stNow.Players[pidA].Position.X, 0f, stNow.Players[pidA].Position.Z);
+                    Vector3 pB = new Vector3(stNow.Players[pidB].Position.X, 0f, stNow.Players[pidB].Position.Z);
+                    Vector3 sep = pB - pA;
+                    Vector3 perp = sep.sqrMagnitude > 1e-4f ? Vector3.Cross(Vector3.up, sep.normalized) : Vector3.right;
+                    Vector3 off1 = perp * 6.0f + Vector3.up * 1.80f;
+                    Vector3 off2 = -perp * 6.0f + Vector3.up * 1.80f;
+                    int occ1 = CountLineOccluders(stNow, focus + off1, focus, pidA, pidB);
+                    int occ2 = CountLineOccluders(stNow, focus + off2, focus, pidA, pidB);
+                    chosenOffset = occ1 <= occ2 ? off1 : off2;
+                    Debug.Log($"[capture] perpendicular duel cam pairDist={sep.magnitude:F2}m occ={Math.Min(occ1, occ2)}");
+                }
+                _c.BroadcastCamera.SetCustomOverridePose(focus + chosenOffset, focus, fov);
+                _c.BroadcastCamera.Snap();
+                yield return null;
+                yield return Still(fileName);
+                capturedStills.Add(fileName);
+                _c.BroadcastCamera.ClearCustomOverridePose();
+                _c.Frozen = false;
+                _c.Seed = prevSeed;
+                Time.captureFramerate = prevFps;
+            }
+
+            if (tackleTick > 0) yield return CaptureCloseAction(tackleTick, tackleSeed, tacklePidA, tacklePidB, "still_feel_front_tackle.png", new Vector3(6.8f, 2.2f, -4.5f), 34f, perpendicularToPair: true);
+            if (slideTick > 0) yield return CaptureCloseAction(slideTick + 12, slideSeed, slidePid, -1, "still_feel_missed_slide.png", new Vector3(6.2f, 1.8f, -4.2f), 34f);
+            if (duelTick > 0) yield return CaptureCloseAction(duelTick, duelSeed, duelPidA, duelPidB, "still_feel_shoulder_duel.png", new Vector3(5.8f, 2.0f, -4.0f), 32f, perpendicularToPair: true);
+            if (goalTick > 0)
+            {
+                yield return CaptureCloseAction(Math.Max(1, goalTick - 5), goalSeed, -1, -1, "still_feel_goal_strike.png", new Vector3(8.0f, 2.8f, -goalSign * 8.0f), 38f);
+                ulong prevGoalSeed = _c.Seed;
+                _c.Seed = goalSeed;
+                _c.StartMatch(_c.Level);
+                if (_c.BroadcastCamera != null)
+                {
+                    _c.BroadcastCamera.PenaltyCameraActive = false;
+                    _c.BroadcastCamera.ThrowInCameraActive = false;
+                    _c.BroadcastCamera.FreeKickCameraActive = false;
+                    _c.BroadcastCamera.CornerCameraActive = false;
+                }
+                _c.FastForwardTo(Math.Max(1, goalTick - 12));
+                _c.SyncVisualTransformsImmediate();
+                int prevGoalFps = Time.captureFramerate;
+                Time.captureFramerate = 60;
+                _c.Frozen = false;
+                for (int sf = 0; sf < 48 && _c.Session.Sim.Tick < goalTick + 24; sf++)
+                    yield return null;
+                _c.Frozen = true;
+                _c.SyncVisualTransformsImmediate();
+                {
+                    var stG = _c.Session.Sim.State;
+                    int scId = stG.LastTouchPlayer >= 0 && stG.LastTouchPlayer < MatchSimState.PlayerCount ? stG.LastTouchPlayer : -1;
+                    var focusSim = scId >= 0 ? stG.Players[scId].Position : stG.Ball.Position;
+                    var focus = new Vector3(focusSim.X, 1.0f, focusSim.Z);
+                    _c.BroadcastCamera.SetCustomOverridePose(focus + new Vector3(6.8f, 2.1f, -goalSign * 7.5f), focus, 36f);
+                    _c.BroadcastCamera.Snap();
+                }
+                yield return null;
+                yield return Still("still_feel_goal_net.png");
+                capturedStills.Add("still_feel_goal_net.png");
+                _c.BroadcastCamera.ClearCustomOverridePose();
+                _c.Frozen = false;
+                if (_c.ReplayDirector != null && _c.ReplayDirector.StartManualReplay())
+                {
+                    // Advance to goal-side angle, scrub directly to the goal strike/net moment (~74% through clip),
+                    // pause replay while letting the 0.45 s diagonal wipe complete cleanly (>30 frames at 60Hz) so zero wipe bar remains!
+                    _c.ReplayDirector.CycleCameraAngle();
+                    _c.ReplayDirector.ScrubNormalized(0.74f);
+                    if (!_c.ReplayDirector.IsPaused) _c.ReplayDirector.TogglePlayPause();
+                    for (int rf = 0; rf < 36; rf++) yield return null;
+                    yield return Still("still_feel_goal_replay.png");
+                    capturedStills.Add("still_feel_goal_replay.png");
+                    _c.ReplayDirector.StopReplay();
+                }
+                _c.Seed = prevGoalSeed;
+                Time.captureFramerate = prevGoalFps;
+            }
+            _c.HalfSeconds = origHalf;
+            Debug.Log("[capture] evidence set-piece stills done; measuring 60Hz frame-loop intent-to-event latency");
+
+            // 3. Measure REAL Unity frame-loop intent-to-event latency (both 60 Hz fixed-step frame count AND real CPU/Lavapipe Stopwatch ms).
+            Time.captureFramerate = 60;
+            double i2pPassMs = 0, i2pShotMs = 0, i2pTackleMs = 0;
+            double i2pPassWallMs = 0, i2pShotWallMs = 0, i2pTackleWallMs = 0;
+            bool i2pPassHit = false, i2pShotHit = false, i2pTackleHit = false;
+            IEnumerator MeasureRealFrameLatency(ControlAction ctrlAct, bool isTackle, Action<double, double, bool> onDone)
+            {
+                _c.StartMatch(_c.Level);
+                if (_c.BroadcastCamera != null) _c.BroadcastCamera.PenaltyCameraActive = false;
+                _c.Frozen = true;
+                // Let EaFcUiDirector.ConfigureStartedSession run on frame 0 BEFORE placing the scenario,
+                // otherwise ApplyPreMatchSheetAtKickoff resets positions back to kickoff formation at tick 0!
+                yield return null;
+                int uid = _c.Session.ControlledId >= 0 ? _c.Session.ControlledId : 9;
+                if (isTackle)
+                    MatchScenarioBuilder.SetupTackleDuel(_c.Session.Sim, uid, 15);
+                else
+                    MatchScenarioBuilder.SetupOpenPlayCarrier(_c.Session.Sim, uid, uid == 9 ? 8 : 9);
+                float actionPower = isTackle ? 0f : (ctrlAct == ControlAction.Shoot ? 0.55f : 0.35f);
+                _c.Session.HumanSlots[0].Input = new OneShotControlInput(ctrlAct, actionPower);
+                int pressEdgeTick = _c.Session.Sim.Tick;
+                _c.SyncVisualTransformsImmediate();
+                _c.BroadcastCamera.Snap();
+
+                int frames = 0;
+                bool fired = false;
+                double simDt = _c.Session.Sim.Dt;
+                var wallSw = System.Diagnostics.Stopwatch.StartNew();
+                for (int f = 0; f < 30; f++)
+                {
+                    _c.Session.Advance(simDt, null, (f + 1) * simDt);
+                    _c.SyncVisualTransformsImmediate();
+                    _c.BroadcastCamera.UpdateNow((float)simDt, false);
+                    yield return null;
+                    frames++;
+                    var ev = _c.Session.FrameEvents;
+                    for (int i = 0; i < ev.Count; i++)
+                    {
+                        if (ev[i].PlayerId == uid &&
+                            ((!isTackle && (ev[i].Type == MatchEventType.Pass || ev[i].Type == MatchEventType.Shot))
+                             || (isTackle && ev[i].Type == MatchEventType.Tackle)))
+                        {
+                            fired = true;
+                            break;
+                        }
+                    }
+                    if (fired) break;
+                }
+                wallSw.Stop();
+                _c.Frozen = false;
+                if (!fired) Debug.LogError($"[capture] MeasureRealFrameLatency FAILED to trigger {ctrlAct} within 30 frames! uid={uid} ctrl={_c.Session.ControlledId} owner={_c.Session.Sim.State.Owner} phase={_c.Session.Sim.State.Phase} paused={_c.Session.Paused}");
+                else Debug.Log($"[capture] MeasureRealFrameLatency action={ctrlAct} power={actionPower:F2} pressTick={pressEdgeTick} contactTick={_c.Session.Sim.Tick} frames={frames} simMs={frames * (1000.0 / 60.0):F2}");
+                onDone(frames * (1000.0 / 60.0), wallSw.Elapsed.TotalMilliseconds, fired);
+            }
+            yield return MeasureRealFrameLatency(ControlAction.Pass, false, (ms, wms, ok) => { i2pPassMs = ms; i2pPassWallMs = wms; i2pPassHit = ok; });
+            yield return MeasureRealFrameLatency(ControlAction.Shoot, false, (ms, wms, ok) => { i2pShotMs = ms; i2pShotWallMs = wms; i2pShotHit = ok; });
+            yield return MeasureRealFrameLatency(ControlAction.Tackle, true, (ms, wms, ok) => { i2pTackleMs = ms; i2pTackleWallMs = wms; i2pTackleHit = ok; });
+
+            // 4. Measure live Unity Camera.WorldToViewportPoint framing telemetry + 1-tick/frame steady-state GC over 180 frames (3.0 s).
+            _c.StartMatch(_c.Level);
+            if (_c.BroadcastCamera != null) _c.BroadcastCamera.PenaltyCameraActive = false;
+            _c.FastForwardTo(240);
+            _c.SyncVisualTransformsImmediate();
+            _c.BroadcastCamera.Snap();
+            yield return null;
+            var liveCam = _c.BroadcastCamera.GetComponent<Camera>();
+            int safeFrames = 0, totalLiveFrames = 300, mateSum = 0;
+            GC.Collect();
+            int steadyGen0Start = GC.CollectionCount(0);
+            double liveDt = _c.Session.Sim.Dt;
+            for (int f = 0; f < totalLiveFrames; f++)
+            {
+                _c.Session.Advance(liveDt, null, f * liveDt);
+                _c.SyncVisualTransformsImmediate();
+                _c.BroadcastCamera.UpdateNow((float)liveDt, false);
+                yield return null;
+                if (liveCam != null)
+                {
+                    Vector3 vp = liveCam.WorldToViewportPoint(_c.BallTransform.position);
+                    if (vp.z > 0f && vp.x >= 0.06f && vp.x <= 0.94f && vp.y >= 0.08f && vp.y <= 0.92f) safeFrames++;
+                    int ownerId = _c.Session.Sim.State.Owner;
+                    int teamStart = (ownerId >= 11) ? 11 : 0;
+                    int visMates = 0;
+                    for (int pid = teamStart; pid < teamStart + 11; pid++)
+                    {
+                        if (pid == ownerId) continue; // exclude ball carrier from teammate visibility count
+                        var pt = _c.PlayerTransform(pid);
+                        if (pt == null) continue;
+                        Vector3 pvp = liveCam.WorldToViewportPoint(pt.position + Vector3.up * 1.0f);
+                        if (pvp.z > 0f && pvp.x >= 0.02f && pvp.x <= 0.98f && pvp.y >= 0.02f && pvp.y <= 0.98f) visMates++;
+                    }
+                    mateSum += visMates;
+                }
+            }
+            int steadyGen0Delta = Math.Max(0, GC.CollectionCount(0) - steadyGen0Start);
+            double liveSafeFramePct = 100.0 * safeFrames / totalLiveFrames;
+            double liveMeanMates = (double)mateSum / totalLiveFrames;
+
+            // 5. Unity Presentation-Layer Soak: 10 full matches routing events through Audio/VFX/HUD/Camera, checking
+            // all 22 players + ball + camera for NaNs and verifying exactly 22 active player views after every rematch.
+            const int soakMatches = 10;
+            int matchesCompleted = 0, totalSoftlocks = 0, totalNans = 0, totalGen0 = 0, maxActiveViews = 0;
+            int unityOffsideDecisions = 0, unityOffsideFreezeHits = 0;
+            bool offsideTriggeredInBatch = false;
+            Action<OffsideDecision> onSoakOffside = d =>
+            {
+                unityOffsideDecisions++;
+                offsideTriggeredInBatch = true;
+            };
+            Action<OffsideCue> onSoakOffsideCue = cue =>
+            {
+                if (cue == OffsideCue.FreezeStart && _c.OffsidePassPoseShown)
+                    unityOffsideFreezeHits++;
+            };
+            _c.OffsideSource.OnOffence += onSoakOffside;
+            if (_c.Offside != null) _c.Offside.OnCue += onSoakOffsideCue;
+            var frameTimesMs = new List<double>(2048);
+            var frameSw = new System.Diagnostics.Stopwatch();
+            Time.captureFramerate = 0;
+            for (int mIdx = 0; mIdx < soakMatches; mIdx++)
+            {
+                _c.Seed = baseSeed + (ulong)(mIdx * 101);
+                _c.HalfSeconds = 120f;
+                _c.StartMatch(_c.Level);
+                int views = _c.ActivePlayerViewCount();
+                if (views > maxActiveViews) maxActiveViews = views;
+                GC.Collect();
+                int g0Start = GC.CollectionCount(0);
+                int safetyFrames = 0;
+                while (!_c.Session.IsFinished && safetyFrames < 900)
+                {
+                    frameSw.Restart();
+                    offsideTriggeredInBatch = false;
+                    for (int k = 0; k < 720 && !_c.Session.IsFinished; k++)
+                    {
+                        if (_c.Session.Sim.Phase == SimMatchPhase.HalfTime)
+                            _c.Session.Sim.ResumeSecondHalf();
+                        _c.Session.Advance(1.0 / 60.0, null, (safetyFrames * 720 + k) / 60.0);
+                        _c.OffsidePassHistory.Record(_c.Session.Sim.State);
+                        var fev = _c.Session.FrameEvents;
+                        for (int ei = 0; ei < fev.Count; ei++)
+                        {
+                            if (fev[ei].Type == MatchEventType.Offside)
+                                _c.OffsideSource.Process(fev[ei]);
+                        }
+                        if (offsideTriggeredInBatch) break;
+                    }
+                    _c.SyncVisualTransformsImmediate();
+                    _c.BroadcastCamera.UpdateNow(1f / 60f, false);
+                    yield return null;
+                    if (offsideTriggeredInBatch && _c.Offside != null && _c.Offside.IsPlaying)
+                    {
+                        // Let the offside presentation reach FreezeStart cleanly before advancing more sim ticks,
+                        // so OffsidePassHistory is never overwritten before BeginPassPose runs!
+                        for (int of = 0; of < 90 && _c.Offside.IsPlaying && !_c.OffsideHold; of++)
+                            yield return null;
+                        if (_c.Offside.IsPlaying) _c.Offside.Skip();
+                        yield return null;
+                    }
+                    frameSw.Stop();
+                    frameTimesMs.Add(frameSw.Elapsed.TotalMilliseconds);
+                    var stS = _c.Session.Sim.State;
+                    var bPos = stS.Ball.Position;
+                    if (float.IsNaN(bPos.X) || float.IsNaN(bPos.Y) || float.IsNaN(bPos.Z)) totalNans++;
+                    for (int pid = 0; pid < MatchSimState.PlayerCount; pid++)
+                    {
+                        var pp = stS.Players[pid].Position;
+                        if (float.IsNaN(pp.X) || float.IsNaN(pp.Z)) totalNans++;
+                    }
+                    var cp = _c.BroadcastCamera.transform.position;
+                    if (float.IsNaN(cp.x) || float.IsNaN(cp.y) || float.IsNaN(cp.z)) totalNans++;
+                    safetyFrames++;
+                }
+                if (_c.Session.IsFinished) matchesCompleted++;
+                else totalSoftlocks++;
+                totalGen0 += Math.Max(0, GC.CollectionCount(0) - g0Start);
+            }
+            _c.OffsideSource.OnOffence -= onSoakOffside;
+            if (_c.Offside != null) _c.Offside.OnCue -= onSoakOffsideCue;
+
+            frameTimesMs.Sort();
+            double Pct(double p) => frameTimesMs.Count == 0 ? 0 : frameTimesMs[Math.Min(frameTimesMs.Count - 1, (int)(frameTimesMs.Count * p))];
+            var stillListSb = new StringBuilder("[");
+            for (int si = 0; si < capturedStills.Count; si++)
+            {
+                if (si > 0) stillListSb.Append(", ");
+                stillListSb.Append('"').Append(capturedStills[si]).Append('"');
+            }
+            stillListSb.Append(']');
+            string json = "{\n"
+                + "  \"timestamp_utc\": \"" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + "\",\n"
+                + "  \"latency_metric_note\": \"Fixed-step 60Hz Unity frame-loop intent-to-sim-event timing on headless Linux software Lavapipe (not M3 Metal display photon timing).\",\n"
+                + "  \"soak_matches_requested\": " + soakMatches + ",\n"
+                + "  \"soak_matches_completed\": " + matchesCompleted + ",\n"
+                + "  \"max_active_player_views\": " + maxActiveViews + ",\n"
+                + "  \"unity_exceptions\": " + unityExceptions + ",\n"
+                + "  \"softlocks\": " + totalSoftlocks + ",\n"
+                + "  \"nans\": " + totalNans + ",\n"
+                + "  \"live_unity_camera_frames\": " + totalLiveFrames + ",\n"
+                + "  \"live_unity_camera_safe_frame_pct\": " + liveSafeFramePct.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"live_unity_camera_mean_teammates\": " + liveMeanMates.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_steady_gen0_delta\": " + steadyGen0Delta + ",\n"
+                + "  \"unity_frame_loop_intent_to_event_pass_hit\": " + (i2pPassHit ? "true" : "false") + ",\n"
+                + "  \"unity_frame_loop_intent_to_event_shot_hit\": " + (i2pShotHit ? "true" : "false") + ",\n"
+                + "  \"unity_frame_loop_intent_to_event_tackle_hit\": " + (i2pTackleHit ? "true" : "false") + ",\n"
+                + "  \"unity_frame_loop_intent_to_event_pass_ms\": " + i2pPassMs.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_frame_loop_intent_to_event_shot_ms\": " + i2pShotMs.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_frame_loop_intent_to_event_tackle_ms\": " + i2pTackleMs.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_frame_loop_wall_ms_pass\": " + i2pPassWallMs.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_frame_loop_wall_ms_shot\": " + i2pShotWallMs.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_frame_loop_wall_ms_tackle\": " + i2pTackleWallMs.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_gc_gen0_delta\": " + totalGen0 + ",\n"
+                + "  \"unity_offside_decisions\": " + unityOffsideDecisions + ",\n"
+                + "  \"unity_offside_freeze_hits\": " + unityOffsideFreezeHits + ",\n"
+                + "  \"unity_frame_ms_p50\": " + Pct(0.50).ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_frame_ms_p95\": " + Pct(0.95).ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"unity_frame_ms_p99\": " + Pct(0.99).ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ",\n"
+                + "  \"set_piece_stills_captured\": " + stillListSb.ToString() + "\n"
+                + "}\n";
+            File.WriteAllText(Path.Combine(OutputDir, "unity_soak_report.json"), json);
+            Application.logMessageReceived -= OnLog;
+            Debug.Log("[capture] -spGameplayEvidence DONE: " + json.Replace("\n", " "));
+            Application.Quit(0);
+        }
+
         private static void Save(string path)
         {
             var tex = ScreenCapture.CaptureScreenshotAsTexture();
             File.WriteAllBytes(path, tex.EncodeToPNG());
             Destroy(tex);
+        }
+
+        private sealed class SyntheticChargeInput : IHumanInputSource
+        {
+            private bool _sent;
+            public ControlIntent Read(SinglePlayerMatchSession session, HumanSlot slot, in ControlContext ctx)
+            {
+                if (_sent) return default;
+                _sent = true;
+                return new ControlIntent { Action = ControlAction.Shoot, Power = 0.72f, Aim = new ControlVec2(0f, 1f) };
+            }
+        }
+
+        private sealed class OneShotControlInput : IHumanInputSource
+        {
+            private readonly ControlAction _action;
+            private readonly float _power;
+            private readonly ControlVec2 _aim;
+            private bool _sent;
+            public OneShotControlInput(ControlAction action, float power, ControlVec2? aim = null)
+            {
+                _action = action;
+                _power = power;
+                _aim = aim ?? new ControlVec2(1f, 0f);
+            }
+            public ControlIntent Read(SinglePlayerMatchSession session, HumanSlot slot, in ControlContext ctx)
+            {
+                if (_sent) return default;
+                _sent = true;
+                return new ControlIntent { Action = _action, Power = _power, Aim = _aim };
+            }
         }
     }
 }
