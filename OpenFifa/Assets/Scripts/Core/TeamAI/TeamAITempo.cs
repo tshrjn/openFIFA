@@ -73,7 +73,7 @@ namespace OpenFifa.Core
             v *= DifficultyFactor(theta);
 
             // Never fall behind a moving spot; when already near target with distant play, avoid chasing micro-drift.
-            float maxTrack = ballDist > 24f ? EasyJog : (transition ? 3.8f : 3.2f);
+            float maxTrack = ballDist > 24f ? EasyJog : (transition ? 3.8f : 3.4f);
             float spotTrackSpeed = (ballDist > 24f && d < 4.5f && !transition)
                 ? 0f
                 : Math.Min(targetVelocity.Magnitude + TrackMargin, maxTrack);

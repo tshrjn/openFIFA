@@ -895,6 +895,8 @@ namespace OpenFifa.Core
             float boxFinishBoost = (dist <= 20.5f && xg >= 0.070f) ? TeamAIMath.Lerp(1.00f, ShortHalfBoxShotBoost, shortU) : TeamAIMath.Lerp(1.00f, ShortHalfShotBoost, shortU);
             float midRangeBoost = (dist >= 14f && dist <= 25f) ? TeamAIMath.Lerp(world.IsBroadcastTempo ? MidRangeShotScale : 1.44f, 1.14f, shortU) : 1.00f;
             float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
+            // Wide-open clear-cut chance inside the box (unmarked 1v1): always pull the trigger!
+            if (dist <= 15.5f && xg >= 0.25f && block < 0.18f) score += 0.30f;
             // Patient possession sides take clean box openings instead of over-passing, while passing up tight low-xG efforts outside 19.5m.
             if (ChanceQuality > 0.15f && dist <= 21.0f && block < 0.48f && LeadProtection <= 0f)
                 score += (world.IsBroadcastTempo ? 0.20f : 0.05f) * ChanceQuality;

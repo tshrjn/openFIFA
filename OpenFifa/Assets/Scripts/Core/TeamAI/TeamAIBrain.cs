@@ -91,7 +91,7 @@ namespace OpenFifa.Core
         /// Depth 0.1 or lower, after mentality — strictly decoupled from short-half tempo line-height shifts so
         /// defensive presets never lose box guarding on short halves).
         /// </summary>
-        public float BoxGuard => TeamAIMath.Clamp01((0.5f - _tacticDepthForBoxGuard) * 2.5f);
+        public float BoxGuard => TeamAIMath.Clamp01((0.5f - _tacticDepthForBoxGuard) * 3.0f);
         /// <summary>Ball depth (0..1 from our goal) inside which box defending switches on: about 30 m from goal.</summary>
         public const float BoxDefendDepth = 0.29f;
         /// <summary>Distance (m) in front of the ball, toward goal, of a lane-blocker's spot.</summary>
@@ -500,10 +500,9 @@ namespace OpenFifa.Core
             _laneBlockers[0] = -1;
             _laneBlockers[1] = -1;
             _laneBlockers[2] = -1;
-            float guard = Difficulty.Theta >= 0.95f ? Math.Max(BoxGuard, 0.85f)
-                : (Difficulty.Theta >= 0.86f ? Math.Max(BoxGuard, 0.30f) : BoxGuard);
+            float guard = BoxGuard;
             _boxDepth = BoxDefendDepth + BoxEngageReach * guard;
-            bool penaltyDanger = !hasPossession && ownerIndex >= 0 && ownerTeam != Team && ballDepth < 0.25f;
+            bool penaltyDanger = !hasPossession && ownerIndex >= 0 && ownerTeam != Team && ballDepth < 0.19f;
             _boxDefending = penaltyDanger || (guard > 0f && !hasPossession && ownerIndex >= 0 && ownerTeam != Team && ballDepth < _boxDepth);
             if (_boxDefending)
             {
@@ -1692,7 +1691,7 @@ namespace OpenFifa.Core
                 bool jockeyCloseRange = !second && !(heavyTouchNow && PressTriggerActive) && dist < jockeyDist;
                 bool p2TrapSprint = second && (phase == TeamAIPhase.HighPress || phase == TeamAIPhase.CounterPress || wideTrap) &&
                                     TeamAIMath.FlatDistance(p.Position, approach) > 1.4f;
-                bool pressSprint = emergencyBoxClose || p2TrapSprint || (!jockeyCloseRange && p.Stamina > 0.26f && (!second || PressTriggerActive || TeamAIMath.FlatDistance(p.Position, approach) > 1.8f) && (!herdStance || dist > 5.0f));
+                bool pressSprint = i == RequestedPresserIndex || emergencyBoxClose || p2TrapSprint || (!jockeyCloseRange && p.Stamina > 0.26f && (!second || PressTriggerActive || TeamAIMath.FlatDistance(p.Position, approach) > 1.8f) && (!herdStance || dist > 5.0f));
                 SetMoveTracking(ref cmd, p, approach, owner.Velocity, pressSprint, second && !wideTrap && !PressTriggerActive ? TeamAIIntent.CoverShadow : TeamAIIntent.Press);
                 if (p2TrapSprint || emergencyBoxClose) cmd.SpeedLimit = p.MaxSpeed;
                 if (jockeyCloseRange) { cmd.Action = TeamAIAction.Jockey; cmd.ActionTarget = ball; }
@@ -2144,7 +2143,8 @@ namespace OpenFifa.Core
                 if (o.Role == TeamAIRole.CB && ballDepth > 0.21f) t += 8.0f;
                 else if (o.Role == TeamAIRole.FB && !isBackThree && ballDepth > 0.21f) t += 8.5f;
                 if (Phase != TeamAIPhase.HighPress && Phase != TeamAIPhase.CounterPress && Effective.PressingIntensity < 0.65f &&
-                    ballDepth > 0.42f && (TeamAIMath.Depth(o.Position.Z, sign, world.Pitch) - _actualBackLineDepth) * world.Pitch.Length > 35.0f)
+                    ballDepth > 0.42f && TeamAIMath.FlatDistance(o.Position, ball) > 7.5f &&
+                    (TeamAIMath.Depth(o.Position.Z, sign, world.Pitch) - _actualBackLineDepth) * world.Pitch.Length > 35.0f)
                     continue;
                 // Fatigue-aware presser selection: fresher players (and fresh substitutes) lead the press.
                 t += (1f - o.Stamina) * 0.55f;
@@ -2174,7 +2174,7 @@ namespace OpenFifa.Core
             bool wideHighTrap = wideBall && (Phase == TeamAIPhase.HighPress || Phase == TeamAIPhase.CounterPress);
             float maxP2Dist = (Phase == TeamAIPhase.HighPress || Phase == TeamAIPhase.CounterPress) ? 14.5f
                 : ((Phase == TeamAIPhase.Recovery || PhaseMachine.RecentBypassDrop) ? 22.0f : 16.0f);
-            float effMaxP2Time = wideHighTrap ? Math.Max(maxP2Time, 3.8f) : maxP2Time;
+            float effMaxP2Time = (wideHighTrap || PressTriggerActive) ? Math.Max(maxP2Time, 3.8f) : maxP2Time;
             var insideTarget = TeamAIMath.ClampToPitch(new SimVec3(ball.X + insideSide * 5.0f, 0f, ball.Z - sign * 2f), world.Pitch, 1f);
             float b2 = float.MaxValue;
             for (int j = 0; j < world.PlayerCount; j++)
@@ -2186,7 +2186,9 @@ namespace OpenFifa.Core
                 if (o.Role == TeamAIRole.FB && TeamAIFormations.CentreBacks(Effective.Formation) < 3 && ballDepth > 0.24f) continue;
                 float liveDistBall = TeamAIMath.FlatDistance(o.Position, ball);
                 bool insideCorridor = (o.Position.X - ball.X) * insideSide >= 2.8f;
-                float effMaxP2 = (wideHighTrap && insideCorridor) ? 24.0f : ((wideBall && insideCorridor) ? Math.Max(maxP2Dist, 18.0f) : maxP2Dist);
+                float effMaxP2 = (wideHighTrap && insideCorridor) ? 24.0f
+                    : (PressTriggerActive ? Math.Max(maxP2Dist, 24.0f)
+                    : ((wideBall && insideCorridor) ? Math.Max(maxP2Dist, 18.0f) : maxP2Dist));
                 if (liveDistBall > effMaxP2 && Phase != TeamAIPhase.Recovery && !PhaseMachine.RecentBypassDrop) continue;
                 // On wide touchline traps, P2 must seal the INSIDE passing corridor (never stand outside on the touchline!).
                 if (wideHighTrap && !insideCorridor) continue;
@@ -2634,7 +2636,7 @@ namespace OpenFifa.Core
                 {
                     ref readonly var p = ref world.Players[i];
                     if (!p.Active || p.Team != Team || p.HumanControlled || p.Role != TeamAIRole.CB) continue;
-                    if (i == PresserIndex || i == ChaserIndex) continue;
+                    if (i == PresserIndex || i == ChaserIndex || i == RequestedPresserIndex) continue;
                     cbZSum += p.Position.Z;
                     cbZCnt++;
                 }
@@ -2669,7 +2671,7 @@ namespace OpenFifa.Core
                 for (int pk = 0; pk < 2; pk++)
                 {
                     int pIdx = pk == 0 ? PresserIndex : SecondPresserIndex;
-                    if (pIdx < 0 || pIdx >= world.PlayerCount || world.Players[pIdx].HumanControlled) continue;
+                    if (pIdx < 0 || pIdx >= world.PlayerCount || world.Players[pIdx].HumanControlled || pIdx == RequestedPresserIndex) continue;
                     ref readonly var pr = ref world.Players[pIdx];
                     float prSpread = TeamAIMath.Depth(pr.Position.Z, sign, pitch) * pitch.Length - capBaseDist;
                     float prBallDist = TeamAIMath.FlatDistance(pr.Position, world.Ball.Position);
@@ -2730,7 +2732,7 @@ namespace OpenFifa.Core
                     ref readonly var p = ref world.Players[i];
                     if (!p.Active || p.Team != Team || p.HumanControlled || p.Role == TeamAIRole.GK) continue;
                     if (p.Role == TeamAIRole.CB) { if (cbA < 0) cbA = i; else if (cbB < 0) cbB = i; else if (cbC < 0) cbC = i; }
-                    if (i == PresserIndex || i == ChaserIndex) continue;
+                    if (i == PresserIndex || i == ChaserIndex || i == RequestedPresserIndex) continue;
                     // Inside our actual 18-yard penalty box (< 0.21 for active Mark, < 0.195 for shot contest), NEVER yank
                     // a box Marker or emergency shot-contester back to sharedBackZ; outside, sync the back-4 line tightly!
                     var curIntent = output[i].Intent;
@@ -2785,6 +2787,7 @@ namespace OpenFifa.Core
                     if (clamped)
                     {
                         TeamAIShapeMotion.Adjustment(p.Id, world.Time, p.Role == TeamAIRole.CB, false, out var mOff, out var mVel, p.Role == TeamAIRole.CB ? 0.45f : 0.75f);
+                        if (lineSynced) mOff = new SimVec3(mOff.X, 0f, 0f);
                         tgt = TeamAIMath.ClampToPitch(tgt + mOff, pitch, 1.0f);
                         output[i].MoveTarget = tgt;
                         output[i].MoveTargetVelocity = mVel;
