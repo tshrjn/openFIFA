@@ -1019,7 +1019,7 @@ public static class TacticsViz
                                 bypassArmTick = -1; // wait for next clean bypass with opponent controlling ball!
                             }
                         }
-                        else if (tick > 3600 && tick - lastSnapTick > 18000)
+                        else if (tick > 3600 && tick - lastSnapTick > 9000)
                         {
                             for (int t = 0; t < 2; t++)
                             {
@@ -1030,7 +1030,7 @@ public static class TacticsViz
                                     st.Owner >= 0 && MatchSim.TeamOf(st.Owner) != (t == 0 ? SimTeam.Home : SimTeam.Away))
                                 {
                                     // Unbiased fixed-cadence capture of wide pressing traps (zero P1/P2 distance cherry-picking!).
-                                    if (Math.Abs(st.Ball.Position.X) > pitch.HalfWidth - 16f)
+                                    if (Math.Abs(st.Ball.Position.X) > pitch.HalfWidth - 18f)
                                     {
                                         rep.PressSnapshots.Add(CaptureSnapshot(session, t, t == 0 ? homeLabel : awayLabel, pitch, br.Phase.ToString()));
                                         lastSnapTick = tick;

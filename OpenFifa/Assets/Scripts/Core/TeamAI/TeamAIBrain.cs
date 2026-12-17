@@ -2135,8 +2135,8 @@ namespace OpenFifa.Core
             // with mild inside-lane tiebreak (+0.42 s, NOT +2.2 s = 16.5 m which picked opposite-wing players 24 m away!).
             float insideSide = ball.X >= 0f ? -1f : 1f;
             bool wideBall = TeamAIMath.Abs(ball.X) > world.Pitch.HalfWidth - 15f;
-            float maxP2Dist = (Phase == TeamAIPhase.HighPress || Phase == TeamAIPhase.CounterPress) ? 12.5f
-                : ((Phase == TeamAIPhase.Recovery || PhaseMachine.RecentBypassDrop) ? 22.0f : 15.5f);
+            float maxP2Dist = (Phase == TeamAIPhase.HighPress || Phase == TeamAIPhase.CounterPress) ? 14.5f
+                : ((Phase == TeamAIPhase.Recovery || PhaseMachine.RecentBypassDrop) ? 22.0f : 16.0f);
             var insideTarget = TeamAIMath.ClampToPitch(new SimVec3(ball.X + insideSide * 5.0f, 0f, ball.Z - sign * 2f), world.Pitch, 1f);
             float b2 = float.MaxValue;
             for (int j = 0; j < world.PlayerCount; j++)

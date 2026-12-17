@@ -862,10 +862,10 @@ namespace OpenFifa.Core
             // Concave xG utility models authentic Premier League shot distribution (~11-17 shots, 1.2-2.4 xG/90)
             // while preserving PR #79's short-half broadcast tempo calibration verbatim (world.IsBroadcastTempo == true).
             float xgUtil = SimMath.PowDeterministic(Math.Max(1e-5f, xg), 0.72f);
-            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.285f;
+            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.325f;
             float lengthShotScale = TeamAIMath.Lerp(realScale, 1.00f, shortU);
             float boxFinishBoost = (dist <= 20.5f && xg >= 0.070f) ? TeamAIMath.Lerp(1.00f, ShortHalfBoxShotBoost, shortU) : TeamAIMath.Lerp(1.00f, ShortHalfShotBoost, shortU);
-            float midRangeBoost = (dist >= 14f && dist <= 24f) ? TeamAIMath.Lerp(world.IsBroadcastTempo ? MidRangeShotScale : 1.02f, 1.14f, shortU) : 1.00f;
+            float midRangeBoost = (dist >= 14f && dist <= 24f) ? TeamAIMath.Lerp(world.IsBroadcastTempo ? MidRangeShotScale : 1.24f, 1.14f, shortU) : 1.00f;
             float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
             // Patient possession sides take clean box openings instead of over-passing, while passing up tight low-xG efforts outside 19.5m.
             if (ChanceQuality > 0.15f && dist <= 21.0f && block < 0.48f && LeadProtection <= 0f)
@@ -956,6 +956,9 @@ namespace OpenFifa.Core
                 float dispossess = TeamAIMath.Sigmoid((2.5f - pressure) * 1.5f) * (1f - 0.5f * owner.Dribbling);
                 float score = control * (0.36f + 2.5f * Threat(target, sign, pitch)) + 0.35f * (targetDepth - ownerDepth)
                               - 0.6f * dispossess;
+                // Discourage walking through a crowded penalty box on full 90-min matches (favors realistic 14-20 m strikes & passes).
+                if (!world.IsBroadcastTempo && ownerDepth > 0.78f && pressure < 4.8f && targetDepth > ownerDepth)
+                    score -= 0.22f;
                 if (world.IsBroadcastTempo && world.MatchLengthScale < 0.99f && control > 0.54f && targetDepth > ownerDepth)
                     score += ShortHalfCarryForwardBonus * (1f - world.MatchLengthScale) * (targetDepth - ownerDepth);
                 // Composed progressive carrying & scan-and-settle tempo in BuildUp/Progression when unpressed
