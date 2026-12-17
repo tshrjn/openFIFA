@@ -168,7 +168,7 @@ namespace OpenFifa.Core
                 Targets[i] = TeamAIMath.ClampToPitch(t, pitch, Roles[i] == TeamAISetPieceRole.Goalkeeper ? 0.05f : 0.5f);
             }
             if (Kind == TeamAISetPieceKind.CornerAgainst)
-                SeparateCornerDefenders(world, 2.60f);
+                SeparateCornerDefenders(world, 2.85f);
             return true;
         }
 
@@ -186,9 +186,21 @@ namespace OpenFifa.Core
                         if (d < minDist)
                         {
                             var away = d > 0.1f ? TeamAIMath.FlatDirection(Targets[a], Targets[b]) : new SimVec3(1f, 0f, 0f);
-                            float push = (minDist - d) * 0.55f + 0.12f;
+                            float push = (minDist - d) * 0.55f + 0.15f;
                             Targets[a] = TeamAIMath.ClampToPitch(Targets[a] - away * push, _pitch, 0.8f);
                             Targets[b] = TeamAIMath.ClampToPitch(Targets[b] + away * push, _pitch, 0.8f);
+                        }
+                        // Also actively separate live physical pairs that converged while walking into corner zones.
+                        if (pass == 0)
+                        {
+                            float dLive = TeamAIMath.FlatDistance(world.Players[a].Position, world.Players[b].Position);
+                            if (dLive < 2.25f)
+                            {
+                                var awayLive = dLive > 0.1f ? TeamAIMath.FlatDirection(world.Players[a].Position, world.Players[b].Position) : new SimVec3(1f, 0f, 0f);
+                                float nudge = (2.35f - dLive) * 0.55f;
+                                Targets[a] = TeamAIMath.ClampToPitch(Targets[a] - awayLive * nudge, _pitch, 0.8f);
+                                Targets[b] = TeamAIMath.ClampToPitch(Targets[b] + awayLive * nudge, _pitch, 0.8f);
+                            }
                         }
                     }
                 }
@@ -213,11 +225,23 @@ namespace OpenFifa.Core
                 }
                 else if (Kind == TeamAISetPieceKind.CornerFor && world.Players[i].Active && world.Players[i].Role != TeamAIRole.GK)
                 {
-                    // Also wait for defending box players to settle below 1.8 m/s so corners are never kicked mid-sprint!
+                    // Wait for defending box players to settle below 1.8 m/s AND separate >= 2.05 m before delivery.
                     float dz = Dz(world.Players[i].Position);
-                    if (dz >= 0f && dz <= 20f && TeamAIMath.Abs(world.Players[i].Position.X) <= 22f &&
-                        world.Players[i].Velocity.Flat.Magnitude > 1.8f)
-                        return false;
+                    if (dz >= 0f && dz <= 20f && TeamAIMath.Abs(world.Players[i].Position.X) <= 22f)
+                    {
+                        if (world.Players[i].Velocity.Flat.Magnitude > 1.8f) return false;
+                        if (t < 6.8f)
+                        {
+                            for (int j = i + 1; j < world.PlayerCount; j++)
+                            {
+                                if (!world.Players[j].Active || world.Players[j].Team != world.Players[i].Team || world.Players[j].Role == TeamAIRole.GK) continue;
+                                float dzJ = Dz(world.Players[j].Position);
+                                if (dzJ >= 0f && dzJ <= 20f && TeamAIMath.Abs(world.Players[j].Position.X) <= 22f &&
+                                    TeamAIMath.FlatDistance(world.Players[i].Position, world.Players[j].Position) < 2.05f)
+                                    return false;
+                            }
+                        }
+                    }
                 }
             }
             return true;

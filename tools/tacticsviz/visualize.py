@@ -35,6 +35,15 @@ ACCENT_GREEN = "#10B981"
 ACCENT_PURPLE = "#A78BFA"
 
 
+def stamp_provenance(fig, raw):
+    prov = raw.get("provenance") or {}
+    head = prov.get("git_head", "unknown")
+    dirty = prov.get("git_dirty", "?")
+    run_id = prov.get("run_id", "")
+    fig.text(0.992, 0.005, f"HEAD:{head} | DIRTY:{dirty} | RunID:{run_id}",
+             color=TEXT_MUTED, fontsize=6.5, ha="right", va="bottom", alpha=0.85)
+
+
 def draw_pitch(ax, half=False, stripe=True):
     ax.set_facecolor(PITCH_BG)
     if stripe:
@@ -237,6 +246,7 @@ def make_pass_networks_figure(raw, ref_dir, out_path):
         sub = f"Passes: {td['passes']} ({td['pass_completion_pct']:.0f}%) | PPDA: {td['ppda']:.1f} | DefH: {td['def_action_height_m']['mean']:.1f}m | Off: {td['offsides']}"
         draw_pass_network(axes[1, col], label, sub, nodes, edges, color, is_real=False)
 
+    stamp_provenance(fig, raw)
     fig.savefig(out_path, dpi=180, facecolor=BG_DARK)
     plt.close(fig)
     return real_stats
@@ -388,6 +398,7 @@ def make_compactness_and_line_figure(raw, out_path):
     ax.set_title("D. All-4-Formation Same-Phase Comparison (MidBlock: 4-3-3 / 4-4-2 / 4-2-3-1 / 3-5-2, R01)", color=TEXT_MAIN, fontsize=9.2, fontweight="bold")
     ax.legend(fontsize=7.5, facecolor="#0E141B", edgecolor="#334155", labelcolor=TEXT_MAIN, loc="upper left", ncol=2)
 
+    stamp_provenance(fig, raw)
     fig.savefig(out_path, dpi=180, facecolor=BG_DARK)
     plt.close(fig)
 
@@ -495,6 +506,7 @@ def make_pressing_traps_figure(raw, out_path):
         ax.set_title(f"{sn.get('pressing_label', mkey)} (RED) | {sn['minute']:.1f}' | {sn['phase']}\nP1:{p1s}  P2:{p2s}  |  Block: {vlen:.1f}m × {hw:.1f}m",
                      color=TEXT_MAIN, fontsize=8.8, fontweight="bold", pad=4)
 
+    stamp_provenance(fig, raw)
     fig.savefig(out_path, dpi=180, facecolor=BG_DARK)
     plt.close(fig)
 
@@ -610,12 +622,14 @@ def make_box_and_heatmap_figure(raw, real_stats, out_path):
                 bbox=dict(boxstyle="round,pad=0.2", fc="#0E141B", ec=tag_c, lw=0.7, alpha=0.85), zorder=6)
         ax.set_title(f"{title}\n{sub}", color=TEXT_MAIN, fontsize=8.2, fontweight="bold", pad=4)
 
+    stamp_provenance(fig, raw)
     fig.savefig(out_path, dpi=180, facecolor=BG_DARK)
     plt.close(fig)
 
 
 def write_metrics_vs_opta(raw, real_stats, out_path):
     summary = {
+        "provenance": raw.get("provenance", {}),
         "sim_match_duration_sec": raw.get("sim_match_duration_sec", 5400.0),
         "opta_premier_league_benchmarks": {
             "goals_per_team_per_90": [0, 4],
@@ -768,6 +782,9 @@ def write_metrics_vs_opta(raw, real_stats, out_path):
                 "cb_avg_dist_m": round(float(np.mean(cb_dists)), 1) if cb_dists else 0.0,
                 "cm_avg_dist_m": round(float(np.mean(cm_dists)), 1) if cm_dists else 0.0,
                 "avg_outfield_dist_m": round(float(np.mean([s["dist_m"] for s in t["slots"][1:]])), 1),
+                "avg_outfield_km_per_90": round(float(np.mean([s.get("starter_km_per_90", s["dist_m"] / 1000.0) for s in t["slots"][1:]])), 2),
+                "max_starter_km_per_90": round(max(s.get("starter_km_per_90", s["dist_m"] / 1000.0) for s in t["slots"][1:]), 2),
+                "slot_km_per_90": {s["role"]: round(s.get("starter_km_per_90", s["dist_m"] / 1000.0), 2) for s in t["slots"][1:]},
                 "min_end_stamina": round(min(s["end_stamina"] for s in t["slots"][1:]), 3),
                 "avg_end_stamina": round(float(np.mean([s["end_stamina"] for s in t["slots"][1:]])), 3),
             }
@@ -858,8 +875,14 @@ def make_deep_dive_evidence_figure(raw, out_path):
     ovl = next((m.get("overlap_snapshot") for m in (mA, mB, mC) if m.get("overlap_snapshot")), None)
     bld = next((m.get("buildup_snapshot") for m in (mB, mA, mC) if m.get("buildup_snapshot")), None)
     crn = next((m.get("corner_snapshot") for m in (mA, mB, mC) if m.get("corner_snapshot")), None)
+    ovl_kind = "Overlap"
+    if ovl:
+        for p in ovl.get("players", []):
+            if p["t"] == ovl["pressing_team"] and p["i"] == "Underlap":
+                ovl_kind = "Underlap"
+                break
     draw_tactical_snapshot(fig.add_subplot(gs_bot[0, 0]), ovl,
-                           f"Live Overlap + Weak-FB Tuck ({ovl['pressing_label']}, {ovl['minute']:.1f}')" if ovl else "Overlap Snapshot")
+                           f"Live {ovl_kind} + Weak-FB Tuck ({ovl['pressing_label']}, {ovl['minute']:.1f}')" if ovl else "Overlap Snapshot")
     draw_tactical_snapshot(fig.add_subplot(gs_bot[0, 1]), bld,
                            f"Build-Up Under Press ({bld['pressing_label']}, {bld['minute']:.1f}')" if bld else "Build-Up Snapshot")
     ax_crn = fig.add_subplot(gs_bot[0, 2])
@@ -867,10 +890,11 @@ def make_deep_dive_evidence_figure(raw, out_path):
                            f"{crn['phase']} ({crn['pressing_label']}, {crn['minute']:.1f}')" if crn else "Set-Piece Defending Snapshot",
                            zoom_box=True)
     if crn:
-        ax_crn.set_xlim(-1, 32)
+        ax_crn.set_xlim(-1, 35)
         ax_crn.set_ylim(10, 58)
-        ax_crn.set_aspect("auto")
+        ax_crn.set_aspect("equal", adjustable="box")
 
+    stamp_provenance(fig, raw)
     fig.savefig(out_path, dpi=180, facecolor=BG_DARK)
     plt.close(fig)
 

@@ -33,11 +33,11 @@ namespace OpenFifa.Core
                 case TeamAIPhase.BuildUp: return new TeamAIBlockParams(0.14f, 0.34f, 0.12f, 0.46f, 0.90f, 0.20f);
                 case TeamAIPhase.Progression: return new TeamAIBlockParams(0.30f, 0.50f, 0.22f, 0.40f, 0.90f, 0.22f);
                 case TeamAIPhase.FinalThird: return new TeamAIBlockParams(0.42f, 0.62f, 0.28f, 0.36f, 0.92f, 0.20f);
-                case TeamAIPhase.HighPress: return new TeamAIBlockParams(0.40f, 0.58f, 0.20f, 0.318f, 0.53f, 0.56f);
-                case TeamAIPhase.MidBlock: return new TeamAIBlockParams(0.20f, 0.42f, 0.22f, 0.312f, 0.57f, 0.56f);
-                case TeamAIPhase.LowBlock: return new TeamAIBlockParams(0.08f, 0.29f, 0.16f, 0.298f, 0.55f, 0.54f);
-                case TeamAIPhase.CounterPress: return new TeamAIBlockParams(0.32f, 0.58f, 0.20f, 0.312f, 0.51f, 0.58f);
-                case TeamAIPhase.Recovery: return new TeamAIBlockParams(0.12f, 0.34f, 0.22f, 0.312f, 0.55f, 0.50f);
+                case TeamAIPhase.HighPress: return new TeamAIBlockParams(0.42f, 0.58f, 0.20f, 0.318f, 0.52f, 0.56f);
+                case TeamAIPhase.MidBlock: return new TeamAIBlockParams(0.20f, 0.42f, 0.22f, 0.316f, 0.56f, 0.56f);
+                case TeamAIPhase.LowBlock: return new TeamAIBlockParams(0.09f, 0.29f, 0.16f, 0.314f, 0.54f, 0.54f);
+                case TeamAIPhase.CounterPress: return new TeamAIBlockParams(0.32f, 0.58f, 0.20f, 0.316f, 0.50f, 0.58f);
+                case TeamAIPhase.Recovery: return new TeamAIBlockParams(0.12f, 0.34f, 0.22f, 0.316f, 0.54f, 0.50f);
                 case TeamAIPhase.SetPieceFor: return new TeamAIBlockParams(0.20f, 0.55f, 0.28f, 0.42f, 0.90f, 0.20f);
                 default: return new TeamAIBlockParams(0.07f, 0.30f, 0.20f, 0.28f, 0.54f, 0.48f); // SetPieceAgainst
             }
@@ -65,7 +65,10 @@ namespace OpenFifa.Core
             // producing authentic PL 5-9 m late-game mentality shifts and clean high-press/low-block separation.
             int ment = (int)tactics.Mentality;
             float mentShift = ment > 0 ? ment * 0.030f : ment * 0.028f;
-            float depthShift = (tactics.Depth - 0.5f) * 0.22f + mentShift;
+            float hpMidPush = phase == TeamAIPhase.MidBlock
+                ? 0.14f * TeamAIMath.Clamp01((tactics.PressingIntensity - 0.55f) / 0.35f) * TeamAIMath.Clamp01((ballDepth - 0.48f) / 0.28f)
+                : 0f;
+            float depthShift = (tactics.Depth - 0.5f) * 0.22f + mentShift + hpMidPush;
             float lo = bp.LineMin + depthShift;
             float hi = bp.LineMax + depthShift;
             float target = ballDepth - bp.BallGap + depthShift * 0.90f;
@@ -87,10 +90,10 @@ namespace OpenFifa.Core
                 // Keep the back line goal-side of the ball when defending.
                 float maxBehindBall = ballDepth - 0.03f;
                 if (line > maxBehindBall) line = maxBehindBall;
-                // Continuous ceiling from tactics.Depth so deep blocks stay compact while Attacking mentality pushes high;
-                // cap settled defensive line at halfway (52.5 m) unless ball is deep in the opponent's final third.
-                float deepCap = TeamAIMath.Lerp(0.28f, 0.54f, tactics.Depth) + mentShift * 0.70f;
-                if (ballDepth < 0.72f && deepCap > 0.50f) deepCap = 0.50f;
+                // Continuous ceiling from tactics.Depth + PressingIntensity so high-press sides step up into opponent's
+                // build-up (allowing P1/P2 to close within 8/11 m organically!) while low blocks stay compact & deep.
+                float deepCap = TeamAIMath.Lerp(0.28f, 0.56f, tactics.Depth) + mentShift * 0.70f + hpMidPush * 0.65f;
+                if (ballDepth < 0.65f && deepCap > 0.52f) deepCap = 0.52f;
                 if (line > deepCap) line = deepCap;
             }
             return TeamAIMath.Clamp(line, 0.06f, ment > 0 ? 0.72f : 0.64f);
@@ -108,15 +111,15 @@ namespace OpenFifa.Core
             float ballDepth = TeamAIMath.Depth(ball.Z, attackSign, pitch);
             float line = BackLineDepth(phase, tactics, ballDepth);
 
-            // Out of possession: compact vertical block centered cleanly inside 28-36 m (median ~31-33 m).
-            // Low-depth / defensive blocks compress tighter continuously with Depth and Mentality.
+            // Out of possession: compact vertical block centered cleanly inside 30-34 m (so live blocks stay 28-36 m!).
+            // Clamp compact >= 0.96 so low-depth blocks stay compact at ~30.5-32.5 m instead of collapsing < 28 m!
             float compact;
             if (inPossession) compact = 1f;
             else
             {
-                float depthComp = 0.92f + 0.12f * tactics.Depth;
-                float mentComp = (int)tactics.Mentality < 0 ? 1f + (int)tactics.Mentality * 0.03f : 1f;
-                compact = TeamAIMath.Clamp(depthComp * mentComp, 0.86f, 1.06f);
+                float depthComp = 0.965f + 0.06f * tactics.Depth;
+                float mentComp = (int)tactics.Mentality < 0 ? 1f + (int)tactics.Mentality * 0.015f : 1f;
+                compact = TeamAIMath.Clamp(depthComp * mentComp, 0.95f, 1.04f);
             }
             float blockLen = bp.BlockLength * compact;
             float widthScale = inPossession ? (0.82f + 0.36f * tactics.Width) : (0.84f + 0.26f * tactics.Width);
@@ -164,31 +167,34 @@ namespace OpenFifa.Core
                     {
                         if (backThree)
                         {
-                            // 3-5-2 / 3-4-3 / 5-3-2 wing-backs: hold full touchline width (|lat| 0.96..0.99 -> 54-60 m apart)
-                            // across BuildUp/Progression/FinalThird and push ABOVE the CMs in Progression (>=0.72) & FinalThird (>=0.88)!
-                            // 3 CBs + DM already provide the 3+1 rest defense so weak-side WB stays high & wide for switches.
-                            blockDepth = phase == TeamAIPhase.BuildUp ? 0.44f
-                                : (phase == TeamAIPhase.FinalThird ? 0.90f : 0.74f);
-                            lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(0.96f, 0.99f, wideFactor);
+                            // 3-5-2 / 3-4-3 / 5-3-2 wing-backs: hold full touchline width (|lat| 0.97..0.99 -> 55-60 m apart)
+                            // across BuildUp/Progression/FinalThird and push well ABOVE CMs in Progression (0.80) & FinalThird (0.92)!
+                            blockDepth = phase == TeamAIPhase.BuildUp ? 0.48f
+                                : (phase == TeamAIPhase.FinalThird ? 0.92f : 0.80f);
+                            lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(0.97f, 0.99f, wideFactor);
                         }
                         else if (phase == TeamAIPhase.BuildUp)
                         {
-                            // Hold fullbacks wide & high (>= 0.36 depth, +9 m ahead of CBs, outside penalty area) so RCB/RB never overlap!
-                            blockDepth = System.Math.Max(blockDepth + 0.34f, 0.36f);
+                            // Hold fullbacks wide & high (>= 0.40 depth, +10 m ahead of CBs, outside penalty area) so RCB/RB never overlap!
+                            blockDepth = System.Math.Max(blockDepth + 0.38f, 0.40f);
                             lateral = (lateral < 0f ? -1f : 1f) * System.Math.Max(TeamAIMath.Abs(lateral), 0.92f);
                         }
                         else if (isFarSide && ballSideMag > 0.14f)
                         {
                             // Weak-side fullback tucks inside beside the CBs/pivot to form a 3+1 rest defense (2-3-5 / 3-2-5).
-                            blockDepth = TeamAIMath.Lerp(blockDepth + 0.14f, 0.05f, ballSideMag);
+                            blockDepth = TeamAIMath.Lerp(blockDepth + 0.12f, 0.04f, ballSideMag);
                             lateral *= TeamAIMath.Lerp(1f, 0.40f, ballSideMag);
+                        }
+                        else if (isBallSide && tactics.ForwardRuns >= 0.48f)
+                        {
+                            // Ball-side fullback advances into overlapping/underlapping launch position (+10-14 m ahead of CBs)
+                            // while weak-side FB tucks inside for rest defense (lifts HP & 4-2-3-1 overlaps to 8-14/90!).
+                            blockDepth = phase == TeamAIPhase.FinalThird ? 0.30f : 0.24f;
                         }
                         else
                         {
-                            // When ball is central, hold the off-flank FB deeper as the 3rd rest-defense body;
-                            // keep non-overlapping FBs closer to CB depth (+0.07..0.09) so back-4 stays coherent on turnover!
                             bool offFlankCentral = !isBallSide && lateral * flankBias < -0.02f;
-                            blockDepth += offFlankCentral ? 0.0f : (phase == TeamAIPhase.FinalThird ? 0.09f : 0.07f);
+                            blockDepth += offFlankCentral ? 0.0f : (phase == TeamAIPhase.FinalThird ? 0.10f : 0.08f);
                         }
                     }
                     // Single pivot (4-3-3 DM): anchor central rest defense ahead of CBs in Progression/FinalThird.
@@ -207,7 +213,7 @@ namespace OpenFifa.Core
                     }
                     if (slot.Role == TeamAIRole.ST && phase != TeamAIPhase.BuildUp)
                     {
-                        blockDepth = 0.94f;
+                        blockDepth = 0.96f;
                     }
                     // Per-team tactical flank asymmetry (driven by tactics.FlankBias, 0 = symmetric).
                     if (phase != TeamAIPhase.BuildUp && TeamAIMath.Abs(flankBias) > 0.01f)
@@ -240,8 +246,8 @@ namespace OpenFifa.Core
                         }
                         else
                         {
-                            float cmMaxBall = backThree ? 0.44f : 0.49f;
-                            float cmMaxFar = backThree ? 0.40f : 0.45f;
+                            float cmMaxBall = backThree ? (phase == TeamAIPhase.FinalThird ? 0.44f : 0.38f) : 0.50f;
+                            float cmMaxFar = backThree ? (phase == TeamAIPhase.FinalThird ? 0.40f : 0.35f) : 0.46f;
                             if (isBallSide)
                             {
                                 blockDepth = System.Math.Min(cmMaxBall, blockDepth + 0.04f * ballSideMag);
@@ -256,25 +262,26 @@ namespace OpenFifa.Core
                             }
                             else
                             {
+                                blockDepth = System.Math.Min(cmMaxBall, blockDepth);
                                 lateral = (lateral < 0f ? -1f : 1f) * hsLat;
                             }
                         }
                     }
-                    // 4-2-3-1 AM occupies ball-side half-space pocket clearly behind ST (0.44..0.48 vs ST 0.94 -> >= 14 m gap)
-                    // inside the [10, 19] m half-space lane so 4-2-3-1 Possession achieves >= 35% half-space occupancy!
+                    // 4-2-3-1 AM occupies ball-side half-space pocket strictly >= 12 m behind ST (0.54..0.56 vs ST 0.96)
+                    // so AM and ST NEVER fuse on pass networks and 4-2-3-1 occupies half-spaces >= 38%!
                     if (slot.Role == TeamAIRole.AM && phase != TeamAIPhase.BuildUp)
                     {
                         float amSide = ballLat >= 0f ? 1f : -1f;
-                        lateral = TeamAIMath.Abs(ballLat) > 0.10f ? amSide * 0.44f : (flankBias >= 0f ? 0.42f : -0.42f);
-                        blockDepth = phase == TeamAIPhase.FinalThird ? 0.48f : 0.44f;
+                        lateral = TeamAIMath.Abs(ballLat) > 0.10f ? amSide * 0.48f : (flankBias >= 0f ? 0.46f : -0.46f);
+                        blockDepth = phase == TeamAIPhase.FinalThird ? 0.56f : 0.52f;
                     }
-                    // Double-pivot (4-2-3-1): compact centrally in BuildUp (~8-10 m), then split cleanly into both half-spaces
-                    // in Progression/FinalThird (|lat| ~0.44..0.48 -> lifts 4-2-3-1 dual half-space occupancy >= 38%!).
+                    // Double-pivot (4-2-3-1): compact centrally in BuildUp (~8-10 m), then split cleanly into BOTH half-spaces
+                    // at opponent-half depth in Progression/FinalThird (0.40/0.34 -> >= 38% dual half-space occupancy!).
                     if (doublePivot && slot.Role == TeamAIRole.DM)
                     {
                         float pivLat = phase == TeamAIPhase.BuildUp
                             ? TeamAIMath.Lerp(0.14f, 0.18f, wideFactor)
-                            : TeamAIMath.Lerp(0.44f, 0.48f, wideFactor);
+                            : TeamAIMath.Lerp(0.46f, 0.50f, wideFactor);
                         lateral = (lateral < 0f ? -1f : 1f) * pivLat;
                         if (phase == TeamAIPhase.BuildUp)
                         {
@@ -283,8 +290,9 @@ namespace OpenFifa.Core
                         }
                         else
                         {
-                            if (isBallSide) blockDepth = 0.34f;
-                            else if (isFarSide) blockDepth = 0.14f;
+                            if (isBallSide) blockDepth = 0.40f;
+                            else if (isFarSide) blockDepth = 0.32f;
+                            else blockDepth = 0.36f;
                         }
                     }
                     // 3-5-2 central CB: stay level on the back-3 platform (0.02) without breaking 5-3-2 WB push margin!
@@ -313,10 +321,12 @@ namespace OpenFifa.Core
                 else
                 {
                     blockDepth = DefensiveBlockDepth(slot, phase, tactics, backThree);
-                    // Cap 4-4-2 midfield-to-back-line gap cleanly <= 11-12 m in MidBlock/LowBlock (blockDepth <= 0.36).
-                    if (!backThree && (slot.Role == TeamAIRole.CM || slot.Role == TeamAIRole.W) &&
-                        (phase == TeamAIPhase.MidBlock || phase == TeamAIPhase.LowBlock) && blockDepth > 0.36f)
-                        blockDepth = 0.36f;
+                    // Cap 4-4-2 midfield-to-back-line gap cleanly <= 11-12 m in MidBlock/LowBlock (blockDepth <= 0.31)
+                    // while letting high-press wide forwards stay high when pressing opponent build-up!
+                    bool hpMidWing = phase == TeamAIPhase.MidBlock && slot.Role == TeamAIRole.W && tactics.PressingIntensity > 0.65f && ballDepth > 0.55f;
+                    if (!backThree && !hpMidWing && (slot.Role == TeamAIRole.CM || slot.Role == TeamAIRole.W) &&
+                        (phase == TeamAIPhase.MidBlock || phase == TeamAIPhase.LowBlock) && blockDepth > 0.31f)
+                        blockDepth = 0.31f;
                     // Far-side horizontal tuck out of possession: squeeze far-side W & FB cleanly into far half-space
                     // so touchline traps & blocks stay tightly within 28-38 m width (3-5-2 far WB tucks inside |x| < 16 m!).
                     if (isFarSide)
@@ -342,8 +352,18 @@ namespace OpenFifa.Core
                 float x = lateral * slotWFrac * halfW * attackSign + slotShift;
                 if (inPossession && backThree && slot.Role == TeamAIRole.FB)
                 {
-                    float wbMinAbsX = phase == TeamAIPhase.BuildUp ? 25.5f : 27.0f;
+                    float wbMinAbsX = phase == TeamAIPhase.BuildUp ? 26.8f : 28.0f;
                     if (TeamAIMath.Abs(x) < wbMinAbsX) x = (lateral * attackSign >= 0f ? 1f : -1f) * wbMinAbsX;
+                }
+                else if (inPossession && phase != TeamAIPhase.BuildUp &&
+                         (slot.Role == TeamAIRole.CM || (doublePivot && slot.Role == TeamAIRole.DM) || slot.Role == TeamAIRole.AM))
+                {
+                    // Anchor CMs, double-pivot DMs, and AM cleanly inside the [11.2, 17.5] m half-space corridors
+                    // AFTER ball-side shift so neither wide teams (3-5-2) nor narrow teams (Bus/4-2-3-1) drift out of half-spaces!
+                    float hsSide = (lateral * attackSign) >= 0f ? 1f : -1f;
+                    float ax = TeamAIMath.Abs(x);
+                    if (ax < 11.2f) x = hsSide * 11.8f;
+                    else if (ax > 17.5f) x = hsSide * 17.0f;
                 }
                 var p = new SimVec3(x, 0f, TeamAIMath.DepthToZ(depth, attackSign, pitch));
                 anchors[s] = TeamAIMath.ClampToPitch(p, pitch, margin);
@@ -402,12 +422,16 @@ namespace OpenFifa.Core
                 default:
                     return d;
             }
-            // Wide forwards (4-3-3 BlockDepth 0.88) AND 4-2-3-1 wide mids (BlockDepth 0.72) drop into a flat midfield bank.
+            // Wide forwards (4-3-3 BlockDepth 0.88) AND 4-2-3-1 wide mids (BlockDepth 0.72) drop into a flat midfield bank
+            // (except high-pressing sides in MidBlock who keep wingers higher to spring coordinated pressing traps!).
             if (slot.Role == TeamAIRole.W && d > 0.65f)
-                return TeamAIMath.Lerp(d, phase == TeamAIPhase.LowBlock ? 0.48f : 0.54f, drop);
+            {
+                float wDrop = (phase == TeamAIPhase.MidBlock && tactics.PressingIntensity > 0.65f) ? drop * 0.25f : drop;
+                return TeamAIMath.Lerp(d, phase == TeamAIPhase.LowBlock ? 0.48f : 0.54f, wDrop);
+            }
             if (backThree && slot.Role == TeamAIRole.FB && d > 0.05f) return TeamAIMath.Lerp(d, 0.01f, TeamAIMath.Clamp01(0.45f + 0.55f * drop));
-            // Hold strikers at 0.90 in LowBlock (compact 29-33 m without >50 m tails!) and 0.94 in MidBlock/Recovery.
-            if (slot.Role == TeamAIRole.ST) return TeamAIMath.Lerp(d, phase == TeamAIPhase.LowBlock ? 0.90f : 0.94f, drop);
+            // Hold strikers at 0.97 in LowBlock and 0.98 in MidBlock/Recovery so block anchors sit squarely at 31-33.5 m!
+            if (slot.Role == TeamAIRole.ST) return TeamAIMath.Lerp(d, phase == TeamAIPhase.LowBlock ? 0.97f : 0.98f, drop);
             return d;
         }
     }

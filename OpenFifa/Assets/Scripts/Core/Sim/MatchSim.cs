@@ -163,6 +163,10 @@ namespace OpenFifa.Core
         public SimPlayerAttributes AttributesOf(int id) =>
             id < MatchSetup.PlayersPerTeam ? _setup.Home[id] : _setup.Away[id - MatchSetup.PlayersPerTeam];
 
+        /// <summary>Zero-allocation internal bench reference for AI substitution planning (do not mutate).</summary>
+        internal SimPlayerAttributes[] GetBenchPlayersReadOnly(int team) =>
+            team == 0 ? _homeBench : (team == 1 ? _awayBench : Array.Empty<SimPlayerAttributes>());
+
         public SimPlayerAttributes[] GetBenchPlayers(int team)
         {
             if (team != 0 && team != 1) return Array.Empty<SimPlayerAttributes>();

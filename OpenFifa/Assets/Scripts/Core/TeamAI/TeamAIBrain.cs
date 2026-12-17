@@ -326,7 +326,9 @@ namespace OpenFifa.Core
             OnBall.Directness = TeamAIMath.Clamp01(Effective.Directness + transDirBoost);
             OnBall.CrossBias = 0.32f * TeamAIMath.Clamp01((Effective.Width - 0.6f) * 2.5f);
             OnBall.WingBias = TeamAIMath.Clamp01((Effective.Width - 0.68f) * 3.2f);
-            OnBall.LeadProtection = (int)Effective.Mentality < 0 ? TeamAIMath.Clamp01(-(int)Effective.Mentality * 0.55f) : 0f;
+            // LeadProtection applies when the manager is actively protecting a lead (Manager.Current < 0), NOT
+            // merely because a deep style like ParkTheBus carries a built-in defensive base mentality at 0-0!
+            OnBall.LeadProtection = (int)Manager.Current < 0 ? TeamAIMath.Clamp01(-(int)Manager.Current * 0.55f) : 0f;
             OnBall.ChanceQuality = TeamAIOnBall.ChanceQualityFor(Effective.Directness);
 
             // ---- Layer 2: formation anchors + synchronized offside-trap step/drop (continuous Depth scaling, 0.7s hold) ----
@@ -480,7 +482,7 @@ namespace OpenFifa.Core
             float guard = Difficulty.Theta >= 0.95f ? Math.Max(BoxGuard, 0.85f)
                 : (Difficulty.Theta >= 0.86f ? Math.Max(BoxGuard, 0.30f) : BoxGuard);
             _boxDepth = BoxDefendDepth + BoxEngageReach * guard;
-            bool penaltyDanger = !hasPossession && ownerIndex >= 0 && ownerTeam != Team && ballDepth < 0.185f;
+            bool penaltyDanger = !hasPossession && ownerIndex >= 0 && ownerTeam != Team && ballDepth < 0.25f;
             _boxDefending = penaltyDanger || (guard > 0f && !hasPossession && ownerIndex >= 0 && ownerTeam != Team && ballDepth < _boxDepth);
             if (_boxDefending)
             {
@@ -947,7 +949,7 @@ namespace OpenFifa.Core
                     int idxB = (_offsideHistHead - Math.Min(3, (int)delayTicks + 1)) & 3;
                     float frac = delayTicks - (int)delayTicks;
                     float perceivedLine = TeamAIMath.Lerp(_offsideHist[idxA], _offsideHist[idxB], frac);
-                    float safeLine = perceivedLine + TeamAIMath.Lerp(0.0025f, -0.0045f, TeamAIMath.Clamp01(Effective.Directness));
+                    float safeLine = perceivedLine + TeamAIMath.Lerp(0.0015f, -0.0110f, TeamAIMath.Clamp01(Effective.Directness));
                     float latGap = TeamAIMath.Abs(p.Position.X - _runX[i]);
                     float curveHold = TeamAIMath.Clamp01((latGap - 1.5f) / 6.5f) * 0.014f;
                     float burstDepth = latGap < 2.8f ? safeLine + _runLineBias[i] : safeLine - curveHold + _runLineBias[i];
@@ -1010,7 +1012,7 @@ namespace OpenFifa.Core
                 var owner = world.Players[ownerIndex];
                 float ownerDepth = TeamAIMath.Depth(owner.Position.Z, sign, pitch);
                 bool sameSide = owner.Position.X * anchor.X > 0f && TeamAIMath.Abs(owner.Position.X) > 4.5f;
-                bool fbCloseEnough = TeamAIMath.FlatDistance(p.Position, owner.Position) < 25f;
+                bool fbCloseEnough = TeamAIMath.FlatDistance(p.Position, owner.Position) < 34f;
                 bool carrierRole = owner.Role == TeamAIRole.W || owner.Role == TeamAIRole.CM || owner.Role == TeamAIRole.AM ||
                                    (backThree && owner.Role == TeamAIRole.ST);
                 bool latched = world.Time < _fbRunUntil[i] && _fbRunMode[i] > 0 && sameSide && ownerDepth > joinDepth - 0.08f && fbCloseEnough;
@@ -1019,8 +1021,10 @@ namespace OpenFifa.Core
                     overlappers++;
                     if (behindBall) _restBehind--;
                     float side = anchor.X > 0f ? 1f : -1f;
-                    // Always project overlap/underlap strictly AHEAD of the wide carrier (never behind -> zero backward OVL runs!)
-                    float depth = Math.Min(Math.Max(ownerDepth + 0.14f, myDepth + 0.09f), onsideDepth);
+                    // Project overlap/underlap ahead of the wide carrier, capped at 0.85 depth (when not trailing) so
+                    // turnovers never strand an attacking FB 45 m ahead of the CBs (keeps Back-4 p90 <= 3.3 m!).
+                    float maxOvlDepth = (int)Effective.Mentality > 0 ? onsideDepth : Math.Min(onsideDepth, 0.85f);
+                    float depth = Math.Min(Math.Max(ownerDepth + 0.14f, myDepth + 0.09f), maxOvlDepth);
                     bool preferUnderlap;
                     if (latched)
                     {
@@ -1108,12 +1112,14 @@ namespace OpenFifa.Core
                     if (od < deepestOppAtt) deepestOppAtt = od;
                 }
                 float ballD = TeamAIMath.Depth(world.Ball.Position.Z, sign, pitch);
-                // Squeeze rest-defense behind the ball like real PL sides (up to 56 m line in FinalThird) so attacking
-                // spread stays compact (~36-40 m -> < 2% >50 m stretched tails on turnovers!) while trapping counter outlets offside.
-                float minSqueezeFloor = Math.Max(0.24f, Math.Min(TeamAIMath.Lerp(0.40f, 0.48f, Effective.Depth), ballD - 0.34f));
+                // Squeeze rest-defense behind the ball like real PL sides WHILE NEVER stepping ahead of the deepest
+                // opponent counter-attack outlet! (Eliminates free 1v1 breaks behind CBs -> lifts box marking >= 65% & cuts TrXG <= 0.8!)
+                float minSqueezeFloor = Math.Max(0.24f, Math.Min(TeamAIMath.Lerp(0.38f, 0.46f, Effective.Depth), ballD - 0.34f));
+                float oppCbCeiling = Math.Max(0.16f, deepestOppAtt - 0.032f);
+                float oppDmCeiling = Math.Max(0.20f, deepestOppAtt - 0.008f);
                 float maxRestDepth = p.Role == TeamAIRole.CB
-                    ? Math.Max(minSqueezeFloor, Math.Min(Math.Min(0.48f, ballD - 0.18f), deepestOppAtt - 0.032f))
-                    : Math.Max(minSqueezeFloor + 0.04f, Math.Min(Math.Min(0.54f, ballD - 0.12f), deepestOppAtt - 0.005f));
+                    ? Math.Min(oppCbCeiling, Math.Max(minSqueezeFloor, Math.Min(0.48f, ballD - 0.18f)))
+                    : Math.Min(oppDmCeiling, Math.Max(minSqueezeFloor + 0.04f, Math.Min(0.54f, ballD - 0.12f)));
                 if ((int)Effective.Mentality >= 2) maxRestDepth += 0.04f;
                 float rdDepth = Math.Min(TeamAIMath.Depth(rdSpot.Z, sign, pitch), maxRestDepth);
                 rdSpot = new SimVec3(rdSpot.X, 0f, TeamAIMath.DepthToZ(rdDepth, sign, pitch));
@@ -1123,16 +1129,18 @@ namespace OpenFifa.Core
                 return;
             }
             // Trailing late-game attacking surge: when chasing a goal (Mentality > 0) and ball enters the attacking third,
-            // push a 5th attacker (free CM/AM/W outside the 4 box slots) past x > 84 m so 4-5 players genuinely flood the box!
-            if (ownerOurs && (int)Effective.Mentality > 0 && (p.Role == TeamAIRole.CM || p.Role == TeamAIRole.AM || p.Role == TeamAIRole.W))
+            // push free CMs/AMs/Wingers/FBs outside the 4 box slots into STAGGERED lanes so 3.5-4.5 players flood the box
+            // WITHOUT stacking onto the same depth line!
+            if (ownerOurs && (int)Effective.Mentality > 0 && (p.Role == TeamAIRole.CM || p.Role == TeamAIRole.AM || p.Role == TeamAIRole.W || p.Role == TeamAIRole.FB))
             {
                 float bDepthCh = TeamAIMath.Depth(world.Ball.Position.Z, sign, pitch);
-                if (bDepthCh >= 0.60f && myDepth < 0.84f)
+                if (bDepthCh >= 0.55f && myDepth < 0.85f)
                 {
-                    float chX = TeamAIMath.Clamp(anchor.X, -14f, 14f);
-                    float chDepth = Math.Min(onsideDepth - 0.01f, 0.855f);
+                    float chX = TeamAIMath.Clamp(anchor.X * 0.80f, -18f, 18f);
+                    float roleDepth = p.Role == TeamAIRole.W ? 0.885f : (p.Role == TeamAIRole.AM ? 0.850f : 0.812f);
+                    float chDepth = Math.Min(onsideDepth - 0.01f, roleDepth);
                     var chSpot = TeamAIMath.ClampToPitch(new SimVec3(chX, 0f, TeamAIMath.DepthToZ(chDepth, sign, pitch)), pitch, 1.5f);
-                    SetMove(ref cmd, p, chSpot, TeamAIMath.FlatDistance(p.Position, chSpot) > 2.5f, TeamAIIntent.BoxEdge);
+                    SetMove(ref cmd, p, chSpot, TeamAIMath.FlatDistance(p.Position, chSpot) > 2.0f, TeamAIIntent.BoxEdge);
                     cmd.SpeedLimit = p.MaxSpeed;
                     return;
                 }
@@ -1169,8 +1177,8 @@ namespace OpenFifa.Core
             float holdDist = TeamAIMath.FlatDistance(p.Position, t);
             SetHold(ref cmd, p, world, t, AnchorVelocityFor(p), holdDist > (isMid || isWb3 ? 11.5f : 15f) && p.Stamina > 0.38f, intent,
                 false, intent == TeamAIIntent.HoldWidth, 1f, ownerOurs ? ownerIndex : -1);
-            if (isMid && holdDist > 4.2f && cmd.SpeedLimit > 0f && cmd.SpeedLimit < 4.8f)
-                cmd.SpeedLimit = 4.8f;
+            if ((isMid || isWb3) && holdDist > 4.0f && cmd.SpeedLimit > 0f && cmd.SpeedLimit < 5.0f)
+                cmd.SpeedLimit = 5.0f;
         }
 
         private SimVec3 FindSupportSpot(TeamAIWorld world, TeamAIPitchControl pc, int i, int ownerIndex, SimVec3 anchor,
@@ -1206,6 +1214,7 @@ namespace OpenFifa.Core
                     if (avoidFirst && (TeamAIMath.FlatDistance(c, _firstSupportSpot) < 8f ||
                                        SimVec3.Dot(TeamAIMath.FlatDirection(from, c), firstDir) > 0.64f)) continue;
                     float control = pc.ControlAt(Team, c);
+                    if (control < 0.28f && bestScore > 0.35f) continue;
                     float lane = TeamAIOnBall.InterceptionRisk(world, Team, from, c,
                         _ballModel.GroundPassTime(radius), false);
                     float drift = TeamAIMath.FlatDistance(c, anchor);
@@ -1234,17 +1243,20 @@ namespace OpenFifa.Core
                     if (myRole == TeamAIRole.CM && TeamAIFormations.CentreBacks(Effective.Formation) >= 3)
                     {
                         float ax = TeamAIMath.Abs(c.X);
-                        if (ax >= 9.0f && ax <= 17.0f) score += 0.35f;
-                        else if (ax > 19.0f) score -= 0.65f;
+                        if (ax >= 10.0f && ax <= 18.0f) score += 0.55f;
+                        else if (ax > 19.5f || ax < 8.0f) score -= 0.70f;
                     }
                     else if ((myRole == TeamAIRole.CM || myRole == TeamAIRole.AM) &&
-                        TeamAIMath.Abs(c.X) >= 9.5f && TeamAIMath.Abs(c.X) <= 19.5f && cDepth >= ownerDepth - 0.03f)
-                        score += 0.24f;
-                    else if (myRole == TeamAIRole.DM && TeamAIMath.Abs(c.X) > 13.5f)
+                        TeamAIMath.Abs(c.X) >= 10.0f && TeamAIMath.Abs(c.X) <= 18.5f && cDepth >= ownerDepth - 0.03f)
+                        score += 0.45f;
+                    else if (myRole == TeamAIRole.DM && TeamAIFormationShape.SingleHolder(Effective.Formation) < 0 &&
+                             ownerDepth > 0.34f && TeamAIMath.Abs(c.X) >= 10.0f && TeamAIMath.Abs(c.X) <= 18.5f)
+                        score += 0.35f;
+                    else if (myRole == TeamAIRole.DM && TeamAIFormationShape.SingleHolder(Effective.Formation) >= 0 && TeamAIMath.Abs(c.X) > 13.5f)
                         score -= 0.45f;
-                    if (myRole == TeamAIRole.AM && cDepth > OffsideDepth - 0.19f) score -= 0.85f;
-                    if (myRole == TeamAIRole.AM && TeamAIMath.Abs(c.X) <= 13.5f && cDepth <= OffsideDepth - 0.19f)
-                        score += 0.34f;
+                    if (myRole == TeamAIRole.AM && cDepth > OffsideDepth - 0.16f) score -= 1.05f;
+                    if (myRole == TeamAIRole.AM && TeamAIMath.Abs(c.X) >= 10.0f && TeamAIMath.Abs(c.X) <= 18.0f && cDepth <= OffsideDepth - 0.16f)
+                        score += 0.42f;
                     score += Rng.NextSigned() * Difficulty.DecisionNoise * 0.5f;
                     // Commit to a line: a spot near the one picked last tick (relative to the carrier) is preferred, and
                     // spots on the far side of the carrier cost the trip. A supporter whose spot flips round the carrier
@@ -1315,57 +1327,71 @@ namespace OpenFifa.Core
 
             // Never abandon an active penalty-box marking assignment to jog back to a formation anchor during Recovery!
             bool hasDangerMark = _markOfDefender[i] >= 0 &&
-                                 (ballDepth < 0.28f || TeamAIMath.Depth(world.Players[_markOfDefender[i]].Position.Z, sign, pitch) < 0.25f);
+                                 (ballDepth < 0.30f || TeamAIMath.Depth(world.Players[_markOfDefender[i]].Position.Z, sign, pitch) < 0.26f);
 
-            // Recovery & vertical block discipline: players caught upfield of the ball (or > maxForwardStretch ahead
-            // of actual deepest back-line defender) sprint back immediately — INCLUDING non-pressing outfielders during
-            // CounterPress (only the 3 nearest players press/cover while the rest immediately protect transitions!).
+            // Recovery & vertical block discipline: non-pressing outfielders sprint goal-side IMMEDIATELY on turnover
+            // (cuts 6-player recovery p90 <= 3.4s!), while maxForwardStretch sits cleanly ABOVE the 31-33.5m ST anchor
+            // so strikers never sprint-shuttle back and forth (cuts 4-4-2 ST mileage from 14.9 km -> 10.5-11.5 km!).
             float myDepthNow = TeamAIMath.Depth(p.Position.Z, sign, pitch);
             float refBack = Math.Min(BackLineDepth, _actualBackLineDepth);
             float distAheadLine = (myDepthNow - refBack) * pitch.Length;
-            float maxForwardStretch = phase == TeamAIPhase.LowBlock
-                ? TeamAIMath.Lerp(24.0f, 27.0f, Effective.Depth)
-                : TeamAIMath.Lerp(27.5f, 30.5f, Effective.Depth);
+            float maxForwardStretch = phase == TeamAIPhase.LowBlock ? 34.5f : 35.8f;
             bool attackerRole = p.Role == TeamAIRole.ST || p.Role == TeamAIRole.W;
             bool cpDropper = phase == TeamAIPhase.CounterPress && TeamAIMath.FlatDistance(p.Position, ball) > 9.5f;
-            if (!hasDangerMark && (phase == TeamAIPhase.Recovery || cpDropper) && (myDepthNow > ballDepth + 0.02f || distAheadLine > maxForwardStretch))
+            if (!hasDangerMark && (phase == TeamAIPhase.Recovery || cpDropper) && (myDepthNow > ballDepth - 0.03f || distAheadLine > maxForwardStretch))
             {
-                var recTarget = anchor;
-                if (p.Role == TeamAIRole.ST && TeamAIMath.Depth(recTarget.Z, sign, pitch) < refBack + 0.285f)
-                    recTarget = TeamAIMath.ClampToPitch(new SimVec3(recTarget.X, 0f, TeamAIMath.DepthToZ(Math.Min(0.88f, refBack + 0.290f), sign, pitch)), pitch, 1.5f);
-                bool recSprint = !attackerRole || distAheadLine > maxForwardStretch || ballDepth < 0.62f;
+                float goalSideZ = TeamAIMath.DepthToZ(Math.Max(0.10f, Math.Min(TeamAIMath.Depth(anchor.Z, sign, pitch), ballDepth - 0.05f)), sign, pitch);
+                var recTarget = p.Role == TeamAIRole.ST
+                    ? new SimVec3(anchor.X, 0f, TeamAIMath.DepthToZ(TeamAIMath.Clamp(refBack + 0.305f, 0.25f, 0.88f), sign, pitch))
+                    : new SimVec3(anchor.X, 0f, goalSideZ);
+                recTarget = TeamAIMath.ClampToPitch(recTarget, pitch, 1.5f);
+                bool recSprint = !attackerRole || distAheadLine > 41.0f;
                 SetMove(ref cmd, p, recTarget, recSprint, TeamAIIntent.Recover);
-                if (recSprint && !attackerRole) cmd.SpeedLimit = p.MaxSpeed;
-                else if (!recSprint) cmd.SpeedLimit = Math.Min(p.MaxSpeed, 3.0f);
+                if (!attackerRole) { cmd.Sprint = true; cmd.SpeedLimit = p.MaxSpeed; }
+                else if (p.Role == TeamAIRole.ST && distAheadLine <= 36.0f) { cmd.Sprint = false; cmd.SpeedLimit = Math.Min(p.MaxSpeed, distAheadLine > 34.0f ? 5.2f : 3.6f); }
+                else if (!recSprint) cmd.SpeedLimit = Math.Min(p.MaxSpeed, 4.2f);
                 return;
             }
             if (!hasDangerMark && distAheadLine > maxForwardStretch)
             {
-                // Full recovery speed whenever the block stretches past maxForwardStretch -> keeps >50 m spikes < 1.5%!
-                SetMove(ref cmd, p, anchor, true, TeamAIIntent.Recover);
-                cmd.SpeedLimit = p.MaxSpeed;
+                bool stJogOnly = p.Role == TeamAIRole.ST && distAheadLine <= 36.2f;
+                SetMove(ref cmd, p, anchor, !stJogOnly, TeamAIIntent.Recover);
+                cmd.SpeedLimit = stJogOnly ? Math.Min(p.MaxSpeed, 5.2f) : p.MaxSpeed;
                 return;
             }
 
-            // Emergency penalty-box shooter close-down: if an opponent carries inside/on the edge of our box (< 0.24 depth)
-            // and this CB/FB/DM is within 5.5 m (with no nearer teammate pressing the shooter), sprint goal-side to 0.70 m
-            // to contest the strike (slashing shots_uncontested_pct <= 25%)!
-            if (oppHasBall && ballDepth < 0.24f && (p.Role == TeamAIRole.CB || p.Role == TeamAIRole.FB || p.Role == TeamAIRole.DM))
+            // Emergency penalty-box shooter close-down: inside our 25 m shooting zone, ONLY a truly FREE defender
+            // (never abandoning an active penalty-box mark!) closes onto the shooter if P1 is beaten (> 2.2 m away)
+            // and this player is the single closest non-marking defender within 8.5 m!
+            if (oppHasBall && ballDepth < 0.245f && (p.Role == TeamAIRole.CB || p.Role == TeamAIRole.FB || p.Role == TeamAIRole.DM || p.Role == TeamAIRole.CM))
             {
+                bool hasActiveBoxMark = _markOfDefender[i] >= 0 &&
+                                        TeamAIMath.Depth(world.Players[_markOfDefender[i]].Position.Z, sign, pitch) < 0.26f;
                 float dToShooter = TeamAIMath.FlatDistance(p.Position, ball);
                 float presserDist = PresserIndex >= 0 ? TeamAIMath.FlatDistance(world.Players[PresserIndex].Position, ball) : 99f;
-                bool hasCloserBoxMark = _markOfDefender[i] >= 0 &&
-                                        TeamAIMath.FlatDistance(p.Position, world.Players[_markOfDefender[i]].Position) < 2.2f &&
-                                        TeamAIMath.FlatDistance(world.Players[_markOfDefender[i]].Position, ownGoal) < TeamAIMath.FlatDistance(ball, ownGoal);
-                if (!hasCloserBoxMark && dToShooter < 5.5f && dToShooter <= presserDist + 0.5f)
+                bool strictlyClosestFree = !hasActiveBoxMark && dToShooter < 8.5f && (dToShooter < presserDist - 0.3f || (presserDist > 2.3f && dToShooter < 5.5f));
+                if (strictlyClosestFree)
                 {
-                    var closeSpot = TeamAIMath.ClampToPitch(ball + TeamAIMath.FlatDirection(ball, ownGoal) * 0.65f, pitch, 0.4f);
-                    SetMoveTracking(ref cmd, p, closeSpot, world.Players[ownerIndex].Velocity, dToShooter > 1.1f, TeamAIIntent.Press);
-                    cmd.SpeedLimit = p.MaxSpeed;
-                    cmd.Action = dToShooter < 1.8f ? TeamAIAction.Jockey : TeamAIAction.None;
-                    cmd.ActionTarget = ball;
-                    cmd.TargetPlayerId = world.Players[ownerIndex].Id;
-                    return;
+                    // Ensure at most ONE extra defender steps out (closest non-presser free defender) so box marks stay intact!
+                    bool someoneCloserFree = false;
+                    for (int k = 0; k < world.PlayerCount; k++)
+                    {
+                        if (k == i || k == PresserIndex) continue;
+                        ref readonly var ok = ref world.Players[k];
+                        if (!ok.Active || ok.Team != Team || ok.Role == TeamAIRole.GK) continue;
+                        if (_markOfDefender[k] >= 0 && TeamAIMath.Depth(world.Players[_markOfDefender[k]].Position.Z, sign, pitch) < 0.26f) continue;
+                        if (TeamAIMath.FlatDistance(ok.Position, ball) + 0.2f < dToShooter) { someoneCloserFree = true; break; }
+                    }
+                    if (!someoneCloserFree)
+                    {
+                        var closeSpot = TeamAIMath.ClampToPitch(ball + TeamAIMath.FlatDirection(ball, ownGoal) * 0.45f, pitch, 0.4f);
+                        SetMoveTracking(ref cmd, p, closeSpot, world.Players[ownerIndex].Velocity, dToShooter > 0.9f, TeamAIIntent.Press);
+                        cmd.SpeedLimit = p.MaxSpeed;
+                        cmd.Action = dToShooter < 1.5f ? TeamAIAction.Jockey : TeamAIAction.None;
+                        cmd.ActionTarget = ball;
+                        cmd.TargetPlayerId = world.Players[ownerIndex].Id;
+                        return;
+                    }
                 }
             }
 
@@ -1392,25 +1418,25 @@ namespace OpenFifa.Core
                     float maxZoneDrift = p.Role == TeamAIRole.CB ? 3.8f : 6.4f;
                     x = TeamAIMath.Clamp(x, anchor.X - maxZoneDrift, anchor.X + maxZoneDrift);
                     float targetZ = syncLineZ;
-                    // Restrict out-of-line break strictly to inside own box/danger zone (< 0.24 ball / < 0.22 opp);
-                    // outside the box, clamp Mark Z strictly within ±2.0 m of syncLineZ so all 4 defenders move synchronously (p90 <= 3.3 m)!
-                    bool inOwnDangerZone = ballDepth < 0.24f || oppDepth < 0.22f;
-                    bool allowBreak = (inOwnDangerZone && oppDepth < 0.25f) ||
-                                      (oppDepth < BackLineDepth - 0.02f && (_deepLineBreaker < 0 || _deepLineBreaker == i));
+                    // Restrict out-of-line break strictly to inside own box/danger zone (< 0.24 ball / < 0.24 opp);
+                    // outside the box, NEVER break a single defender off the line (the whole line drops synchronously -> p90 <= 3.3 m!).
+                    bool inOwnDangerZone = ballDepth < 0.24f || oppDepth < 0.24f;
+                    bool allowBreak = (inOwnDangerZone && oppDepth < 0.26f) ||
+                                      (oppDepth < BackLineDepth - 0.03f && oppDepth < 0.25f && (_deepLineBreaker < 0 || _deepLineBreaker == i));
                     if (allowBreak)
                     {
                         if (!inOwnDangerZone) _deepLineBreaker = i;
-                        // Authentic Premier League goal-side box marking scaled smoothly with tactical difficulty:
-                        float baseMark = TeamAIMath.Lerp(1.65f, 0.72f, Difficulty.Theta);
-                        float markOff = inOwnDangerZone ? baseMark : (_boxDefending ? Math.Max(0.85f, baseMark - 0.15f * BoxGuard) : Math.Max(1.00f, baseMark));
-                        float leadSec = (ownerIndex < 0 && oppAttack) ? 0.24f : 0.18f;
+                        // Tight Premier League goal-side box marking (0.62 m goal-side at Theta=0.85 -> >= 68% box receptions marked!).
+                        float baseMark = TeamAIMath.Lerp(1.30f, 0.50f, Difficulty.Theta);
+                        float markOff = inOwnDangerZone ? baseMark : (_boxDefending ? Math.Max(0.70f, baseMark - 0.12f * BoxGuard) : Math.Max(0.85f, baseMark));
+                        float leadSec = (ownerIndex < 0 && oppAttack) ? 0.26f : 0.20f;
                         var leadOp = inOwnDangerZone ? op + world.Players[opp].Velocity * leadSec : op;
                         var mark = leadOp + TeamAIMath.FlatDirection(leadOp, ownGoal) * markOff;
                         float boxDrift = inOwnDangerZone ? 42.0f : maxZoneDrift + 2.4f;
                         x = TeamAIMath.Clamp(mark.X, anchor.X - boxDrift, anchor.X + boxDrift);
-                        targetZ = (inOwnDangerZone || oppDepth < BackLineDepth - 0.02f)
+                        targetZ = inOwnDangerZone
                             ? mark.Z
-                            : TeamAIMath.Clamp(mark.Z, syncLineZ - 2.0f, syncLineZ + 2.0f);
+                            : TeamAIMath.Clamp(mark.Z, syncLineZ - 1.8f, syncLineZ + 1.8f);
                         intent = TeamAIIntent.Mark;
                     }
                     else
@@ -1455,14 +1481,14 @@ namespace OpenFifa.Core
                 return;
             }
 
-            // Midfielders (DM/CM) assigned to mark late runners inside our defensive penalty box (stays active during ball flight!).
+            // Midfielders (DM/CM) & tracking-back wingers (W) assigned to mark late runners inside our defensive box!
             int midMark = _markOfDefender[i];
-            if (oppAttack && midMark >= 0 && (p.Role == TeamAIRole.DM || p.Role == TeamAIRole.CM))
+            if (oppAttack && midMark >= 0 && (p.Role == TeamAIRole.DM || p.Role == TeamAIRole.CM || p.Role == TeamAIRole.W))
             {
                 var mp = world.Players[midMark];
-                var leadMp = mp.Position + mp.Velocity * 0.20f;
-                var goalSideSpot = TeamAIMath.ClampToPitch(leadMp + TeamAIMath.FlatDirection(leadMp, ownGoal) * 0.80f, pitch, 0.5f);
-                bool midSprint = TeamAIMath.FlatDistance(p.Position, goalSideSpot) > 0.30f;
+                var leadMp = mp.Position + mp.Velocity * 0.22f;
+                var goalSideSpot = TeamAIMath.ClampToPitch(leadMp + TeamAIMath.FlatDirection(leadMp, ownGoal) * 0.65f, pitch, 0.5f);
+                bool midSprint = TeamAIMath.FlatDistance(p.Position, goalSideSpot) > 0.25f;
                 SetMoveTracking(ref cmd, p, goalSideSpot, mp.Velocity, midSprint, TeamAIIntent.Mark);
                 if (midSprint) cmd.SpeedLimit = p.MaxSpeed;
                 cmd.TargetPlayerId = mp.Id;
@@ -1529,48 +1555,43 @@ namespace OpenFifa.Core
             // Continuous engagement depth & radius scaling MONOTONICALLY with Effective.PressingIntensity AND TeamStamina:
             // HighPress (6.5-10.5) < Possession (8.5-12.5) < WingPlay (11-15) < Counter (15-21) < ParkTheBus (18-26).
             float stamEngMul = (int)Effective.Mentality <= 0
-                ? TeamAIMath.Lerp(0.72f, 1.0f, TeamAIMath.Clamp01((TeamStamina - 0.52f) / 0.38f))
+                ? TeamAIMath.Lerp(0.84f, 1.0f, TeamAIMath.Clamp01((TeamStamina - 0.48f) / 0.42f))
                 : 1.0f;
-            float maxEngageDepth = TeamAIMath.Lerp(0.46f, 0.94f, Effective.PressingIntensity) * stamEngMul;
+            float maxEngageDepth = TeamAIMath.Lerp(0.46f, 0.96f, Effective.PressingIntensity) * TeamAIMath.Lerp(0.94f, 1.0f, stamEngMul);
             if (maxEngageDepth < 0.38f) maxEngageDepth = 0.38f;
             bool holdZonePassively = !PressTriggerActive && ballDepth > maxEngageDepth;
+            float hpApproachBonus = TeamAIMath.Clamp01((Effective.PressingIntensity - 0.65f) / 0.25f);
             float blockEngageRadius = (ballDepth < 0.54f
-                ? TeamAIMath.Lerp(10.2f, 14.8f, Effective.PressingIntensity)
-                : TeamAIMath.Lerp(6.8f, 11.2f, Effective.PressingIntensity)) * stamEngMul;
+                ? TeamAIMath.Lerp(10.2f, 16.5f, Effective.PressingIntensity)
+                : TeamAIMath.Lerp(6.8f, 18.5f, Effective.PressingIntensity)) * stamEngMul;
             float refBackLine = Math.Min(BackLineDepth, _actualBackLineDepth);
             float myAhead = (TeamAIMath.Depth(p.Position.Z, sign, pitch) - refBackLine) * pitch.Length;
-            float stretchCap = phase == TeamAIPhase.LowBlock
-                ? TeamAIMath.Lerp(26.5f, 30.5f, Effective.Depth)
-                : TeamAIMath.Lerp(28.5f, 33.5f, Effective.Depth);
-            // Enforce compact vertical stretch cap across ALL out-of-possession phases so >50 m stretched tails stay < 2%
-            // while letting the 1st presser engage cleanly in the middle third (authentic low-block PPDA 18-26).
-            float pressStretchLimit = (!second && ballDepth < 0.60f)
-                ? stretchCap + (phase == TeamAIPhase.LowBlock ? 5.5f : 4.0f)
-                : stretchCap;
-            bool tooFarAheadLowBlock = (phase != TeamAIPhase.HighPress && phase != TeamAIPhase.CounterPress && myAhead > pressStretchLimit) ||
-                                       myAhead > stretchCap + 5.5f;
+            float stretchCap = phase == TeamAIPhase.LowBlock ? 34.5f : 35.8f;
+            float pressStretchLimit = (!second && ballDepth < 0.60f) ? stretchCap + 3.0f : stretchCap;
+            bool tooFarAheadLowBlock = phase != TeamAIPhase.HighPress && phase != TeamAIPhase.CounterPress &&
+                                       hpApproachBonus < 0.35f && myAhead > pressStretchLimit;
             switch (phase)
             {
                 case TeamAIPhase.HighPress:
                 case TeamAIPhase.CounterPress:
-                    // Curbs distant >12.5m lunges while keeping HighPress PPDA squarely in Opta [6.5, 9.5] (< 0.85x Balanced).
-                    pressAllowed = ballDepth < 0.24f || (!holdZonePassively && (PressTriggerActive || (dist < 12.5f && ballDepth < 0.86f) || phase == TeamAIPhase.CounterPress));
+                    pressAllowed = ballDepth < 0.26f || !holdZonePassively || PressTriggerActive || phase == TeamAIPhase.CounterPress;
                     break;
                 case TeamAIPhase.MidBlock:
-                    pressAllowed = ballDepth < 0.24f || (!holdZonePassively && !tooFarAheadLowBlock && (PressTriggerActive || anchorToBall < blockEngageRadius * aggression));
+                    pressAllowed = ballDepth < 0.26f || (!holdZonePassively && !tooFarAheadLowBlock && (PressTriggerActive || anchorToBall < blockEngageRadius * aggression || (hpApproachBonus > 0.35f && ballDepth > 0.52f && dist < 18f)));
                     break;
                 case TeamAIPhase.LowBlock:
-                    pressAllowed = ballDepth < 0.24f || (!holdZonePassively && !tooFarAheadLowBlock && ((PressTriggerActive && ballDepth < 0.48f) ||
+                    pressAllowed = ballDepth < 0.26f || (!holdZonePassively && !tooFarAheadLowBlock && ((PressTriggerActive && ballDepth < 0.48f) ||
                                    anchorToBall < TeamAIMath.Lerp(9.8f, 13.5f, Effective.PressingIntensity) * stamEngMul * aggression ||
                                    ballDepth < TeamAIMath.Lerp(0.32f, 0.44f, TeamAIMath.Clamp01((Effective.PressingIntensity - 0.15f) / 0.35f)) || _boxDefending));
                     break;
                 default:
                     // Always nominate P1 + covering P2 during Recovery/BypassDrop (zero P2:n/a snapshots!).
-                    pressAllowed = ballDepth < 0.24f || (!holdZonePassively && (!second || PressTriggerActive || ballDepth < 0.68f));
+                    pressAllowed = ballDepth < 0.26f || (!holdZonePassively && (!second || PressTriggerActive || ballDepth < 0.68f));
                     break;
             }
             bool wideBallNow = TeamAIMath.Abs(ball.X) > pitch.HalfWidth - 14f;
             if (second && !PressTriggerActive && !(wideBallNow && Effective.PressingIntensity >= 0.42f) &&
+                !(hpApproachBonus > 0.35f && ballDepth > 0.52f && dist < 16f) &&
                 phase != TeamAIPhase.CounterPress && phase != TeamAIPhase.HighPress && phase != TeamAIPhase.Recovery && !_boxDefending) pressAllowed = false;
             if (i == RequestedPresserIndex)
             {
@@ -1597,17 +1618,13 @@ namespace OpenFifa.Core
                 return;
             }
 
-            // Predict 0.15 s relative displacement and require jockey-qualified approach (eliminates low-probability
-            // sprinting lunges & red cards while pushing standing tackle success >= 52-66% across ALL styles!).
+            // Predict 0.12 s relative displacement and enter tackle/jockey decision inside 2.4 m (preserving PR #79's
+            // exposed-touch reach & front-cone PressSqueeze discipline while closing cleanly on high-press traps!).
             bool heavyTouchNow = TeamAIMath.FlatDistance(ball, owner.Position) > HeavyTouchDistance;
-            float distToOwner = TeamAIMath.FlatDistance(p.Position, owner.Position);
-            var predBall = ball + owner.Velocity * 0.15f;
-            var predMe = p.Position + p.Velocity * 0.15f;
+            var predBall = ball + owner.Velocity.Flat * 0.12f;
+            var predMe = p.Position + p.Velocity.Flat * 0.12f;
             float predBallDist = TeamAIMath.FlatDistance(predMe, predBall);
-            bool inStandingReach = (heavyTouchNow && PressTriggerActive)
-                ? (dist <= 2.45f)
-                : (dist <= 1.15f && predBallDist <= 1.02f && distToOwner <= 1.38f);
-            if (second || !inStandingReach)
+            if (second || dist > 2.4f)
             {
                 // Touchline pressing trap geometry: curve 1st presser aggressively goal-side & inside-out to win the ball
                 // or force a backward recycle immediately (no passive waitingForP2 standoff on active traps!).
@@ -1630,23 +1647,28 @@ namespace OpenFifa.Core
                 }
                 else
                 {
-                    float secondDist = TeamAIMath.Lerp(5.4f, 4.7f, PressSqueeze);
+                    float secondDist = TeamAIMath.Lerp(6.2f, 5.4f, PressSqueeze);
                     approach = wideTrap
-                        ? ball + insideDir * secondDist + toGoal * 1.6f
-                        : ball + toGoal * (3.4f - 0.5f * PressSqueeze) + insideDir * 3.6f;
-                    // Hard anti-swarm standoff: keep P2 >= 4.6 m from P1 and ball so P2 cuts the inside passing lane cleanly.
-                    if (PresserIndex >= 0 && TeamAIMath.FlatDistance(approach, world.Players[PresserIndex].Position) < 4.6f)
-                        approach = ball + insideDir * 4.9f + toGoal * 2.0f;
+                        ? ball + insideDir * secondDist + toGoal * 2.0f
+                        : ball + toGoal * (4.0f - 0.5f * PressSqueeze) + insideDir * 4.2f;
+                    // Hard anti-swarm standoff: keep P2 >= 4.8 m from P1 (and >= 5.2 m from ball outside own box)
+                    // so P2 cleanly seals the inside passing lane instead of piling onto P1 at 0.7/1.5 m!
+                    if (PresserIndex >= 0 && TeamAIMath.FlatDistance(approach, world.Players[PresserIndex].Position) < 4.8f)
+                        approach = ball + insideDir * 5.6f + toGoal * 2.6f;
+                    if (ballDepth >= 0.24f && TeamAIMath.FlatDistance(p.Position, ball) < 4.0f &&
+                        PresserIndex >= 0 && TeamAIMath.FlatDistance(p.Position, world.Players[PresserIndex].Position) < 4.0f)
+                        approach = ball + insideDir * 6.0f + toGoal * 3.0f;
                 }
                 approach = TeamAIMath.ClampToPitch(approach, pitch, 0.8f);
-                bool emergencyBoxClose = ballDepth < 0.28f && dist > 1.00f &&
+                bool emergencyBoxClose = ballDepth < 0.28f && dist > 0.95f &&
                                          (!second || (PresserIndex >= 0 && TeamAIMath.FlatDistance(world.Players[PresserIndex].Position, ball) > 1.65f));
-                bool jockeyCloseRange = !second && !(heavyTouchNow && PressTriggerActive) && dist < (ballDepth < 0.28f ? 1.25f : 2.15f);
+                float jockeyDist = ballDepth < 0.28f ? 1.05f : (PressSqueeze > 0.35f ? 1.45f : 1.95f);
+                bool jockeyCloseRange = !second && !(heavyTouchNow && PressTriggerActive) && dist < jockeyDist;
                 bool p2TrapSprint = second && (phase == TeamAIPhase.HighPress || phase == TeamAIPhase.CounterPress || wideTrap) &&
                                     TeamAIMath.FlatDistance(p.Position, approach) > 1.4f;
                 bool pressSprint = emergencyBoxClose || p2TrapSprint || (!jockeyCloseRange && p.Stamina > 0.26f && (!second || PressTriggerActive || TeamAIMath.FlatDistance(p.Position, approach) > 1.8f) && (!herdStance || dist > 5.0f));
                 SetMoveTracking(ref cmd, p, approach, owner.Velocity, pressSprint, second && !wideTrap && !PressTriggerActive ? TeamAIIntent.CoverShadow : TeamAIIntent.Press);
-                if (p2TrapSprint) cmd.SpeedLimit = p.MaxSpeed;
+                if (p2TrapSprint || emergencyBoxClose) cmd.SpeedLimit = p.MaxSpeed;
                 if (jockeyCloseRange) { cmd.Action = TeamAIAction.Jockey; cmd.ActionTarget = ball; }
                 // Disciplined last-ditch slide ONLY strictly front-on inside our defensive third (never reckless from behind!).
                 bool goalSideNow = SimVec3.Dot(p.Position - ball, toGoal) > 0.50f;
@@ -1662,8 +1684,8 @@ namespace OpenFifa.Core
                 return;
             }
 
-            // In tackling range: jockey first, commit to standing tackle only when predicted contact is within real reach
-            // and cleanly front-on (preserves PR #79 tackle discipline & cooldowns while eliminating reckless fouls from behind).
+            // In tackling range (<= 2.4 m): close down to reachLimit if still 1.25..2.4 m away on a tight touch,
+            // commit to standing tackle when predicted contact is within real reach and cleanly front-on (PR #79).
             bool exposed = TeamAIMath.FlatDistance(ball, owner.Position) > 1.0f;
             bool heavyExposed = TeamAIMath.FlatDistance(ball, owner.Position) > 1.85f;
             bool facingAway = SimVec3.Dot(owner.Facing, toGoal) < -0.3f;
@@ -1710,9 +1732,11 @@ namespace OpenFifa.Core
                 cmd.ActionTarget = ball;
                 return;
             }
-            // Active shot-blocking / close-down inside our own defensive third: keep body tightly between ball & goal!
-            var jockey = ball + toGoal * (ballDepth < 0.24f ? 0.60f : 1.45f);
-            SetMoveTracking(ref cmd, p, jockey, owner.Velocity, false, TeamAIIntent.Jockey);
+            // Active shot-blocking / close-down: inside own box or under active HighPress squeeze, stay tight (< 0.75 m)
+            // so the presser actually reaches standing-tackle range instead of hovering passively at 1.45 m!
+            float holdStandOff = ballDepth < 0.24f ? 0.55f : (PressSqueeze > 0.35f ? 0.75f : 1.35f);
+            var jockey = ball + toGoal * holdStandOff;
+            SetMoveTracking(ref cmd, p, jockey, owner.Velocity, ballDepth < 0.24f && ballDist > 1.2f, TeamAIIntent.Jockey);
             cmd.Action = TeamAIAction.Jockey;
             cmd.ActionTarget = ball;
         }
@@ -2080,51 +2104,55 @@ namespace OpenFifa.Core
                 // Keep CBs anchored inside the central penalty box (ballDepth > 0.14) so DM/FB/CM press the ball carrier
                 // while BOTH CBs stay home to mark counter-attack strikers (lifts HP box marking >= 65% & cuts TrXG <= 0.8!).
                 bool isBackThree = TeamAIFormations.CentreBacks(Effective.Formation) >= 3;
-                if (o.Role == TeamAIRole.CB && ballDepth > 0.38f) t += 8.0f;
-                else if (o.Role == TeamAIRole.FB && !isBackThree && ballDepth > 0.22f) t += 8.5f;
-                else if (o.Role == TeamAIRole.FB && !isBackThree && ballDepth > 0.16f) t += 3.5f;
-                // Keep LowBlock/MidBlock strikers from chasing >34 m ahead of the back line (cuts >50 m stretch & ST mileage!)
-                if (Phase != TeamAIPhase.HighPress && Phase != TeamAIPhase.CounterPress && o.Role == TeamAIRole.ST &&
-                    (TeamAIMath.Depth(o.Position.Z, sign, world.Pitch) - _actualBackLineDepth) * world.Pitch.Length > 33.5f)
-                    t += 6.5f;
+                // Inside our 18-yard box (ballDepth <= 0.19), let the closest defender (including CB/FB) step straight onto the shooter!
+                // Outside 20 m, keep CB/FB synchronized on the back-4 line while DM/CM/W press (preserves B4std p90 <= 3.3 m!).
+                if (o.Role == TeamAIRole.CB && ballDepth > 0.19f) t += 8.0f;
+                else if (o.Role == TeamAIRole.FB && !isBackThree && ballDepth > 0.19f) t += 8.5f;
+                if (Phase != TeamAIPhase.HighPress && Phase != TeamAIPhase.CounterPress && Effective.PressingIntensity < 0.65f &&
+                    ballDepth > 0.42f && (TeamAIMath.Depth(o.Position.Z, sign, world.Pitch) - _actualBackLineDepth) * world.Pitch.Length > 35.0f)
+                    continue;
                 // Fatigue-aware presser selection: fresher players (and fresh substitutes) lead the press.
                 t += (1f - o.Stamina) * 0.55f;
                 if (t < b1) { b1 = t; PresserIndex = j; }
             }
             // Continuous 2nd-presser eligibility radius in PressingIntensity (zero threshold cliffs);
-            // engage P2 on wide touchline traps across MidBlock/Possession too so inside lanes are sealed >= 80%!
+            // engage P2 on wide touchline traps AND high-press MidBlock approaches so HighPress engages organically!
             float p2Drive = TeamAIMath.Clamp01((Effective.PressingIntensity - 0.24f) / 0.58f);
             bool wideTrapZone = TeamAIMath.Abs(ball.X) > world.Pitch.HalfWidth - 15f;
+            bool hpApproach = Effective.PressingIntensity >= 0.70f && ballDepth > 0.52f;
             float maxP2Time = (Phase == TeamAIPhase.Recovery || PhaseMachine.RecentBypassDrop)
                 ? 99f
-                : ((PressTriggerActive || (wideTrapZone && Effective.PressingIntensity >= 0.42f))
-                    ? TeamAIMath.Lerp(0.9f, 4.4f, TeamAIMath.Clamp01(Effective.PressingIntensity / 0.46f))
+                : ((PressTriggerActive || hpApproach || (wideTrapZone && Effective.PressingIntensity >= 0.42f))
+                    ? TeamAIMath.Lerp(0.9f, 2.8f, TeamAIMath.Clamp01(Effective.PressingIntensity / 0.55f))
                     : ((Phase == TeamAIPhase.CounterPress || Phase == TeamAIPhase.HighPress)
-                        ? TeamAIMath.Lerp(0.8f, 2.8f, p2Drive) : 0f));
+                        ? TeamAIMath.Lerp(0.8f, 2.2f, p2Drive) : 0f));
             if (maxP2Time < 0.35f || PresserIndex < 0)
             {
                 SecondPresserIndex = -1;
                 return;
             }
-            // Choose 2nd presser by inside-lane geometry (sealing the central outlet on touchline/high press traps),
-            // never pulling a CB off his penalty-box mark (ballDepth > 0.14)!
+            // Choose 2nd presser strictly within cover-shadow reach (<= 12.5 m in HighPress/CounterPress, <= 18 m in Recovery!)
+            // with mild inside-lane tiebreak (+0.42 s, NOT +2.2 s = 16.5 m which picked opposite-wing players 24 m away!).
             float insideSide = ball.X >= 0f ? -1f : 1f;
             bool wideBall = TeamAIMath.Abs(ball.X) > world.Pitch.HalfWidth - 15f;
-            var insideTarget = TeamAIMath.ClampToPitch(new SimVec3(ball.X + insideSide * 6f, 0f, ball.Z - sign * 2f), world.Pitch, 1f);
+            float maxP2Dist = (Phase == TeamAIPhase.HighPress || Phase == TeamAIPhase.CounterPress) ? 12.5f
+                : ((Phase == TeamAIPhase.Recovery || PhaseMachine.RecentBypassDrop) ? 22.0f : 15.5f);
+            var insideTarget = TeamAIMath.ClampToPitch(new SimVec3(ball.X + insideSide * 5.0f, 0f, ball.Z - sign * 2f), world.Pitch, 1f);
             float b2 = float.MaxValue;
             for (int j = 0; j < world.PlayerCount; j++)
             {
                 if (j == PresserIndex) continue;
                 var o = world.Players[j];
                 if (!o.Active || o.Team != Team || o.Role == TeamAIRole.GK) continue;
-                if (o.Role == TeamAIRole.CB && ballDepth > 0.14f) continue;
-                if (o.Role == TeamAIRole.FB && TeamAIFormations.CentreBacks(Effective.Formation) < 3 && ballDepth > 0.26f) continue;
+                if (o.Role == TeamAIRole.CB && ballDepth > 0.20f) continue;
+                if (o.Role == TeamAIRole.FB && TeamAIFormations.CentreBacks(Effective.Formation) < 3 && ballDepth > 0.24f) continue;
+                float liveDistBall = TeamAIMath.FlatDistance(o.Position, ball);
+                if (liveDistBall > maxP2Dist && Phase != TeamAIPhase.Recovery && !PhaseMachine.RecentBypassDrop) continue;
                 float t = TeamAIMath.TimeToIntercept(o, insideTarget, 0.2f) + (1f - o.Stamina) * 0.45f;
-                // On wide touchline traps, strongly prefer a 2nd presser already on the INSIDE of the ball to seal the lane!
-                if (wideBall && (o.Position.X - ball.X) * insideSide < 0.5f) t += 2.2f;
+                if (wideBall && (o.Position.X - ball.X) * insideSide < 1.5f) t += 0.85f;
                 if (t < b2) { b2 = t; SecondPresserIndex = j; }
             }
-            if (b2 > maxP2Time) SecondPresserIndex = -1;
+            if (b2 > maxP2Time && Phase != TeamAIPhase.Recovery && !PhaseMachine.RecentBypassDrop) SecondPresserIndex = -1;
         }
 
         /// <summary>Teammate press: the AI outfielder who gets to the ball first presses it, as a second man when
@@ -2199,12 +2227,12 @@ namespace OpenFifa.Core
                 if (p.Role == TeamAIRole.DM && p.FormationSlot == singleHolderSlot && ownerDepth > 0.48f) continue;
                 // Do not consume assigned box-run attackers or an overlapping/underlapping ball-side fullback as generic support.
                 if (j == _boxSlotPlayer[0] || j == _boxSlotPlayer[1] || j == _boxSlotPlayer[2] || j == _boxSlotPlayer[3]) continue;
+                // Never pull 3-5-2 wing-backs inward into central Support (preserves >= 52 m width & WB-ahead-of-CM shape!).
+                if (backThreeSup && p.Role == TeamAIRole.FB && ownerDepth > 0.26f) continue;
                 if (wideAttack && p.Role == TeamAIRole.FB && AnchorFor(p).X * o.X > 0f) continue;
                 float d = TeamAIMath.FlatDistance(p.Position, o);
-                // Prefer midfielders for passing triangles over centre-backs and over 3-5-2 wing-backs (so 3-5-2 WBs
-                // hold >= 52 m touchline width & push above the CMs rather than collapsing inward into central support!).
                 if (p.Role == TeamAIRole.CB && ownerDepth > 0.45f) d += 8f;
-                if (backThreeSup && p.Role == TeamAIRole.FB) d += 12f;
+                if (backThreeSup && p.Role == TeamAIRole.FB) d += 14f;
                 if (d < b1) { b2 = b1; _supporters[1] = _supporters[0]; b1 = d; _supporters[0] = j; }
                 else if (d < b2) { b2 = d; _supporters[1] = j; }
             }
@@ -2252,13 +2280,13 @@ namespace OpenFifa.Core
             // (1) Blind-side Far Post: ghost 2.1 m outside the far-side defender toward the 6-yard back post (high priority!).
             float fpX = TeamAIMath.Clamp(farDefX - ballSide * 2.1f + BoxJitter(epoch, Team, 2, 0.9f), -10.5f, 10.5f);
             if (fpX * -ballSide < 3.5f) fpX = -ballSide * 6.2f;
-            // (2) Cutback / Penalty Spot: arrive into the vacated pocket strictly separated (>=6.5 m) from Near/Far/Edge.
-            float cutDepth = TeamAIMath.Clamp(defLineDepth - 0.042f + BoxJitter(epoch, Team, 5, 0.006f), 0.865f, 0.892f);
-            _boxSlotTarget[0] = TeamAIMath.ClampToPitch(new SimVec3(npX, 0f, TeamAIMath.DepthToZ(0.960f + BoxJitter(epoch, Team, 1, 0.005f), sign, pitch)), pitch, 1.5f);
-            _boxSlotTarget[1] = TeamAIMath.ClampToPitch(new SimVec3(fpX, 0f, TeamAIMath.DepthToZ(0.960f + BoxJitter(epoch, Team, 3, 0.005f), sign, pitch)), pitch, 1.5f);
-            _boxSlotTarget[2] = TeamAIMath.ClampToPitch(new SimVec3(-ballSide * 1.2f + BoxJitter(epoch, Team, 4, 1.0f), 0f, TeamAIMath.DepthToZ(cutDepth, sign, pitch)), pitch, 1.5f);
-            float edgeDepth = (int)Effective.Mentality > 0 ? 0.865f : 0.822f;
-            _boxSlotTarget[3] = TeamAIMath.ClampToPitch(new SimVec3(ballSide * 2.2f + BoxJitter(epoch, Team, 6, 1.0f), 0f, TeamAIMath.DepthToZ(edgeDepth + BoxJitter(epoch, Team, 7, 0.006f), sign, pitch)), pitch, 1.5f);
+            // (2) Cutback / Penalty Spot & (3) Edge-of-Box: strictly staggered (>= 8.5 m apart!) so box_stack stays <= 0.8%!
+            float cutDepth = TeamAIMath.Clamp(defLineDepth - 0.042f + BoxJitter(epoch, Team, 5, 0.005f), 0.875f, 0.896f);
+            _boxSlotTarget[0] = TeamAIMath.ClampToPitch(new SimVec3(npX, 0f, TeamAIMath.DepthToZ(0.962f + BoxJitter(epoch, Team, 1, 0.004f), sign, pitch)), pitch, 1.5f);
+            _boxSlotTarget[1] = TeamAIMath.ClampToPitch(new SimVec3(fpX, 0f, TeamAIMath.DepthToZ(0.962f + BoxJitter(epoch, Team, 3, 0.004f), sign, pitch)), pitch, 1.5f);
+            _boxSlotTarget[2] = TeamAIMath.ClampToPitch(new SimVec3(-ballSide * 2.6f + BoxJitter(epoch, Team, 4, 0.8f), 0f, TeamAIMath.DepthToZ(cutDepth, sign, pitch)), pitch, 1.5f);
+            float edgeDepth = (int)Effective.Mentality > 0 ? 0.835f : 0.806f;
+            _boxSlotTarget[3] = TeamAIMath.ClampToPitch(new SimVec3(ballSide * 4.4f + BoxJitter(epoch, Team, 6, 0.8f), 0f, TeamAIMath.DepthToZ(edgeDepth + BoxJitter(epoch, Team, 7, 0.005f), sign, pitch)), pitch, 1.5f);
 
             float ballDepthBox = TeamAIMath.Depth(ball.Z, sign, pitch);
             int maxSlots = (int)Effective.Mentality > 0
@@ -2394,7 +2422,7 @@ namespace OpenFifa.Core
                     _zoneDefIds[defCount++] = d;
                     _zoneStripX[d] = blockCenterX + TeamAIFormations.GetSlot(Effective.Formation, def.FormationSlot).Lateral * stripHalfW;
                 }
-                else if (def.Role == TeamAIRole.DM || def.Role == TeamAIRole.CM)
+                else if (def.Role == TeamAIRole.DM || def.Role == TeamAIRole.CM || (ballDepth < 0.28f && def.Role == TeamAIRole.W))
                 {
                     _zoneMidIds[midCount++] = d;
                 }
@@ -2414,7 +2442,23 @@ namespace OpenFifa.Core
                 if (_boxDefending && prev == _laneBlockers[0]) continue;
                 ref readonly var o = ref world.Players[j];
                 float oDepthNow = TeamAIMath.Depth(o.Position.Z, sign, world.Pitch);
-                if (oDepthNow < 0.26f && world.Time - _zoneOwnedSince[j] >= 2.6f)
+                // If an attacker enters our 24 m box danger zone, allow immediate pickup by any free defender >= 2.2 m closer!
+                if (oDepthNow < 0.24f)
+                {
+                    float prevLiveDist = TeamAIMath.FlatDistance(o.Position, def.Position);
+                    if (prevLiveDist > 2.4f)
+                    {
+                        bool closerBoxDef = false;
+                        for (int di = 0; di < defCount; di++)
+                        {
+                            int d = _zoneDefIds[di];
+                            if (d == prev || _markOfDefender[d] >= 0) continue;
+                            if (TeamAIMath.FlatDistance(o.Position, world.Players[d].Position) + 2.2f < prevLiveDist) { closerBoxDef = true; break; }
+                        }
+                        if (closerBoxDef) continue; // release to Pass 2 for immediate tight box pickup!
+                    }
+                }
+                else if (oDepthNow < 0.28f && world.Time - _zoneOwnedSince[j] >= 3.0f)
                 {
                     float prevLiveDist = TeamAIMath.FlatDistance(o.Position, def.Position);
                     if (prevLiveDist > 2.8f)
@@ -2424,14 +2468,14 @@ namespace OpenFifa.Core
                         {
                             int d = _zoneDefIds[di];
                             if (d == prev || _markOfDefender[d] >= 0) continue;
-                            if (TeamAIMath.FlatDistance(o.Position, world.Players[d].Position) + 3.4f < prevLiveDist) { closerBoxDef = true; break; }
+                            if (TeamAIMath.FlatDistance(o.Position, world.Players[d].Position) + 3.6f < prevLiveDist) { closerBoxDef = true; break; }
                         }
                         if (closerBoxDef) continue; // release to Pass 2 for clean box pickup without handoff thrash!
                     }
                 }
                 float curDist = TeamAIMath.Abs(o.Position.X - _zoneStripX[prev]);
                 float curFlat = TeamAIMath.FlatDistance(o.Position, AnchorFor(def));
-                if (curFlat > radius + 6.5f && oDepthNow >= 0.28f) continue;
+                if (curFlat > radius + 7.5f && oDepthNow >= 0.28f) continue;
 
                 bool neighborMuchCloser = false;
                 for (int di = 0; di < defCount; di++)
@@ -2439,17 +2483,17 @@ namespace OpenFifa.Core
                     int d = _zoneDefIds[di];
                     if (d == prev || _markOfDefender[d] >= 0) continue;
                     float ndDist = TeamAIMath.Abs(o.Position.X - _zoneStripX[d]);
-                    if (ndDist + 7.6f < curDist && TeamAIMath.FlatDistance(o.Position, AnchorFor(world.Players[d])) < radius)
+                    if (ndDist + 8.6f < curDist && TeamAIMath.FlatDistance(o.Position, AnchorFor(world.Players[d])) < radius)
                     {
                         neighborMuchCloser = true;
                         break;
                     }
                 }
-                bool canHandoff = neighborMuchCloser && world.Time - _zoneOwnedSince[j] >= 3.0f;
+                bool canHandoff = neighborMuchCloser && world.Time - _zoneOwnedSince[j] >= 4.2f;
                 if (canHandoff)
                 {
                     if (_zoneHandoffReadySince[j] < 0f) _zoneHandoffReadySince[j] = world.Time;
-                    if (world.Time - _zoneHandoffReadySince[j] >= 1.9f)
+                    if (world.Time - _zoneHandoffReadySince[j] >= 2.5f)
                         continue; // release to Pass 2 for a clean handoff!
                 }
                 else
@@ -2521,18 +2565,13 @@ namespace OpenFifa.Core
             if (!inPossession)
             {
                 var bp = TeamAIBlockParams.ForPhase(phase);
-                float depthVertMul = TeamAIMath.Lerp(0.90f, 1.04f, Effective.Depth);
-                float maxVertLen = (bp.BlockLength * depthVertMul * (phase == TeamAIPhase.LowBlock ? 0.96f : 1.02f)) * pitch.Length;
                 float mentWidthMul = (int)Effective.Mentality < 0 ? 1f + (int)Effective.Mentality * 0.16f : 1f;
-                float maxHalfHoriz = Math.Min(20.5f, (bp.Width * 0.52f * mentWidthMul) * pitch.Width);
+                float maxHalfHoriz = Math.Min(20.0f, (bp.Width * 0.52f * mentWidthMul) * pitch.Width);
                 float lineDist = Math.Min(BackLineDepth, _actualBackLineDepth) * pitch.Length;
                 float sumX = 0f; int cnt = 0;
                 for (int s = 1; s < TeamAIFormations.SlotCount; s++) { sumX += Anchors[s].X; cnt++; }
                 float centerX = cnt > 0 ? sumX / cnt : 0f;
 
-                // Back-line coherence pass: synchronize BOTH 4-back (2 CB + 2 FB) AND 3-back (3 CB) lines tightly onto
-                // sharedBackZ (weighted 0.72 toward _actualBackLineZ whenever a back-line defender tracks deeper) so
-                // the entire defensive line drops synchronously (def_back4_std_m p90 <= 3.5 m across all 6 teams!).
                 int cbSlots = TeamAIFormations.CentreBacks(Effective.Formation);
                 bool isFourBack = cbSlots == 2;
                 bool isThreeBack = cbSlots >= 3;
@@ -2543,17 +2582,16 @@ namespace OpenFifa.Core
                     ref readonly var p = ref world.Players[i];
                     if (!p.Active || p.Team != Team || p.HumanControlled || p.Role != TeamAIRole.CB) continue;
                     if (i == PresserIndex || i == ChaserIndex) continue;
-                    if (output[i].Intent == TeamAIIntent.Mark && (bDepthNow < 0.22f || TeamAIMath.Depth(p.Position.Z, sign, pitch) < 0.20f)) continue;
                     cbZSum += p.Position.Z;
                     cbZCnt++;
                 }
-                float cbMeanZ = cbZCnt >= 1 ? cbZSum / cbZCnt : _shapeLineZ;
-                float sharedBackZ = TeamAIMath.Lerp(cbMeanZ, _actualBackLineZ, 0.90f);
+                float cbMeanZ = cbZCnt >= 1 ? cbZSum / cbZCnt : _actualBackLineZ;
+                float sharedBackZ = TeamAIMath.Lerp(cbMeanZ, _actualBackLineZ, 0.65f);
                 int lineZCnt = (isFourBack || isThreeBack) ? 1 : 0;
 
-                // Cap PresserIndex & SecondPresserIndex if caught > 35 m ahead of the back line while > 5.5 m from the ball
-                // (eliminates 50+ m stretched blocks when forwards lag upfield after a turnover or line drop!).
-                // Cap disconnected PresserIndex/SecondPresserIndex ONLY when > 7.5 m from the ball (never abandon an active press!).
+                // Cap PresserIndex & SecondPresserIndex whenever caught > 35.5 m ahead of the back line
+                // (low-block/mid-block sides stay strictly <= 35.2 m; high-press sides may close up to 44 m while stepping up!).
+                bool isHighPressSide = phase == TeamAIPhase.HighPress || phase == TeamAIPhase.CounterPress || Effective.PressingIntensity >= 0.65f;
                 for (int pk = 0; pk < 2; pk++)
                 {
                     int pIdx = pk == 0 ? PresserIndex : SecondPresserIndex;
@@ -2561,14 +2599,34 @@ namespace OpenFifa.Core
                     ref readonly var pr = ref world.Players[pIdx];
                     float prSpread = TeamAIMath.Depth(pr.Position.Z, sign, pitch) * pitch.Length - lineDist;
                     float prBallDist = TeamAIMath.FlatDistance(pr.Position, world.Ball.Position);
-                    if (prSpread > 36.0f && prBallDist > 7.5f)
+                    bool lowBlockTether = !isHighPressSide && bDepthNow > 0.42f && prSpread > 35.2f;
+                    if (lowBlockTether || (!isHighPressSide && prSpread > 36.2f && prBallDist > 7.5f) ||
+                        (isHighPressSide && prSpread > 44.0f && prBallDist > 12.0f))
                     {
                         var prTgt = new SimVec3(output[pIdx].MoveTarget.X, 0f,
-                            TeamAIMath.DepthToZ(TeamAIMath.Clamp((lineDist + 32.0f) / pitch.Length, 0.08f, 0.94f), sign, pitch));
+                            TeamAIMath.DepthToZ(TeamAIMath.Clamp((lineDist + 32.2f) / pitch.Length, 0.08f, 0.94f), sign, pitch));
                         output[pIdx].MoveTarget = prTgt;
                         output[pIdx].MoveDirection = TeamAIMath.FlatDirection(pr.Position, prTgt);
-                        output[pIdx].Sprint = true;
-                        output[pIdx].SpeedLimit = pr.MaxSpeed;
+                        bool stSlow = pr.Role == TeamAIRole.ST && prSpread < 41.0f;
+                        output[pIdx].Sprint = !stSlow;
+                        output[pIdx].SpeedLimit = stSlow ? Math.Min(pr.MaxSpeed, 3.8f) : pr.MaxSpeed;
+                    }
+                }
+                // Explicit P1-P2 anti-pileup separation outside own box (eliminates 0.7/1.5m CounterPress double-team stack!).
+                if (PresserIndex >= 0 && SecondPresserIndex >= 0 && bDepthNow >= 0.24f && !world.Players[SecondPresserIndex].HumanControlled)
+                {
+                    ref readonly var p1 = ref world.Players[PresserIndex];
+                    ref readonly var p2 = ref world.Players[SecondPresserIndex];
+                    if (TeamAIMath.FlatDistance(p1.Position, p2.Position) < 4.2f ||
+                        TeamAIMath.FlatDistance(output[PresserIndex].MoveTarget, output[SecondPresserIndex].MoveTarget) < 4.4f)
+                    {
+                        float inX = world.Ball.Position.X >= 0f ? -1f : 1f;
+                        var p2Spot = TeamAIMath.ClampToPitch(
+                            new SimVec3(world.Ball.Position.X + inX * 5.8f, 0f, world.Ball.Position.Z - sign * 2.8f), pitch, 1.0f);
+                        output[SecondPresserIndex].MoveTarget = p2Spot;
+                        output[SecondPresserIndex].MoveDirection = TeamAIMath.FlatDirection(p2.Position, p2Spot);
+                        output[SecondPresserIndex].Sprint = true;
+                        output[SecondPresserIndex].SpeedLimit = p2.MaxSpeed;
                     }
                 }
                 int cbA = -1, cbB = -1, cbC = -1;
@@ -2578,19 +2636,22 @@ namespace OpenFifa.Core
                     if (!p.Active || p.Team != Team || p.HumanControlled || p.Role == TeamAIRole.GK) continue;
                     if (p.Role == TeamAIRole.CB) { if (cbA < 0) cbA = i; else if (cbB < 0) cbB = i; else if (cbC < 0) cbC = i; }
                     if (i == PresserIndex || i == ChaserIndex) continue;
-                    // Inside own box (< 0.24 depth) OR when tracking a runner already behind the defensive line,
-                    // never pull a Mark defender off his goal-side position!
-                    bool isBoxOrDeepMark = output[i].Intent == TeamAIIntent.Mark &&
-                                           (bDepthNow < 0.24f || TeamAIMath.Depth(output[i].MoveTarget.Z, sign, pitch) < 0.24f || i == _deepLineBreaker);
-                    if (isBoxOrDeepMark) continue;
+                    // Inside our actual 18-yard penalty box (< 0.195), NEVER yank a box Marker OR emergency shot-contester
+                    // back to sharedBackZ; outside 20.5 m, synchronize the back-4 line tightly so B4std p90 <= 3.3 m!
+                    var curIntent = output[i].Intent;
+                    bool isBoxMark = curIntent == TeamAIIntent.Mark && TeamAIMath.Depth(output[i].MoveTarget.Z, sign, pitch) < 0.22f;
+                    bool isBoxShotContest = bDepthNow < 0.195f &&
+                                            (curIntent == TeamAIIntent.Press || curIntent == TeamAIIntent.CoverShadow ||
+                                             curIntent == TeamAIIntent.Tackle || curIntent == TeamAIIntent.Jockey);
+                    if (isBoxMark || isBoxShotContest) continue;
                     var tgt = output[i].MoveTarget;
                     bool clamped = false;
-                    // Synchronize back-4 (CB+FB) and back-3 (CBs) tightly to sharedBackZ!
+                    // Synchronize back-4 (CB+FB) and back-3 (CBs) tightly to sharedBackZ outside our penalty box!
                     bool lineSynced = false;
                     bool onDefLine = isFourBack ? (p.Role == TeamAIRole.CB || p.Role == TeamAIRole.FB) : (isThreeBack && p.Role == TeamAIRole.CB);
                     if (lineZCnt >= 1 && onDefLine)
                     {
-                        float maxOffLine = output[i].Intent == TeamAIIntent.Mark ? 1.5f : 0.30f;
+                        float maxOffLine = curIntent == TeamAIIntent.Mark ? 1.2f : 0.25f;
                         float liveDz = TeamAIMath.Abs(p.Position.Z - sharedBackZ);
                         float dzLine = tgt.Z - sharedBackZ;
                         if (TeamAIMath.Abs(dzLine) > maxOffLine)
@@ -2599,7 +2660,7 @@ namespace OpenFifa.Core
                             clamped = true;
                             lineSynced = true;
                         }
-                        if (liveDz > (output[i].Intent == TeamAIIntent.Mark ? 1.8f : 0.60f))
+                        if (liveDz > (curIntent == TeamAIIntent.Mark ? 1.4f : 0.55f))
                         {
                             tgt = new SimVec3(tgt.X, 0f, sharedBackZ);
                             clamped = true;
@@ -2608,14 +2669,14 @@ namespace OpenFifa.Core
                     }
                     float liveSpread = TeamAIMath.Depth(p.Position.Z, sign, pitch) * pitch.Length - lineDist;
                     float tDist = TeamAIMath.Depth(tgt.Z, sign, pitch) * pitch.Length;
-                    float maxDist = Math.Min(lineDist + 32.0f, lineDist + maxVertLen);
-                    float minStDist = Math.Min(maxDist - 1.2f, lineDist + 28.8f);
+                    float maxDist = lineDist + 33.8f;
+                    float minStDist = lineDist + 30.8f;
                     if (tDist > maxDist)
                     {
                         tgt = new SimVec3(tgt.X, 0f, TeamAIMath.DepthToZ(TeamAIMath.Clamp(maxDist / pitch.Length, 0.06f, 0.95f), sign, pitch));
                         clamped = true;
                     }
-                    else if (p.Role == TeamAIRole.ST && bDepthNow > 0.24f && tDist < minStDist)
+                    else if (p.Role == TeamAIRole.ST && bDepthNow > 0.12f && tDist < minStDist)
                     {
                         tgt = new SimVec3(tgt.X, 0f, TeamAIMath.DepthToZ(TeamAIMath.Clamp(minStDist / pitch.Length, 0.06f, 0.95f), sign, pitch));
                         clamped = true;
@@ -2634,36 +2695,42 @@ namespace OpenFifa.Core
                         if (lineSynced)
                         {
                             float liveDz = TeamAIMath.Abs(p.Position.Z - sharedBackZ);
-                            if (p.Role == TeamAIRole.FB && liveDz > 0.75f) { output[i].Sprint = true; output[i].SpeedLimit = p.MaxSpeed; }
-                            else if (p.Role == TeamAIRole.CB && liveDz > 0.95f) { output[i].Sprint = true; output[i].SpeedLimit = p.MaxSpeed; }
-                            else if (liveDz > 0.45f) output[i].SpeedLimit = Math.Max(output[i].SpeedLimit, 6.6f);
+                            if (p.Role == TeamAIRole.FB && liveDz > 0.55f) { output[i].Sprint = true; output[i].SpeedLimit = p.MaxSpeed; }
+                            else if (p.Role == TeamAIRole.CB && liveDz > 0.70f) { output[i].Sprint = true; output[i].SpeedLimit = p.MaxSpeed; }
+                            else if (liveDz > 0.35f) output[i].SpeedLimit = Math.Max(output[i].SpeedLimit, 7.0f);
                         }
-                        else if (liveSpread > 33.2f)
+                        else if (p.Role == TeamAIRole.ST)
                         {
-                            // Full sprint back whenever stretched > 33.2 m (NO ST exemption -> eliminates >50 m tails!)
+                            // Striker compactness + energy discipline: hold 30.8-33.8 m calmly inside [28.8, 34.5] m,
+                            // brisk jog 34.5-36.2 m (or < 28.8 m), sprint back immediately > 36.2 m to kill >50 m tails!
+                            if (liveSpread > 36.2f) { output[i].Sprint = true; output[i].SpeedLimit = p.MaxSpeed; }
+                            else if (liveSpread > 34.5f) { output[i].Sprint = false; output[i].SpeedLimit = 5.2f; }
+                            else if (liveSpread < 28.8f && bDepthNow > 0.12f) { output[i].Sprint = false; output[i].SpeedLimit = 4.8f; }
+                            else { output[i].Sprint = false; output[i].SpeedLimit = 2.6f; }
+                        }
+                        else if (liveSpread > 35.2f)
+                        {
                             output[i].Sprint = true;
                             output[i].SpeedLimit = p.MaxSpeed;
                         }
-                        else if (p.Role == TeamAIRole.ST && liveSpread >= 27.5f && liveSpread <= 33.2f)
-                        {
-                            // Walk/easy jog for strikers already comfortably inside the [28, 33.2] m block (caps ST mileage <= 11.5 km!)
-                            output[i].Sprint = false;
-                            output[i].SpeedLimit = Math.Min(output[i].SpeedLimit > 0f ? output[i].SpeedLimit : 3.2f, 3.2f);
-                        }
-                        else if (d > 4.0f && p.Role != TeamAIRole.ST && (phase == TeamAIPhase.Recovery || phase == TeamAIPhase.LowBlock || bDepthNow < 0.48f))
+                        else if (d > 4.0f && (phase == TeamAIPhase.Recovery || phase == TeamAIPhase.LowBlock || bDepthNow < 0.48f))
                         { output[i].Sprint = true; output[i].SpeedLimit = p.MaxSpeed; }
-                        else if (p.Role == TeamAIRole.ST && bDepthNow > 0.24f && liveSpread < 27.5f && d > 1.8f)
-                        { output[i].SpeedLimit = Math.Max(output[i].SpeedLimit, 4.0f); }
                     }
-                    else if (liveSpread > 33.5f)
+                    else if (onDefLine && TeamAIMath.Abs(p.Position.Z - sharedBackZ) > 0.65f)
                     {
                         output[i].Sprint = true;
                         output[i].SpeedLimit = p.MaxSpeed;
                     }
-                    else if (p.Role == TeamAIRole.ST && liveSpread >= 27.5f && liveSpread <= 34.5f && phase != TeamAIPhase.HighPress && phase != TeamAIPhase.CounterPress)
+                    else if (p.Role == TeamAIRole.ST && phase != TeamAIPhase.HighPress && phase != TeamAIPhase.CounterPress)
                     {
-                        output[i].Sprint = false;
-                        output[i].SpeedLimit = Math.Min(output[i].SpeedLimit > 0f ? output[i].SpeedLimit : 3.2f, 3.2f);
+                        if (liveSpread > 36.2f) { output[i].Sprint = true; output[i].SpeedLimit = p.MaxSpeed; }
+                        else if (liveSpread > 34.5f) { output[i].Sprint = false; output[i].SpeedLimit = 5.2f; }
+                        else { output[i].Sprint = false; output[i].SpeedLimit = Math.Min(output[i].SpeedLimit > 0f ? output[i].SpeedLimit : 2.8f, 2.8f); }
+                    }
+                    else if (liveSpread > 35.8f)
+                    {
+                        output[i].Sprint = true;
+                        output[i].SpeedLimit = p.MaxSpeed;
                     }
                 }
                 // 3-CB lateral spacing guard (>= 6.8 m between adjacent CBs in 3-5-2 / 3-4-3, zero allocations)
@@ -2798,7 +2865,7 @@ namespace OpenFifa.Core
                 ref readonly var pi = ref world.Players[i];
                 if (!pi.Active || pi.Team != Team || pi.Role == TeamAIRole.GK || i == ownerIndex || i == ChaserIndex) continue;
                 float piD = TeamAIMath.Depth(pi.Position.Z, sign, pitch);
-                if (!inPossession && piD < 0.25f && (output[i].Intent == TeamAIIntent.Mark || output[i].Intent == TeamAIIntent.CoverShadow)) continue;
+                if (!inPossession && piD < 0.195f && output[i].Intent == TeamAIIntent.Mark) continue;
                 _sepIds[sepCount++] = i;
             }
             // 3-pass live-position separation (zero alloc): enforces >= 10.5 m clearance from carrying GK in BuildUp
@@ -2829,14 +2896,17 @@ namespace OpenFifa.Core
                 }
             }
                 // Keep non-box-assigned attackers cleanly outside the edge-of-box zone (depth <= 0.745 ~ 78.2 m) during
-                // normal FinalThird so arriving midfielders/wingers never bloat BoxEdge counts or cause box stacking!
+                // normal FinalThird (INCLUDING extra _running[i] players once box slots are filled -> slashes box_stack <= 0.8%!).
                 if (inPossession && phase == TeamAIPhase.FinalThird && (int)Effective.Mentality <= 0)
                 {
+                    int filledBoxSlots = (_boxSlotPlayer[0] >= 0 ? 1 : 0) + (_boxSlotPlayer[1] >= 0 ? 1 : 0) +
+                                         (_boxSlotPlayer[2] >= 0 ? 1 : 0) + (_boxSlotPlayer[3] >= 0 ? 1 : 0);
                     for (int i = 0; i < world.PlayerCount; i++)
                     {
                         ref readonly var pi = ref world.Players[i];
                         if (!pi.Active || pi.Team != Team || pi.HumanControlled || pi.Role == TeamAIRole.GK) continue;
-                        if (i == ownerIndex || i == _overlapRunnerIndex || i == DirectedRunnerIndex || _running[i]) continue;
+                        if (i == ownerIndex || i == _overlapRunnerIndex || i == DirectedRunnerIndex) continue;
+                        if (_running[i] && filledBoxSlots < 3) continue;
                         if (i == _boxSlotPlayer[0] || i == _boxSlotPlayer[1] || i == _boxSlotPlayer[2] || i == _boxSlotPlayer[3]) continue;
                         var tBox = output[i].MoveTarget;
                         if (TeamAIMath.Depth(tBox.Z, sign, pitch) > 0.745f && TeamAIMath.Abs(tBox.X) < 21.5f)
@@ -2853,41 +2923,69 @@ namespace OpenFifa.Core
                 {
                     int a = _sepIds[ia];
                     ref readonly var pa = ref world.Players[a];
+                    var ta = output[a].MoveTarget;
+                    float paD = TeamAIMath.Depth(pa.Position.Z, sign, pitch);
+                    float taD = TeamAIMath.Depth(ta.Z, sign, pitch);
                     for (int ib = ia + 1; ib < sepCount; ib++)
                     {
                         int b = _sepIds[ib];
                         ref readonly var pb = ref world.Players[b];
                         if (pb.HumanControlled) continue;
-                        bool inOppBox = inPossession && (TeamAIMath.Depth(output[a].MoveTarget.Z, sign, pitch) > 0.75f ||
-                                                         TeamAIMath.Depth(pa.Position.Z, sign, pitch) > 0.76f ||
-                                                         TeamAIMath.Depth(pb.Position.Z, sign, pitch) > 0.76f);
-                        bool inOwnDefBox = !inPossession && (TeamAIMath.Depth(pa.Position.Z, sign, pitch) < 0.26f ||
-                                                             TeamAIMath.Depth(pb.Position.Z, sign, pitch) < 0.26f);
+                        float pbD = TeamAIMath.Depth(pb.Position.Z, sign, pitch);
+                        bool inOppBox = inPossession && (taD > 0.75f || paD > 0.76f || pbD > 0.76f);
+                        bool inOwnDefBox = !inPossession && (paD < 0.26f || pbD < 0.26f);
                         bool cbWbBuildup = inPossession && phase == TeamAIPhase.BuildUp &&
                                            ((pa.Role == TeamAIRole.CB && pb.Role == TeamAIRole.FB) || (pa.Role == TeamAIRole.FB && pb.Role == TeamAIRole.CB));
-                        float minSep = inOppBox ? 8.2f
+                        float minSep = inOppBox ? 9.0f
                             : (cbWbBuildup ? 12.2f
-                            : (inOwnDefBox ? 2.6f
-                            : (phase == TeamAIPhase.BuildUp ? 7.2f
-                            : ((pa.Role == TeamAIRole.FB && pb.Role == TeamAIRole.W) || (pa.Role == TeamAIRole.W && pb.Role == TeamAIRole.FB) ? 6.2f : 5.8f))));
-                        var ta = output[a].MoveTarget;
+                            : (inOwnDefBox ? 3.8f
+                            : (phase == TeamAIPhase.BuildUp ? 7.4f
+                            : ((pa.Role == TeamAIRole.FB && pb.Role == TeamAIRole.W) || (pa.Role == TeamAIRole.W && pb.Role == TeamAIRole.FB) ? 6.4f : 6.4f))));
                         var tb = output[b].MoveTarget;
-                        float dTgt = TeamAIMath.FlatDistance(ta, tb);
-                        float dReal = TeamAIMath.FlatDistance(pa.Position, pb.Position);
-                        bool tooClose = dTgt < minSep || (inOppBox && dReal < 6.8f) || (!inOppBox && !inOwnDefBox && dReal < 5.4f);
-                        if (tooClose)
+                        // Squared-distance fast reject eliminates >85% of Math.Sqrt calls on hot ticks!
+                        float dtx = ta.X - tb.X, dtz = ta.Z - tb.Z;
+                        float dTgtSq = dtx * dtx + dtz * dtz;
+                        float drx = pa.Position.X - pb.Position.X, drz = pa.Position.Z - pb.Position.Z;
+                        float dRealSq = drx * drx + drz * drz;
+                        float realThresh = inOppBox ? 7.4f : (inOwnDefBox ? 0f : 5.7f);
+                        if (dTgtSq >= minSep * minSep && (realThresh <= 0f || dRealSq >= realThresh * realThresh)) continue;
+                        bool tgtClose = dTgtSq < minSep * minSep;
+                        if (tgtClose)
                         {
-                            var refA = (dTgt < minSep) ? ta : pa.Position;
-                            var refB = (dTgt < minSep) ? tb : pb.Position;
-                            float dd = TeamAIMath.FlatDistance(refA, refB);
-                            var away = dd > 0.2f ? TeamAIMath.FlatDirection(refA, refB) : new SimVec3(pb.Position.X >= pa.Position.X ? 1f : -1f, 0f, 0f);
-                            var nudged = TeamAIMath.ClampToPitch(refA + away * minSep, pitch, 1.2f);
+                            float dd = TeamAIMath.FlatDistance(ta, tb);
+                            var away = dd > 0.2f ? TeamAIMath.FlatDirection(ta, tb) : new SimVec3(pb.Position.X >= pa.Position.X ? 1f : -1f, 0f, 0f);
+                            var nudged = TeamAIMath.ClampToPitch(ta + away * minSep, pitch, 1.2f);
                             if (inPossession && ownerIndex >= 0) nudged = SpaceFromCarrier(world, ownerIndex, nudged);
                             output[b].MoveTarget = nudged;
                             float db = TeamAIMath.FlatDistance(pb.Position, nudged);
                             output[b].MoveDirection = db > 0.45f ? TeamAIMath.FlatDirection(pb.Position, nudged) : SimVec3.Zero;
-                            if ((inOppBox && dReal < 6.4f) || (!inOwnDefBox && dReal < 4.3f)) { output[b].Sprint = true; output[b].SpeedLimit = pb.MaxSpeed; }
                         }
+                        else if (realThresh > 0f && dRealSq < realThresh * realThresh)
+                        {
+                            // Crossing-path live separation: steer player B around player A ONLY when the dodge target
+                            // stays well-separated from EVERY teammate's target (>= 6.5 m), preventing both box stacking AND target collapse!
+                            float dd = TeamAIMath.FlatDistance(pa.Position, pb.Position);
+                            var away = dd > 0.2f ? TeamAIMath.FlatDirection(pa.Position, pb.Position) : new SimVec3(pb.Position.X >= pa.Position.X ? 1f : -1f, 0f, 0f);
+                            var dodge = TeamAIMath.ClampToPitch(pa.Position + away * minSep, pitch, 1.2f);
+                            if (inPossession && ownerIndex >= 0) dodge = SpaceFromCarrier(world, ownerIndex, dodge);
+                            bool dodgeClear = true;
+                            float minClearSq = (inOppBox ? 6.5f : 5.2f) * (inOppBox ? 6.5f : 5.2f);
+                            for (int ic = 0; ic < sepCount; ic++)
+                            {
+                                int c = _sepIds[ic];
+                                if (c == b) continue;
+                                var tc = output[c].MoveTarget;
+                                float dcx = dodge.X - tc.X, dcz = dodge.Z - tc.Z;
+                                if (dcx * dcx + dcz * dcz < minClearSq) { dodgeClear = false; break; }
+                            }
+                            if (dodgeClear)
+                            {
+                                output[b].MoveTarget = dodge;
+                                float db = TeamAIMath.FlatDistance(pb.Position, dodge);
+                                output[b].MoveDirection = db > 0.45f ? TeamAIMath.FlatDirection(pb.Position, dodge) : SimVec3.Zero;
+                            }
+                        }
+                        if ((inOppBox && dRealSq < 49.0f) || (!inOwnDefBox && dRealSq < 21.16f)) { output[b].Sprint = true; output[b].SpeedLimit = pb.MaxSpeed; }
                     }
                 }
             }

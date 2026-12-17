@@ -285,7 +285,7 @@ namespace OpenFifa.Core
                     t.FlankBias = 0.45f;
                     break;
                 case TeamAIStyle.ParkTheBus:
-                    t.Set(width: 0.34f, depth: 0.16f, press: 0.24f, direct: 0.60f, runs: 0.06f, counter: 0.14f);
+                    t.Set(width: 0.34f, depth: 0.24f, press: 0.30f, direct: 0.78f, runs: 0.10f, counter: 0.18f);
                     t.FlankBias = 0f;
                     // Built-in defensive mentality: the block stays deep in possession too and few players go forward,
                     // so the side scores and concedes least (the manager's mentality adds on top).

@@ -120,8 +120,11 @@ namespace OpenFifa.Core
             }
 
             var nextSettled = SettledBlock(tactics, ballDepth, Phase, false);
-            // Strict universal 1st+2nd presser proximity gate for HighPress at EVERY depth & intensity (zero bypass!).
-            if (nextSettled == TeamAIPhase.HighPress && (nearestToBall > 8.2f || secondNearestToBall > 11.0f))
+            // Require the front press unit to actually be engaged near the ball (with hysteresis while already pressing
+            // so a normal 14 m CB-to-CB build-up pass does not drop HighPress into a passive MidBlock!).
+            float p1Max = Phase == TeamAIPhase.HighPress ? 20.0f : 15.0f;
+            float p2Max = Phase == TeamAIPhase.HighPress ? 24.0f : 19.0f;
+            if (nextSettled == TeamAIPhase.HighPress && (nearestToBall > p1Max || secondNearestToBall > p2Max))
                 nextSettled = TeamAIPhase.MidBlock;
             Set(nextSettled);
             return Phase;

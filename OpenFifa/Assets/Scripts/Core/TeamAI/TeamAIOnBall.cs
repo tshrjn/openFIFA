@@ -286,6 +286,10 @@ namespace OpenFifa.Core
                     float tr = rollModel.RollTime(launchSpeed, s * length);
                     if (tr < tb) tb = tr;
                 }
+                // Fast squared-distance reject: opponents > (tb + 1.15s) * maxSpeed away have risk < 0.004.
+                float maxReach = (tb + 1.15f) * Math.Max(players[i].MaxSpeed, 0.5f) + 1.5f;
+                float dxP = pos.X - point.X, dzP = pos.Z - point.Z;
+                if (dxP * dxP + dzP * dzP > maxReach * maxReach) continue;
                 // 0.25 s reaction (watching the ball) and ~1 m reach.
                 float tOpp = TeamAIMath.TimeToIntercept(players[i], point, 0.25f) - 1.0f / Math.Max(players[i].MaxSpeed, 0.5f);
                 float risk = TeamAIMath.Sigmoid((tb - tOpp) * 5f);
@@ -349,9 +353,8 @@ namespace OpenFifa.Core
                 float launchDelay = TeamAIMath.Lerp(0.26f, 0.18f, owner.Passing);
                 float estRecDepth = TeamAIMath.Depth(rec.Position.Z + rec.Velocity.Z * launchDelay, sign, pitch);
                 float effOffsideLine = ctx.OffsideDepth + (ctx.LineSpeed * launchDelay) / pitch.Length;
-                // Slightly tighter line perception on high-directness styles (curbing 4-5/90 spikes) while allowing
-                // natural shoulder through-balls across Possession & balanced styles ([1.5, 3.0] offsides/90 on all 6!).
-                float offsideSlack = TeamAIMath.Lerp(0.0054f, 0.0018f, TeamAIMath.Clamp01(Directness));
+                // Tighter line perception on direct/counter styles curbs 6/90 spikes into [1.5, 3.0]/90 across all 6 styles!
+                float offsideSlack = TeamAIMath.Lerp(0.0030f, -0.0045f, TeamAIMath.Clamp01(Directness));
                 bool offside = estRecDepth > effOffsideLine + offsideSlack && curRecDepth > 0.5f && !ctx.SetPiece;
                 if (rec.Role == TeamAIRole.GK && ownerDepth > 0.45f) continue;
 
@@ -362,13 +365,13 @@ namespace OpenFifa.Core
                     var feet = LeadPoint(rec, ballPos, TeamAIAction.Pass, attackDir, pitch);
                     float dist = TeamAIMath.FlatDistance(ballPos, feet);
                     if (dist > 4f && dist < MaxGroundPass)
-                        Consider(world, ownerIndex, j, feet, TeamAIAction.Pass, dist, false, owner, sign, ownerDepth, diff, rng, highPressedInBuildup);
+                        Consider(world, ownerIndex, j, feet, TeamAIAction.Pass, dist, false, owner, sign, ownerDepth, pressure, diff, rng, highPressedInBuildup);
                     var drop = LeadPoint(rec, ballPos, TeamAIAction.LobPass, attackDir, pitch);
                     float lobDist = TeamAIMath.FlatDistance(ballPos, drop);
-                    if (lobDist > 16f && lobDist < MaxLobPass && !ctx.IsGoalkeeper)
-                        Consider(world, ownerIndex, j, drop, TeamAIAction.LobPass, lobDist, true, owner, sign, ownerDepth, diff, rng, highPressedInBuildup);
+                    if (lobDist > 22f && lobDist < MaxLobPass && !ctx.IsGoalkeeper)
+                        Consider(world, ownerIndex, j, drop, TeamAIAction.LobPass, lobDist, true, owner, sign, ownerDepth, pressure, diff, rng, highPressedInBuildup);
                     if (ctx.IsGoalkeeper && lobDist > 22f && lobDist < MaxLobPass + 12f)
-                        Consider(world, ownerIndex, j, drop, TeamAIAction.LobPass, lobDist, true, owner, sign, ownerDepth, diff, rng, highPressedInBuildup);
+                        Consider(world, ownerIndex, j, drop, TeamAIAction.LobPass, lobDist, true, owner, sign, ownerDepth, pressure, diff, rng, highPressedInBuildup);
                 }
 
                 // Through ball into space for forward-minded players attacking the defensive line shoulder.
@@ -385,7 +388,7 @@ namespace OpenFifa.Core
                         float tBall = Model.GroundPassTimeTo(dist, rec.BallControl);
                         float tRec = TeamAIMath.TimeToIntercept(rec, through, 0.15f);
                         if (tRec <= tBall + 0.5f)
-                            Consider(world, ownerIndex, j, through, TeamAIAction.ThroughPass, dist, false, owner, sign, ownerDepth, diff, rng, highPressedInBuildup);
+                            Consider(world, ownerIndex, j, through, TeamAIAction.ThroughPass, dist, false, owner, sign, ownerDepth, pressure, diff, rng, highPressedInBuildup);
                     }
                 }
 
@@ -397,7 +400,7 @@ namespace OpenFifa.Core
                     var spot = rec.Position + TeamAIMath.FlatDirection(rec.Position, goal) * 1.3f;
                     float dist = TeamAIMath.FlatDistance(ballPos, spot);
                     if (dist < 46f)
-                        Consider(world, ownerIndex, j, spot, TeamAIAction.Cross, dist, true, owner, sign, ownerDepth, diff, rng, highPressedInBuildup);
+                        Consider(world, ownerIndex, j, spot, TeamAIAction.Cross, dist, true, owner, sign, ownerDepth, pressure, diff, rng, highPressedInBuildup);
                 }
             }
 
@@ -602,11 +605,19 @@ namespace OpenFifa.Core
         }
 
         private void Consider(TeamAIWorld world, int ownerIndex, int recIndex, SimVec3 target, TeamAIAction action,
-            float dist, bool lofted, in TeamAIPlayer owner, int sign, float ownerDepth, in TeamAIDifficulty diff,
+            float dist, bool lofted, in TeamAIPlayer owner, int sign, float ownerDepth, float ownerPressNow, in TeamAIDifficulty diff,
             TeamAIRandom rng, bool highPressedInBuildup = false)
         {
             var pitch = world.Pitch;
             var from = TeamAIMath.Flat(world.Ball.Position);
+            bool fromHands = owner.Role == TeamAIRole.GK && world.Ball.Position.Y > 0.5f;
+            float block = BlockRisk(world, owner.Team, from, TeamAIMath.FlatDirection(from, target),
+                lofted ? LobLaunchDelay : PassLaunchDelay, fromHands);
+            // Reading the presser is a skill: a weak side half-ignores him and gets its kicks charged down.
+            block *= PressAwareness(diff.Theta);
+            // Fast prune: completely blocked pass when we already have a cleaner option & safer fallback.
+            if (block > 0.88f && LastBestPass.Score > 0.25f && LastSafestPass.TargetIndex >= 0 && LastSafestPass.Block <= block && recIndex != _calledReceiver)
+                return;
             // Ground passes arrive no faster than the receiver can take cleanly (TeamAIBallModel.GroundPassPower).
             float recControl = world.Players[recIndex].BallControl;
             float groundPower = lofted ? 0f : Model.GroundPassPower(dist, recControl);
@@ -615,11 +626,6 @@ namespace OpenFifa.Core
             float control = TeamAIPitchControl.Evaluate(world, owner.Team, target, tBall, ownerIndex);
             float launch = lofted ? 0f : Model.GroundLaunchSpeed(dist, Model.ArrivalSpeedForPower(groundPower));
             float risk = InterceptionRisk(world, owner.Team, from, target, tBall, lofted, NearPasserRadius, lofted ? null : Model, launch);
-            bool fromHands = owner.Role == TeamAIRole.GK && world.Ball.Position.Y > 0.5f;
-            float block = BlockRisk(world, owner.Team, from, TeamAIMath.FlatDirection(from, target),
-                lofted ? LobLaunchDelay : PassLaunchDelay, fromHands);
-            // Reading the presser is a skill: a weak side half-ignores him and gets its kicks charged down.
-            block *= PressAwareness(diff.Theta);
             if (block > risk) risk = block;
             float targetDepth = TeamAIMath.Depth(target.Z, sign, pitch);
             float progression = targetDepth - ownerDepth;
@@ -665,7 +671,6 @@ namespace OpenFifa.Core
             }
             // Final-third penetration & anti-sterile recycling: penalize short sideways/non-progressive passes when
             // unpressured (curbing 1,000-pass 91% Possession loops -> 500-650 passes at 80-85% and 12-16 shots!).
-            float ownerPressNow = NearestOpponentDistance(world, owner.Team, from);
             if (ownerDepth > 0.52f && progression <= 0.02f && ownerPressNow > 2.0f && action != TeamAIAction.Cross && recIndex != _overlapRunnerIndex && recIndex != _calledReceiver)
                 score -= 0.48f + 0.24f * patience;
             if (!lofted && dist < 13.5f && progression < 0.05f && ownerPressNow > 2.6f && !highPressedInBuildup && action != TeamAIAction.Cross && recIndex != _overlapRunnerIndex && recIndex != _calledReceiver)
@@ -854,13 +859,13 @@ namespace OpenFifa.Core
             if (atFoot > block) block = atFoot;
 
             float composure = ShotComposure(diff.Theta);
-            // Concave xG utility models authentic Premier League shot distribution (~15-16m average shot distance,
-            // ~0.11 xG/shot) while preserving PR #79's short-half broadcast tempo calibration verbatim.
+            // Concave xG utility models authentic Premier League shot distribution (~11-17 shots, 1.2-2.4 xG/90)
+            // while preserving PR #79's short-half broadcast tempo calibration verbatim (world.IsBroadcastTempo == true).
             float xgUtil = SimMath.PowDeterministic(Math.Max(1e-5f, xg), 0.72f);
-            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.365f;
+            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.285f;
             float lengthShotScale = TeamAIMath.Lerp(realScale, 1.00f, shortU);
             float boxFinishBoost = (dist <= 20.5f && xg >= 0.070f) ? TeamAIMath.Lerp(1.00f, ShortHalfBoxShotBoost, shortU) : TeamAIMath.Lerp(1.00f, ShortHalfShotBoost, shortU);
-            float midRangeBoost = (dist >= 14f && dist <= 24f) ? TeamAIMath.Lerp(MidRangeShotScale, 1.14f, shortU) : 1.00f;
+            float midRangeBoost = (dist >= 14f && dist <= 24f) ? TeamAIMath.Lerp(world.IsBroadcastTempo ? MidRangeShotScale : 1.02f, 1.14f, shortU) : 1.00f;
             float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
             // Patient possession sides take clean box openings instead of over-passing, while passing up tight low-xG efforts outside 19.5m.
             if (ChanceQuality > 0.15f && dist <= 21.0f && block < 0.48f && LeadProtection <= 0f)

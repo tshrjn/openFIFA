@@ -161,6 +161,7 @@ public static class TacticsViz
         public double[] SlotDistanceM = new double[11];
         public double[] SlotStarterDistM = new double[11];
         public double[] SlotSubDistM = new double[11];
+        public int[] SlotStarterLiveTicks = new int[11];
         public bool[] SlotSubbed = new bool[11];
         public float[] EndStamina = new float[11];
         public int[] SlotStationaryTicks = new int[11];
@@ -210,6 +211,13 @@ public static class TacticsViz
         public int Seeds;
         public float ShotsMean, XgMean, PassCompMean, PpdaMean, OffsidesMean, OffsidesStd, FoulsMean, YellowsMean, RedCardsMean;
         public float OffsidesMin = 999f, OffsidesMax = 0f;
+        public float[] OffsidesPerSeed = new float[5];
+        public float[] ShotsPerSeed = new float[5];
+        public float[] PpdaPerSeed = new float[5];
+        public int GkSweepsAttempted, GkSweepsWon;
+        public double LiveTrailLineSum, LiveLeadLineSum, LiveTrailBoxSum, LiveLeadBoxSum;
+        public int LiveTrailDefN, LiveLeadDefN, LiveTrailAttN, LiveLeadAttN;
+        public int LevelEarlyOppPasses, LevelEarlyDefActs, LevelLateOppPasses, LevelLateDefActs;
     }
 
     private sealed class MatchReport
@@ -349,6 +357,19 @@ public static class TacticsViz
         };
     }
 
+    private static string InferBenchRole(SimPlayerAttributes a)
+    {
+        if (a == null) return "SUB";
+        if (a.IsGoalkeeper || a.GkDiving >= 70) return "GK";
+        if (a.Finishing >= 84 && a.StandingTackle <= 62) return "ST";
+        if (a.Pace >= 86 && a.Crossing >= 82 && a.StandingTackle <= 68) return "W";
+        if (a.Strength >= 84 && a.StandingTackle >= 84 && a.Pace <= 77) return "CB";
+        if (a.Crossing >= 81 && a.StandingTackle >= 79 && a.Pace >= 82) return "FB";
+        if (a.StandingTackle >= 82 && a.ShortPassing >= 83) return "DM";
+        if (a.Vision >= 86 && a.Dribbling >= 85 && a.StandingTackle <= 72) return "AM";
+        return "CM";
+    }
+
     private static MatchSetup BuildSetup(TeamAIFormation homeF, TeamAIFormation awayF, ulong seed)
     {
         var setup = MatchSetup.CreateDefault(seed);
@@ -458,6 +479,7 @@ public static class TacticsViz
         var lastBuildupPressed = new[] { false, false };
         var lastBuildupPassTick = new[] { -99999, -99999 };
         var overlapArmedTick = new[] { -99999, -99999 };
+        var lastOverlapCountTick = new[] { -99999, -99999 };
         var overlapFbId = new[] { -1, -1 };
         var gkSweepEpisodeTick = new[] { -99999, -99999 };
         var gkSweepWonThisEp = new[] { true, true };
@@ -491,13 +513,17 @@ public static class TacticsViz
                     int subSlot = ev.Detail >= 0 && ev.Detail < 11 ? ev.Detail : (ev.PlayerId >= 0 && ev.PlayerId < 22 ? session.AI.SlotOfPlayer[ev.PlayerId] : 0);
                     float stamOff = ev.Value > 0f ? ev.Value : (ev.PlayerId >= 0 && ev.PlayerId < 22 ? prevStamina[ev.PlayerId] : 0f);
                     string slotRole = subSlot >= 0 && subSlot < 11 ? tt.SlotRoles[subSlot] : "SUB";
+                    var benchArr = session.Sim.GetBenchPlayersReadOnly(tIdx);
+                    string benchRoleOn = (benchArr != null && ev.OtherPlayerId >= 0 && ev.OtherPlayerId < benchArr.Length)
+                        ? InferBenchRole(benchArr[ev.OtherPlayerId])
+                        : "SUB";
                     if (subSlot >= 0 && subSlot < 11) tt.SlotSubbed[subSlot] = true;
                     tt.SubEvents.Add(new SubEvent
                     {
                         Minute = prog * 90f,
                         Slot = subSlot,
                         Role = slotRole,
-                        RoleOn = slotRole,
+                        RoleOn = benchRoleOn,
                         StaminaOff = stamOff,
                         StaminaOn = 1.0f
                     });
@@ -862,12 +888,15 @@ public static class TacticsViz
                                     var fbInt = session.Director.Commands[id].Intent;
                                     if ((fbInt == TeamAIIntent.Overlap || fbInt == TeamAIIntent.Underlap) &&
                                         st.Players[id].Position.X * st.Players[st.Owner].Position.X > 0f &&
-                                        st.Players[id].Position.Z * signT > carrierDepth + 1.5f &&
-                                        tick - overlapArmedTick[t] > 240)
+                                        st.Players[id].Position.Z * signT > carrierDepth - 3.5f)
                                     {
-                                        tt.FbCompletedOverlaps++;
                                         overlapArmedTick[t] = tick;
                                         overlapFbId[t] = id;
+                                        if (st.Players[id].Position.Z * signT > carrierDepth + 1.5f && tick - lastOverlapCountTick[t] > 240)
+                                        {
+                                            tt.FbCompletedOverlaps++;
+                                            lastOverlapCountTick[t] = tick;
+                                        }
                                     }
                                 }
                             }
@@ -888,6 +917,7 @@ public static class TacticsViz
                                 else tt.SlotSubDistM[sl] += d;
                             }
                             tt.SlotLiveTicks[sl]++;
+                            if (!tt.SlotSubbed[sl]) tt.SlotStarterLiveTicks[sl]++;
                             if (st.Players[id].Speed < 0.5f)
                             {
                                 tt.SlotStationaryRun[sl]++;
@@ -1715,30 +1745,117 @@ public static class TacticsViz
             results[i * 2] = new MultiSeedTeamSummary { Label = pairings[i].Item3, Seeds = 5 };
             results[i * 2 + 1] = new MultiSeedTeamSummary { Label = pairings[i].Item4, Seeds = 5 };
         }
-        var perJobH = new (float shots, float xg, float comp, float ppda, float off, float fouls, float yel, float red)[15];
-        var perJobA = new (float shots, float xg, float comp, float ppda, float off, float fouls, float yel, float red)[15];
+        var perJobH = new (float shots, float xg, float comp, float ppda, float off, float fouls, float yel, float red, int swAtt, int swWon, double trLine, int trDefN, double ldLine, int ldDefN, double trBox, int trAttN, double ldBox, int ldAttN, int leOpp, int leDef, int llOpp, int llDef)[15];
+        var perJobA = new (float shots, float xg, float comp, float ppda, float off, float fouls, float yel, float red, int swAtt, int swWon, double trLine, int trDefN, double ldLine, int ldDefN, double trBox, int trAttN, double ldBox, int ldAttN, int leOpp, int leDef, int llOpp, int llDef)[15];
         Parallel.For(0, 15, job =>
         {
             int pIdx = job / 5;
             int sIdx = job % 5;
             ulong seed = 7001UL + (ulong)(pIdx * 100 + sIdx * 17);
             var session = CreateEqualAISession(pairings[pIdx].Item1, pairings[pIdx].Item2, seed, 2700f);
+            var pitch = session.Sim.Config.Pitch;
             var stats = new MatchTacticsStats();
             int offH = 0, offA = 0, yelH = 0, yelA = 0, redH = 0, redA = 0;
+            int[] swAtt = new int[2], swWon = new int[2], swEpTick = { -99999, -99999 };
+            bool[] swWonEp = { true, true };
+            double[] trLine = new double[2], ldLine = new double[2], trBox = new double[2], ldBox = new double[2];
+            int[] trDefN = new int[2], ldDefN = new int[2], trAttN = new int[2], ldAttN = new int[2];
+            int[] leOpp = new int[2], leDef = new int[2], llOpp = new int[2], llDef = new int[2];
+            int prevOwner = -1;
+            int tick = 0;
             while (!session.IsFinished)
             {
                 var ev = session.StepOnce(null);
                 stats.Observe(session.Sim, ev);
+                var st = session.Sim.State;
+                float prog = session.AI.World.MatchProgress;
                 for (int e = 0; e < ev.Count; e++)
                 {
-                    if (ev[e].Type == MatchEventType.Offside) { if (ev[e].Team == SimTeam.Home) offH++; else offA++; }
-                    else if (ev[e].Type == MatchEventType.YellowCard) { if (ev[e].Team == SimTeam.Home) yelH++; else yelA++; }
-                    else if (ev[e].Type == MatchEventType.RedCard) { if (ev[e].Team == SimTeam.Home) redH++; else redA++; }
+                    var item = ev[e];
+                    int tIdx = item.Team == SimTeam.Home ? 0 : (item.Team == SimTeam.Away ? 1 : -1);
+                    if (item.Type == MatchEventType.Offside) { if (tIdx == 0) offH++; else if (tIdx == 1) offA++; }
+                    else if (item.Type == MatchEventType.YellowCard) { if (tIdx == 0) yelH++; else if (tIdx == 1) yelA++; }
+                    else if (item.Type == MatchEventType.RedCard) { if (tIdx == 0) redH++; else if (tIdx == 1) redA++; }
+                    else if (tIdx >= 0 && (item.Type == MatchEventType.Tackle || item.Type == MatchEventType.Interception || item.Type == MatchEventType.Foul))
+                    {
+                        int gd = tIdx == 0 ? (st.HomeScore - st.AwayScore) : (st.AwayScore - st.HomeScore);
+                        if (gd == 0 && MatchTacticsStats.InPressZone(item.Team, item.Half, item.Position, pitch))
+                        {
+                            if (prog < 0.35f) leDef[tIdx]++;
+                            else if (prog > 0.65f) llDef[tIdx]++;
+                        }
+                        if (item.PlayerId >= 0 && item.PlayerId < 22 && session.AI.SlotOfPlayer[item.PlayerId] == 0 &&
+                            tick - swEpTick[tIdx] <= 240 && !swWonEp[tIdx])
+                        { swWon[tIdx]++; swWonEp[tIdx] = true; }
+                    }
+                    else if (tIdx >= 0 && (item.Type == MatchEventType.Pass || item.Type == MatchEventType.Save))
+                    {
+                        if (item.Type == MatchEventType.Pass)
+                        {
+                            int opp = 1 - tIdx;
+                            var oppSim = opp == 0 ? SimTeam.Home : SimTeam.Away;
+                            int gdOpp = opp == 0 ? (st.HomeScore - st.AwayScore) : (st.AwayScore - st.HomeScore);
+                            if (gdOpp == 0 && MatchTacticsStats.InPressZone(oppSim, item.Half, item.Position, pitch))
+                            {
+                                if (prog < 0.35f) leOpp[opp]++;
+                                else if (prog > 0.65f) llOpp[opp]++;
+                            }
+                        }
+                        if (item.PlayerId >= 0 && item.PlayerId < 22 && session.AI.SlotOfPlayer[item.PlayerId] == 0 &&
+                            tick - swEpTick[tIdx] <= 240 && !swWonEp[tIdx])
+                        { swWon[tIdx]++; swWonEp[tIdx] = true; }
+                    }
                 }
+                if (st.Phase == SimMatchPhase.InPlay)
+                {
+                    for (int t = 0; t < 2; t++)
+                    {
+                        int gkId = t * 11;
+                        if (session.Director.Commands[gkId].Intent == TeamAIIntent.GKSweep && tick - swEpTick[t] > 180)
+                        { swAtt[t]++; swEpTick[t] = tick; swWonEp[t] = false; }
+                        if (st.Owner == gkId && prevOwner != gkId && tick - swEpTick[t] <= 240 && !swWonEp[t])
+                        { swWon[t]++; swWonEp[t] = true; }
+                    }
+                    prevOwner = st.Owner;
+                    if (tick % 60 == 0 && prog >= 0.60f)
+                    {
+                        for (int t = 0; t < 2; t++)
+                        {
+                            int gd = t == 0 ? (st.HomeScore - st.AwayScore) : (st.AwayScore - st.HomeScore);
+                            if (gd == 0) continue;
+                            var stTeam = t == 0 ? SimTeam.Home : SimTeam.Away;
+                            int sign = session.Sim.AttackSign(stTeam);
+                            int f0 = t * 11;
+                            if (st.PossessionTeam != stTeam)
+                            {
+                                float[] xs = new float[10];
+                                int cnt = 0;
+                                for (int s = 1; s < 11; s++)
+                                    if (!st.Players[f0 + s].SentOff) xs[cnt++] = st.Players[f0 + s].Position.Z * sign + pitch.HalfLength;
+                                if (cnt >= 4)
+                                {
+                                    Array.Sort(xs, 0, cnt);
+                                    float lh = (xs[0] + xs[1] + xs[2] + xs[3]) * 0.25f;
+                                    if (gd < 0) { trLine[t] += lh; trDefN[t]++; }
+                                    else { ldLine[t] += lh; ldDefN[t]++; }
+                                }
+                            }
+                            else if (st.Ball.Position.Z * sign + pitch.HalfLength > 68f)
+                            {
+                                int bx = 0;
+                                for (int s = 1; s < 11; s++)
+                                    if (!st.Players[f0 + s].SentOff && st.Players[f0 + s].Position.Z * sign + pitch.HalfLength > 82f && Math.Abs(st.Players[f0 + s].Position.X) < 22f) bx++;
+                                if (gd < 0) { trBox[t] += bx; trAttN[t]++; }
+                                else { ldBox[t] += bx; ldAttN[t]++; }
+                            }
+                        }
+                    }
+                }
+                tick++;
             }
             var h = stats.Home; var a = stats.Away;
-            perJobH[job] = (h.Shots, h.ExpectedGoals, h.Passes > 0 ? 100f * h.PassesCompleted / h.Passes : 0f, h.Ppda, offH, h.Fouls, yelH, redH);
-            perJobA[job] = (a.Shots, a.ExpectedGoals, a.Passes > 0 ? 100f * a.PassesCompleted / a.Passes : 0f, a.Ppda, offA, a.Fouls, yelA, redA);
+            perJobH[job] = (h.Shots, h.ExpectedGoals, h.Passes > 0 ? 100f * h.PassesCompleted / h.Passes : 0f, h.Ppda, offH, h.Fouls, yelH, redH, swAtt[0], swWon[0], trLine[0], trDefN[0], ldLine[0], ldDefN[0], trBox[0], trAttN[0], ldBox[0], ldAttN[0], leOpp[0], leDef[0], llOpp[0], llDef[0]);
+            perJobA[job] = (a.Shots, a.ExpectedGoals, a.Passes > 0 ? 100f * a.PassesCompleted / a.Passes : 0f, a.Ppda, offA, a.Fouls, yelA, redA, swAtt[1], swWon[1], trLine[1], trDefN[1], ldLine[1], ldDefN[1], trBox[1], trAttN[1], ldBox[1], ldAttN[1], leOpp[1], leDef[1], llOpp[1], llDef[1]);
         });
         // Deterministic fixed-order accumulation (identical bit-exact float order across runs!).
         var offVals = new float[6, 5];
@@ -1746,8 +1863,8 @@ public static class TacticsViz
         {
             int pIdx = job / 5;
             int sIdx = job % 5;
-            AccumMultiTuple(results[pIdx * 2], perJobH[job]);
-            AccumMultiTuple(results[pIdx * 2 + 1], perJobA[job]);
+            AccumMultiTuple(results[pIdx * 2], sIdx, perJobH[job]);
+            AccumMultiTuple(results[pIdx * 2 + 1], sIdx, perJobA[job]);
             offVals[pIdx * 2, sIdx] = perJobH[job].off;
             offVals[pIdx * 2 + 1, sIdx] = perJobA[job].off;
         }
@@ -1760,11 +1877,13 @@ public static class TacticsViz
             for (int s = 0; s < r.Seeds; s++) { double d = offVals[ti, s] - r.OffsidesMean; varSum += d * d; }
             r.OffsidesStd = (float)Math.Sqrt(varSum / r.Seeds);
         }
-        Console.WriteLine($"[TacticsViz] True 90-Min Multi-Seed Opta (5 seeds x 3 pairings = 15 matches): HP Sh={results[0].ShotsMean:F1} Off={results[0].OffsidesMean:F2} | Cnt Sh={results[1].ShotsMean:F1} Off={results[1].OffsidesMean:F2} | 4231 Off={results[2].OffsidesMean:F2} | 352 Off={results[3].OffsidesMean:F2} | 433P Sh={results[4].ShotsMean:F1} Off={results[4].OffsidesMean:F2} | Bus Sh={results[5].ShotsMean:F1} PPDA={results[5].PpdaMean:F1}");
+        int totSwAtt = 0, totSwWon = 0;
+        for (int ti = 0; ti < 6; ti++) { totSwAtt += results[ti].GkSweepsAttempted; totSwWon += results[ti].GkSweepsWon; }
+        Console.WriteLine($"[TacticsViz] True 90-Min Multi-Seed Opta (5 seeds x 3 pairings = 15 matches): HP Sh={results[0].ShotsMean:F1} Off={results[0].OffsidesMean:F2} | Cnt Sh={results[1].ShotsMean:F1} Off={results[1].OffsidesMean:F2} | 4231 Off={results[2].OffsidesMean:F2} | 352 Sh={results[3].ShotsMean:F1} Off={results[3].OffsidesMean:F2} | 433P Sh={results[4].ShotsMean:F1} Off={results[4].OffsidesMean:F2} | Bus Sh={results[5].ShotsMean:F1} PPDA={results[5].PpdaMean:F1} | 15m GK Sweeps={totSwWon}/{totSwAtt}");
         return results;
     }
 
-    private static void AccumMultiTuple(MultiSeedTeamSummary s, (float shots, float xg, float comp, float ppda, float off, float fouls, float yel, float red) m)
+    private static void AccumMultiTuple(MultiSeedTeamSummary s, int sIdx, (float shots, float xg, float comp, float ppda, float off, float fouls, float yel, float red, int swAtt, int swWon, double trLine, int trDefN, double ldLine, int ldDefN, double trBox, int trAttN, double ldBox, int ldAttN, int leOpp, int leDef, int llOpp, int llDef) m)
     {
         s.ShotsMean += m.shots;
         s.XgMean += m.xg;
@@ -1773,9 +1892,20 @@ public static class TacticsViz
         s.OffsidesMean += m.off;
         if (m.off < s.OffsidesMin) s.OffsidesMin = m.off;
         if (m.off > s.OffsidesMax) s.OffsidesMax = m.off;
+        s.OffsidesPerSeed[sIdx] = m.off;
+        s.ShotsPerSeed[sIdx] = m.shots;
+        s.PpdaPerSeed[sIdx] = m.ppda;
         s.FoulsMean += m.fouls;
         s.YellowsMean += m.yel;
         s.RedCardsMean += m.red;
+        s.GkSweepsAttempted += m.swAtt;
+        s.GkSweepsWon += m.swWon;
+        s.LiveTrailLineSum += m.trLine; s.LiveTrailDefN += m.trDefN;
+        s.LiveLeadLineSum += m.ldLine; s.LiveLeadDefN += m.ldDefN;
+        s.LiveTrailBoxSum += m.trBox; s.LiveTrailAttN += m.trAttN;
+        s.LiveLeadBoxSum += m.ldBox; s.LiveLeadAttN += m.ldAttN;
+        s.LevelEarlyOppPasses += m.leOpp; s.LevelEarlyDefActs += m.leDef;
+        s.LevelLateOppPasses += m.llOpp; s.LevelLateDefActs += m.llDef;
     }
 
     private static PerfReport RunPerfBenchmark(ulong seed)
@@ -2057,7 +2187,9 @@ public static class TacticsViz
             double ay = t.SlotSamples[s] > 0 ? t.SlotSumY[s] / t.SlotSamples[s] : 0;
             double px = t.PassOriginCount[s] > 0 ? t.PassOriginSumX[s] / t.PassOriginCount[s] : ax;
             double py = t.PassOriginCount[s] > 0 ? t.PassOriginSumY[s] / t.PassOriginCount[s] : ay;
-            sb.Append($"{{\"slot\":{s},\"role\":{Esc(t.SlotRoles[s])},\"x\":{F(ax)},\"y\":{F(ay)},\"px\":{F(px)},\"py\":{F(py)},\"passes\":{t.SlotPasses[s]},\"dist_m\":{F(t.SlotStarterDistM[s])},\"sub_dist_m\":{F(t.SlotSubDistM[s])},\"slot_total_dist_m\":{F(t.SlotDistanceM[s])},\"end_stamina\":{F(t.EndStamina[s])}}}");
+            double starterPlayFrac = t.SlotLiveTicks[s] > 0 ? (double)t.SlotStarterLiveTicks[s] / t.SlotLiveTicks[s] : 1.0;
+            double starterKm90 = starterPlayFrac > 0.05 ? (t.SlotStarterDistM[s] / 1000.0) / starterPlayFrac : (t.SlotDistanceM[s] / 1000.0);
+            sb.Append($"{{\"slot\":{s},\"role\":{Esc(t.SlotRoles[s])},\"x\":{F(ax)},\"y\":{F(ay)},\"px\":{F(px)},\"py\":{F(py)},\"passes\":{t.SlotPasses[s]},\"dist_m\":{F(t.SlotStarterDistM[s])},\"starter_km_per_90\":{F(starterKm90)},\"sub_dist_m\":{F(t.SlotSubDistM[s])},\"slot_total_dist_m\":{F(t.SlotDistanceM[s])},\"end_stamina\":{F(t.EndStamina[s])}}}");
         }
         sb.Append("],");
 
@@ -2133,7 +2265,11 @@ public static class TacticsViz
     private static void WriteFullTelemetryJson(string path, MatchReport[] matches, float simDurationSec, DeterminismReport det, GameStateReport gs, PerfReport perf, MultiSeedTeamSummary[] multiSeed)
     {
         var sb = new StringBuilder(1 << 21);
+        string gitHead = Environment.GetEnvironmentVariable("TACTICSVIZ_HEAD") ?? "unknown";
+        string gitDirty = Environment.GetEnvironmentVariable("TACTICSVIZ_DIRTY") ?? "unknown";
+        string runId = Environment.GetEnvironmentVariable("TACTICSVIZ_RUN_ID") ?? DateTime.UtcNow.ToString("yyyyMMddTHHmmssZ", CultureInfo.InvariantCulture);
         sb.Append("{\n");
+        sb.Append($"  \"provenance\":{{\"git_head\":{Esc(gitHead)},\"git_dirty\":{Esc(gitDirty)},\"run_id\":{Esc(runId)}}},\n");
         sb.Append($"  \"sim_match_duration_sec\":{F(simDurationSec)},\n");
         sb.Append($"  \"determinism\":{{\"identical\":{(det.AllIdentical ? "true" : "false")},\"flagship_90min_verified\":{(det.Flagship90MinVerified ? "true" : "false")},\"seeds_checked\":{det.SeedsChecked},\"rolling_checkpoints_matched\":{det.CheckpointsMatched},\"hash1\":{Esc(det.SampleHash1)},\"hash2\":{Esc(det.SampleHash2)},\"match90_hash1\":{Esc(det.Match90Hash1)},\"match90_hash2\":{Esc(det.Match90Hash2)}}},\n");
         sb.Append($"  \"perf\":{{\"live_ticks_measured\":{perf.LiveTicksMeasured},\"full_mean_us\":{F(perf.FullMeanUs)},\"full_p95_us\":{F(perf.FullP95Us)},\"full_p99_us\":{F(perf.FullP99Us)},\"full_p999_us\":{F(perf.FullP999Us)},\"full_max_us\":{F(perf.FullMaxUs)},\"ai_only_mean_us\":{F(perf.AiOnlyMeanUs)},\"ai_only_p95_us\":{F(perf.AiOnlyP95Us)},\"ai_only_p99_us\":{F(perf.AiOnlyP99Us)},\"ai_only_p999_us\":{F(perf.AiOnlyP999Us)},\"ai_only_max_us\":{F(perf.AiOnlyMaxUs)},\"ai_cpu_mean_us\":{F(perf.AiCpuMeanUs)},\"ai_cpu_p95_us\":{F(perf.AiCpuP95Us)},\"ai_cpu_p99_us\":{F(perf.AiCpuP99Us)},\"ai_cpu_max_us\":{F(perf.AiCpuMaxUs)},\"ai_single_call_4form_cpu_mean_us\":{F(perf.AiComputeMeanUs)},\"ai_single_call_4form_cpu_p99_us\":{F(perf.AiComputeP99Us)},\"ai_single_call_4form_cpu_p999_us\":{F(perf.AiComputeP999Us)},\"ai_single_call_4form_cpu_max_us\":{F(perf.AiComputeMaxUs)},\"steady_alloc_b_per_tick\":{F(perf.SteadyAllocBytesPerTick)},\"ai_only_alloc_b_per_tick\":{F(perf.AiOnlyAllocBytesPerTick)},\"steady_gen0\":{perf.SteadyGen0Collections}}},\n");
@@ -2143,7 +2279,13 @@ public static class TacticsViz
         {
             if (i > 0) sb.Append(",");
             var ms = multiSeed[i];
-            sb.Append($"{{\"label\":{Esc(ms.Label)},\"seeds\":{ms.Seeds},\"true_90min\":true,\"shots_mean\":{F(ms.ShotsMean)},\"xg_mean\":{F(ms.XgMean)},\"pass_completion_pct_mean\":{F(ms.PassCompMean)},\"ppda_mean\":{F(ms.PpdaMean)},\"offsides_mean\":{F(ms.OffsidesMean)},\"offsides_std\":{F(ms.OffsidesStd)},\"offsides_min\":{F(ms.OffsidesMin)},\"offsides_max\":{F(ms.OffsidesMax)},\"fouls_mean\":{F(ms.FoulsMean)},\"yellow_cards_mean\":{F(ms.YellowsMean)},\"red_cards_mean\":{F(ms.RedCardsMean)}}}");
+            double trL = ms.LiveTrailDefN > 0 ? ms.LiveTrailLineSum / ms.LiveTrailDefN : 0;
+            double ldL = ms.LiveLeadDefN > 0 ? ms.LiveLeadLineSum / ms.LiveLeadDefN : 0;
+            double trB = ms.LiveTrailAttN > 0 ? ms.LiveTrailBoxSum / ms.LiveTrailAttN : 0;
+            double ldB = ms.LiveLeadAttN > 0 ? ms.LiveLeadBoxSum / ms.LiveLeadAttN : 0;
+            double lePpda = ms.LevelEarlyDefActs > 0 ? (double)ms.LevelEarlyOppPasses / ms.LevelEarlyDefActs : 0;
+            double llPpda = ms.LevelLateDefActs > 0 ? (double)ms.LevelLateOppPasses / ms.LevelLateDefActs : 0;
+            sb.Append($"{{\"label\":{Esc(ms.Label)},\"seeds\":{ms.Seeds},\"true_90min\":true,\"shots_mean\":{F(ms.ShotsMean)},\"xg_mean\":{F(ms.XgMean)},\"pass_completion_pct_mean\":{F(ms.PassCompMean)},\"ppda_mean\":{F(ms.PpdaMean)},\"offsides_mean\":{F(ms.OffsidesMean)},\"offsides_std\":{F(ms.OffsidesStd)},\"offsides_min\":{F(ms.OffsidesMin)},\"offsides_max\":{F(ms.OffsidesMax)},\"offsides_per_seed\":[{F(ms.OffsidesPerSeed[0])},{F(ms.OffsidesPerSeed[1])},{F(ms.OffsidesPerSeed[2])},{F(ms.OffsidesPerSeed[3])},{F(ms.OffsidesPerSeed[4])}],\"shots_per_seed\":[{F(ms.ShotsPerSeed[0])},{F(ms.ShotsPerSeed[1])},{F(ms.ShotsPerSeed[2])},{F(ms.ShotsPerSeed[3])},{F(ms.ShotsPerSeed[4])}],\"ppda_per_seed\":[{F(ms.PpdaPerSeed[0])},{F(ms.PpdaPerSeed[1])},{F(ms.PpdaPerSeed[2])},{F(ms.PpdaPerSeed[3])},{F(ms.PpdaPerSeed[4])}],\"fouls_mean\":{F(ms.FoulsMean)},\"yellow_cards_mean\":{F(ms.YellowsMean)},\"red_cards_mean\":{F(ms.RedCardsMean)},\"gk_sweeps_attempted\":{ms.GkSweepsAttempted},\"gk_sweeps_won\":{ms.GkSweepsWon},\"live_trailing_line_m\":{F(trL)},\"live_leading_line_m\":{F(ldL)},\"live_trailing_box_att\":{F(trB)},\"live_leading_box_att\":{F(ldB)},\"live_trailing_def_n\":{ms.LiveTrailDefN},\"live_leading_def_n\":{ms.LiveLeadDefN},\"level_0_30_ppda\":{F(lePpda)},\"level_60_90_ppda\":{F(llPpda)}}}");
         }
         sb.Append("],\n");
         sb.Append("  \"matches\":[\n");

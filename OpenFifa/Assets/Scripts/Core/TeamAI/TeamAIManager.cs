@@ -118,24 +118,31 @@ namespace OpenFifa.Core
                     if (world.Players[id].Stamina < minOutfieldStam) minOutfieldStam = world.Players[id].Stamina;
             }
 
+            // Organic PL substitution window: 54'-88' (0.60..0.97), allowing earlier crisis sub ONLY if an outfielder
+            // drops below 0.35 stamina (eliminates artificial 45'-50' halftime pileups!).
+            if (prog < 0.60f && minOutfieldStam >= 0.35f) return false;
+
             // Dynamic spacing between subs driven by player fatigue & score state (never a shared fixed timer).
             float fatigueUrgency = TeamAIMath.Clamp01((0.54f - minOutfieldStam) / 0.22f);
             float baseGap = goalDiff < 0 ? 0.060f : (goalDiff > 0 ? 0.095f : 0.082f);
             float minGap = TeamAIMath.Lerp(baseGap, 0.042f, fatigueUrgency) + (team == 1 ? 0.013f : 0f);
+            if (subsUsed < 3 && prog >= 0.72f && minGap > 0.055f) minGap = 0.055f;
             if (_lastSubProgress >= 0f && prog - _lastSubProgress < minGap) return false;
 
             // Natural 3-5 sub variance by game state and fatigue: comfortable/leading/low-tempo sides stop at 3-4,
             // while trailing or high-intensity pressing sides use 4-5.
-            if (subsUsed >= 3 && goalDiff >= 1 && minOutfieldStam > 0.42f) return false;
-            if (subsUsed >= 3 && goalDiff == 0 && minOutfieldStam > 0.50f && prog < 0.88f) return false;
-            if (subsUsed >= 4 && goalDiff >= 0 && minOutfieldStam > 0.40f && prog < 0.92f) return false;
+            if (subsUsed >= 3 && goalDiff >= 1 && minOutfieldStam > 0.40f) return false;
+            if (subsUsed >= 3 && goalDiff == 0 && minOutfieldStam > 0.48f && prog < 0.88f) return false;
+            if (subsUsed >= 4 && goalDiff >= 0 && minOutfieldStam > 0.38f && prog < 0.92f) return false;
 
             // Genuine per-player fatigue threshold: early subs (< 68') ONLY fire when a player genuinely drops below
-            // 0.48 stamina (preventing both teams subbing simultaneously at 50'-52' with 0.56+ stamina left!).
-            float stamTrigger = prog < 0.72f ? (goalDiff < 0 ? 0.51f : 0.47f)
-                : (prog < 0.83f ? (goalDiff < 0 ? 0.59f : 0.55f) : 0.64f);
+            // 0.46 stamina (or crisis < 0.35 before 54').
+            float stamTrigger = prog < 0.72f ? (goalDiff < 0 ? 0.49f : 0.45f)
+                : (prog < 0.83f ? (goalDiff < 0 ? 0.58f : 0.54f) : 0.64f);
 
-            // 1. Pick the most genuinely fatigued outfielder relative to role workrate demand, with mild score-state bias.
+            // 1. Pick the most genuinely fatigued outfielder relative to role workrate demand, with unconditional
+            // priority for anyone below 0.34 stamina (never leave an exhausted CB/FB/ST on the pitch!) and late
+            // tactical score-driven selection (chasing -> pull tired DM/FB for attacker; protecting -> pull tired W/ST for defender).
             float bestScore = -999f;
             int bestSimId = -1;
             for (int s = 1; s < MatchSetup.PlayersPerTeam; s++)
@@ -145,15 +152,19 @@ namespace OpenFifa.Core
                 ref readonly var p = ref world.Players[id];
                 if (!p.Active || p.Role == TeamAIRole.GK || (humanMask & (1L << id)) != 0) continue;
 
-                float roleDemand = (p.Role == TeamAIRole.W || p.Role == TeamAIRole.CM || p.Role == TeamAIRole.AM) ? 1.08f
-                    : (p.Role == TeamAIRole.FB || p.Role == TeamAIRole.DM ? 1.04f : (p.Role == TeamAIRole.ST ? 1.02f : 0.92f));
+                float roleDemand = (p.Role == TeamAIRole.W || p.Role == TeamAIRole.CM || p.Role == TeamAIRole.AM) ? 1.06f
+                    : (p.Role == TeamAIRole.FB || p.Role == TeamAIRole.DM ? 1.04f : (p.Role == TeamAIRole.ST ? 1.02f : 0.96f));
                 float fatigue = (1f - p.Stamina) * roleDemand;
+                float crisisBonus = p.Stamina < 0.34f ? 0.60f : 0f;
                 float stateBias = 0f;
-                if (goalDiff < 0 && (p.Role == TeamAIRole.ST || p.Role == TeamAIRole.W || p.Role == TeamAIRole.AM)) stateBias = 0.035f;
-                else if (goalDiff > 0 && (p.Role == TeamAIRole.DM || p.Role == TeamAIRole.CM || p.Role == TeamAIRole.FB)) stateBias = 0.035f;
+                if (goalDiff < 0 && prog >= 0.75f && (p.Role == TeamAIRole.DM || p.Role == TeamAIRole.FB || p.Role == TeamAIRole.CM))
+                    stateBias = 0.08f; // chase the game: sacrifice a tired defensive/holding player for attacking thrust
+                else if (goalDiff > 0 && prog >= 0.78f && (p.Role == TeamAIRole.W || p.Role == TeamAIRole.AM || p.Role == TeamAIRole.ST))
+                    stateBias = 0.08f; // lock down a lead: sacrifice a tired attacker for defensive legs
 
-                float score = fatigue * 1.40f + stateBias;
-                bool eligible = p.Stamina < stamTrigger || (prog >= 0.76f && subsUsed < 3 && p.Stamina < 0.74f);
+                float score = fatigue * 1.40f + crisisBonus + stateBias;
+                bool eligible = p.Stamina < stamTrigger || p.Stamina < 0.35f ||
+                                (prog >= 0.64f && subsUsed < 3 && p.Stamina < 0.88f);
                 if (eligible && score > bestScore)
                 {
                     bestScore = score;
@@ -163,8 +174,15 @@ namespace OpenFifa.Core
             }
             if (outSlot < 0 || bestSimId < 0) return false;
 
-            // 2. Match to best available outfield bench player by specific role-position profile (CB vs FB vs DM vs CM vs W vs ST).
+            // 2. Match to best available outfield bench player: like-for-like by default, or genuine tactical
+            // attack/defence shift late when chasing/protecting a scoreline!
             var outRole = world.Players[bestSimId].Role;
+            var targetRole = outRole;
+            if (goalDiff < 0 && prog >= 0.75f && (outRole == TeamAIRole.DM || outRole == TeamAIRole.FB || outRole == TeamAIRole.CM))
+                targetRole = outRole == TeamAIRole.FB ? TeamAIRole.W : TeamAIRole.ST;
+            else if (goalDiff > 0 && prog >= 0.78f && (outRole == TeamAIRole.W || outRole == TeamAIRole.AM || outRole == TeamAIRole.ST))
+                targetRole = outRole == TeamAIRole.ST ? TeamAIRole.DM : TeamAIRole.CB;
+
             float bestBenchScore = -999f;
             for (int b = 0; b < bench.Length; b++)
             {
@@ -172,7 +190,7 @@ namespace OpenFifa.Core
                 if (bench[b].IsGoalkeeper) continue;
                 var a = bench[b];
                 float fit;
-                switch (outRole)
+                switch (targetRole)
                 {
                     case TeamAIRole.ST:
                         fit = 1.4f * a.Finishing + a.Pace + 0.8f * a.Strength + (goalDiff < 0 ? 15f : 0f);

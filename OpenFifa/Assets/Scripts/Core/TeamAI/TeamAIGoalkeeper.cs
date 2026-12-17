@@ -68,15 +68,15 @@ namespace OpenFifa.Core
 
             // Continuous sweeper depth driven jointly by line height & ball depth (zero low-scale plateau:
             // even deep-style keepers smoothly rise to 10-14 m when their line pushes to 40-50 m, r >= 0.88).
-            float sweepScale = TeamAIMath.Clamp(lineScale, 0.72f, 1.35f);
-            float rawSweep = Math.Max(0f, lineDist - 6.0f) * (0.45f * sweepScale);
-            float knee = Math.Max(15.5f, 0.36f * lineDist);
-            float headroom = 11.5f;
+            float sweepScale = TeamAIMath.Clamp(lineScale, 0.72f, 1.32f);
+            float rawSweep = Math.Max(0f, lineDist - 6.0f) * (0.43f * sweepScale);
+            float knee = Math.Max(14.5f, 0.34f * lineDist);
+            float headroom = 10.5f;
             float idealSweep = rawSweep <= knee ? Math.Max(2.2f, rawSweep) : knee + (rawSweep - knee) / (1f + (rawSweep - knee) / headroom);
-            // Never step ahead of or within 6 m of our own defensive line (eliminates GK-ahead-of-line outliers!)
+            // Never step ahead of or within 7.5 m of our own defensive line (eliminates GK-ahead-of-line outliers!)
             // and never step so high that a direct lob from the ball beats the keeper easily.
-            float lineSafe = Math.Max(2.2f, rawLineDist - 6.0f);
-            float lobSafe = Math.Max(2.5f, ballDist * 0.44f);
+            float lineSafe = Math.Max(2.2f, rawLineDist - 7.5f);
+            float lobSafe = Math.Max(2.5f, ballDist * 0.42f);
             float sweepDepth = Math.Min(Math.Min(idealSweep, lobSafe), lineSafe);
 
             // Smooth C1 Hermite blend weighted toward defensive line height once ball leaves shooting range (> 0.24 depth).
@@ -191,7 +191,7 @@ namespace OpenFifa.Core
             if (ball.OwnerId < 0 && !teamHasPossession)
             {
                 float curBallDepth = TeamAIMath.Depth(flatBall.Z, sign, pitch);
-                bool highLineKeeper = lineScale >= 1.0f;
+                bool highLineKeeper = lineScale >= 0.92f;
                 float maxSweepDepth = TeamAIMath.Clamp(backLineDepth + (highLineKeeper ? 0.05f : 0.01f), 0.22f, 0.48f);
                 float maxSweepDist = Math.Min(highLineKeeper ? 38f : 26f, TeamAIMath.Clamp(backLineDepth * pitch.Length + (highLineKeeper ? 4.5f : 1.5f), 20f, 38f));
                 if (sweepLatched)
@@ -216,7 +216,7 @@ namespace OpenFifa.Core
                         float tp = TeamAIMath.TimeToIntercept(world.Players[i], latchPt, 0.08f);
                         if (tp < bestOpp) bestOpp = tp;
                     }
-                    if (bestOpp < gkEta + 0.08f || curBallDepth > maxSweepDepth + 0.05f || TeamAIMath.FlatDistance(latchPt, ownGoal) > maxSweepDist + 3f)
+                    if (bestOpp < gkEta + 0.14f || curBallDepth > maxSweepDepth + 0.05f || TeamAIMath.FlatDistance(latchPt, ownGoal) > maxSweepDist + 3f)
                     {
                         sweepLatched = false;
                     }
@@ -233,8 +233,8 @@ namespace OpenFifa.Core
                 {
                     float gkT = 999f;
                     SimVec3 bestPoint = flatBall;
-                    // Realistic GK turn + acceleration lag (0.36-0.42 s) prevents rushing into lost 50/50 races (>= 80% win rate!).
-                    float gkReact = highLineKeeper ? 0.36f : 0.42f;
+                    // Realistic GK turn + acceleration lag (0.38-0.44 s) prevents rushing into lost 50/50 races (>= 82% win rate!).
+                    float gkReact = highLineKeeper ? 0.38f : 0.44f;
                     for (int k = 1; k <= 16; k++)
                     {
                         float t = k * 0.14f;
@@ -255,8 +255,8 @@ namespace OpenFifa.Core
                             if (world.Players[i].Team != gk.Team) { if (tp < bestOpp) bestOpp = tp; }
                             else { if (tp < bestMate) bestMate = tp; }
                         }
-                        float oppMargin = highLineKeeper ? 0.42f : 0.50f;
-                        float mateMargin = highLineKeeper ? 0.25f : 0.32f;
+                        float oppMargin = highLineKeeper ? 0.48f : 0.54f;
+                        float mateMargin = highLineKeeper ? 0.28f : 0.34f;
                         if (gkT + oppMargin < bestOpp && gkT + mateMargin < bestMate)
                         {
                             sweepLatched = true;

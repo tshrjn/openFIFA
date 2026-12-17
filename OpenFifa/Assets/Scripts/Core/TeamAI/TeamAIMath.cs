@@ -15,17 +15,17 @@ namespace OpenFifa.Core
         public static float Abs(float v) => v < 0f ? -v : v;
         public static float Sqrt(float v) => (float)Math.Sqrt(v);
 
-        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Exp (unified with <see cref="SimMath.ExpDet"/>, &lt;1 ULP of float32).</summary>
-        public static float ExpDet(float x) => SimMath.ExpDet(x);
+        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Exp (unified with <see cref="SimMath.ExpDeterministic"/>).</summary>
+        public static float ExpDet(float x) => SimMath.ExpDeterministic(x);
 
-        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Sin (unified with <see cref="SimMath.SinDet"/>, &lt;1 ULP of float32).</summary>
-        public static float SinDet(float x) => SimMath.SinDet(x);
+        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Sin (unified with <see cref="SimMath.SinDeterministic"/>).</summary>
+        public static float SinDet(float x) => SimMath.SinDeterministic(x);
 
-        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Cos (unified with <see cref="SimMath.CosDet"/>, &lt;1 ULP of float32).</summary>
-        public static float CosDet(float x) => SimMath.CosDet(x);
+        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Cos (unified with <see cref="SimMath.CosDeterministic"/>).</summary>
+        public static float CosDet(float x) => SimMath.CosDeterministic(x);
 
-        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Atan2 (unified with <see cref="SimMath.Atan2Det"/>, &lt;1 ULP of float32).</summary>
-        public static float Atan2Det(float y, float x) => SimMath.Atan2Det(y, x);
+        /// <summary>Cross-platform bit-exact IEEE-754 polynomial Atan2 (unified with <see cref="SimMath.Atan2Deterministic"/>).</summary>
+        public static float Atan2Det(float y, float x) => SimMath.Atan2Deterministic(y, x);
 
         /// <summary>Cross-platform bit-exact t^1.25 using only IEEE-754 Sqrt.</summary>
         public static float Pow125Det(float t) => t <= 0f ? 0f : t * Sqrt(Sqrt(t));
