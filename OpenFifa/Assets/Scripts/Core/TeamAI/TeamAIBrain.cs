@@ -961,7 +961,7 @@ namespace OpenFifa.Core
                         float slotLatSt = TeamAIFormations.GetSlot(Effective.Formation, p.FormationSlot).Lateral;
                         bool isTwinSt = p.Role == TeamAIRole.ST && TeamAIMath.Abs(slotLatSt) > 0.05f;
                         bool isLoneSt = p.Role == TeamAIRole.ST && TeamAIMath.Abs(slotLatSt) <= 0.05f;
-                        float roleShoulderBias = isLoneSt ? 0.0085f : (isTwinSt ? ((slotLatSt * sign * world.Ball.Position.X >= 0f) ? -0.0022f : -0.0066f) : 0f);
+                        float roleShoulderBias = isLoneSt ? 0.0085f : (isTwinSt ? ((slotLatSt * sign * world.Ball.Position.X >= 0f) ? -0.0032f : -0.0075f) : 0f);
                         _runLineBias[i] = Rng.NextSigned() * 0.0092f * (1.25f - 0.55f * p.Reactions) + roleShoulderBias;
                     }
                     else if (GapRuns && !_userLine[i] && world.Time - _gapEvalAt[i] >= GapRefresh)

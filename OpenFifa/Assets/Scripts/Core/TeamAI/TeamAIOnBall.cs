@@ -917,7 +917,7 @@ namespace OpenFifa.Core
                 score *= 1f - (isShortBroadcast ? 0.30f : 0.14f) * ChanceQuality * (1f - xg / 0.24f);
             // Direct low-block / counter sides stay selective uniformly across distances (never selectively banning mid-range!).
             if (!isShortBroadcast && Directness > 0.65f && dist > 4.5f)
-                score *= Directness > 0.74f ? 0.36f : 0.72f;
+                score *= Directness > 0.74f ? 0.44f : 0.72f;
             // WingPlay box finishes inside 17 m get clean priority over recycling another cross.
             if (WingBias > 0.30f && dist < 18.0f && block < 0.55f) score += (isShortBroadcast ? 0.24f : 0.08f) * WingBias;
             // Defensive / lead-protecting sides refrain from speculative efforts that sacrifice shape.

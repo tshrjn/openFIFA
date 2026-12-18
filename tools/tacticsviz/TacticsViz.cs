@@ -927,6 +927,27 @@ public static class TacticsViz
                                             tt.FbCompletedOverlaps++;
                                             lastOverlapCountTick[t] = tick;
                                         }
+                                        // Capture live Back-4 attacking-third Overlap + Weak-FB Tuck snapshot at 4 Hz
+                                        // (matching FbCompletedOverlaps cadence so genuine overlaps are never missed at 1 Hz!).
+                                        if (collectSnapshots && rep.OverlapSnapshot == null && tick > 1800 &&
+                                            TeamAIFormations.CentreBacks(session.Director.Brains[t].Tactics.Formation) < 3)
+                                        {
+                                            float bOptaX4 = st.Ball.Position.Z * signT + pitch.HalfLength;
+                                            float bSide4 = st.Ball.Position.X >= 0f ? 1f : -1f;
+                                            bool weakTuck4 = false;
+                                            for (int ws = 1; ws < 11; ws++)
+                                            {
+                                                int wpid = f0 + ws;
+                                                if (wpid != id && session.AI.RoleOfPlayer[wpid] == TeamAIRole.FB &&
+                                                    st.Players[wpid].Position.X * bSide4 < 0f && Math.Abs(st.Players[wpid].Position.X) < 19.5f)
+                                                { weakTuck4 = true; break; }
+                                            }
+                                            if (bOptaX4 >= 60f && weakTuck4 &&
+                                                SimMath.FlatDistance(st.Players[id].Position, st.Players[st.Owner].Position) < 22f)
+                                            {
+                                                rep.OverlapSnapshot = CaptureSnapshot(session, t, t == 0 ? homeLabel : awayLabel, pitch, "Overlap + Weak-FB Tuck");
+                                            }
+                                        }
                                     }
                                 }
                             }
