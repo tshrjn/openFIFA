@@ -725,12 +725,13 @@ namespace OpenFifa.Core
             if ((recRole == TeamAIRole.AM || recRole == TeamAIRole.CM) && TeamAIMath.Abs(target.X) < 19.5f &&
                 ownerDepth < 0.74f && progression > 0.02f && !lofted && control > 0.44f && risk < 0.42f)
                 score += (recRole == TeamAIRole.AM && targetDepth > 0.48f ? 0.58f : 0.36f) * centralHubScale;
-            // Reward incisive vertical through-balls onto shoulder-riding attackers (especially AM/CM -> lone ST in behind!).
+            // Reward incisive vertical through-balls onto shoulder-riding attackers (especially AM/CM/W -> lone ST in behind!).
             if (action == TeamAIAction.ThroughPass && (recRole == TeamAIRole.ST || recRole == TeamAIRole.W) &&
-                targetDepth > 0.58f && progression > 0.08f && control > 0.26f && risk < 0.62f && _calledReceiver < 0)
+                targetDepth > 0.56f && progression > 0.07f && control > 0.24f && risk < 0.64f && _calledReceiver < 0)
             {
-                bool creatorToSt = recRole == TeamAIRole.ST && (owner.Role == TeamAIRole.AM || owner.Role == TeamAIRole.CM);
-                score += creatorToSt ? 0.52f : 0.30f;
+                bool stBursting = recRole == TeamAIRole.ST && recPlayer.Velocity.Z * sign > 2.2f;
+                bool creatorToSt = recRole == TeamAIRole.ST && (owner.Role == TeamAIRole.AM || owner.Role == TeamAIRole.CM || owner.Role == TeamAIRole.W);
+                score += creatorToSt ? (stBursting ? 0.66f : 0.54f) : (stBursting ? 0.44f : 0.32f);
             }
             // Route build-up and midfield progression through CBs/CMs/wide outlets instead of spamming passes into ST feet
             // (keeps Bus/4-4-2 ST feet-reception share realistic while rewarding FinalThird box service into ST!).
@@ -772,10 +773,10 @@ namespace OpenFifa.Core
                 else if (TeamAIMath.Abs(target.X) > 15.8f && action != TeamAIAction.Cross && recIndex != _overlapRunnerIndex && recIndex != _calledReceiver && !highPressedInBuildup)
                     score -= 0.46f * centralStrength;
             }
-            // Build-up switch of play: reward crisp cross-field switches in own half when weak-side CB/FB has space (>= 0.48 control).
+            // Build-up switch of play: reward crisp cross-field switches in own half when weak-side CB/FB has space (>= 0.45 control).
             float latSpan = TeamAIMath.Abs(target.X - from.X);
-            if (ownerDepth < 0.48f && latSpan > 18f && control >= 0.48f && risk < 0.40f)
-                score += 0.56f;
+            if (ownerDepth < 0.48f && latSpan > 18f && control >= 0.45f && risk < 0.42f)
+                score += 0.72f;
             if (action != TeamAIAction.Cross && latSpan > 24f && !highPressedInBuildup && control < 0.68f && WingBias < 0.5f && ownerDepth >= 0.48f)
                 score -= 0.14f;
 
@@ -868,10 +869,11 @@ namespace OpenFifa.Core
             float shortU = isShortBroadcast ? (1f - world.MatchLengthScale) : 0f;
             if (dist > 28.5f) return;
             float xg = ExpectedGoals(from, sign, pitch);
-            if (xg < 0.045f && dist > 21.5f) return;
+            if (xg < 0.042f && dist > 21.5f) return;
 
             // Blockers in the shooting cone, and the keeper's position to pick the aim side.
             float block = 0f;
+            int bodiesInCone = 0;
             float gkX = goal.X;
             var players = world.Players;
             for (int i = 0; i < world.PlayerCount; i++)
@@ -879,13 +881,18 @@ namespace OpenFifa.Core
                 if (!players[i].Active || players[i].Team == owner.Team) continue;
                 if (players[i].Role == TeamAIRole.GK) { gkX = players[i].Position.X; continue; }
                 float s = TeamAIMath.SegmentParam(from, goal, players[i].Position);
-                if (s <= 0.02f || s >= 0.98f) continue;
+                if (s <= 0.015f || s >= 0.98f) continue;
                 float lateral = TeamAIMath.DistanceToLine(from, goal, players[i].Position);
-                float coneHalf = 0.72f + s * pitch.GoalWidth * 0.52f;
-                // A defender near the shooter covers the whole cone; packed low-block bodies strongly deter shots.
-                if (lateral < coneHalf) block += (0.44f * (1f - lateral / coneHalf) + 0.10f) * (s < 0.35f ? 1f : 0.82f);
+                float coneHalf = 0.78f + s * pitch.GoalWidth * 0.54f;
+                // A defender near the shooter covers the whole cone; multiple packed low-block bodies strongly deter shots.
+                if (lateral < coneHalf)
+                {
+                    bodiesInCone++;
+                    block += (0.46f * (1f - lateral / coneHalf) + 0.11f) * (s < 0.35f ? 1f : 0.85f);
+                }
             }
-            if (block > 0.94f) block = 0.94f;
+            if (bodiesInCone >= 2) block += 0.14f * (bodiesInCone - 1);
+            if (block > 0.96f) block = 0.96f;
             // Unified full-90 vs short-broadcast calibration (scaled ONLY by MatchLengthScale; zero !IsBroadcastTempo split!).
             float shotDelay = isShortBroadcast ? ShotLaunchDelay : 0.18f;
             float atFoot = BlockRisk(world, owner.Team, from, TeamAIMath.FlatDirection(from, goal), shotDelay);
@@ -894,21 +901,23 @@ namespace OpenFifa.Core
 
             float composure = ShotComposure(diff.Theta);
             float xgUtil = SimMath.PowDeterministic(Math.Max(1e-5f, xg), 0.72f);
-            float realScale = isShortBroadcast ? RealLengthShotScale : 0.086f;
+            float realScale = isShortBroadcast ? RealLengthShotScale : 0.076f;
             float lengthShotScale = TeamAIMath.Lerp(realScale, 1.00f, shortU);
             float boxFinishBoost = (dist <= 20.5f && xg >= 0.070f) ? TeamAIMath.Lerp(1.00f, ShortHalfBoxShotBoost, shortU) : TeamAIMath.Lerp(1.00f, ShortHalfShotBoost, shortU);
-            float midRangeBoost = (dist >= 14f && dist <= 25f) ? TeamAIMath.Lerp(isShortBroadcast ? MidRangeShotScale : 1.46f, 1.14f, shortU) : 1.00f;
+            float midRangeBoost = (dist >= 14.5f && dist <= 22.5f) ? TeamAIMath.Lerp(isShortBroadcast ? MidRangeShotScale : 1.68f, 1.14f, shortU) : 1.00f;
             float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
-            // Clear-cut open 1v1 chance inside the box: pull the trigger; attenuate contested close-range efforts.
-            if (dist <= 15.5f && xg >= 0.25f && block < 0.15f) score += 0.30f;
-            if (!isShortBroadcast && dist <= 14.5f && block >= 0.18f) score *= 0.68f;
-            // Patient possession sides take clean box openings while passing up tight low-xG efforts outside 19.5m.
-            if (ChanceQuality > 0.15f && dist <= 21.0f && block < 0.48f && LeadProtection <= 0f)
-                score += (isShortBroadcast ? 0.20f : 0.04f) * ChanceQuality;
-            if (ChanceQuality > 0f && dist > 19.5f && xg < 0.24f) score *= 1f - 0.30f * ChanceQuality * (1f - xg / 0.24f);
-            // Direct low-block / counter sides stay selective so Bus/Counter sit strictly below HP/Possession on shots & xG.
-            if (!isShortBroadcast && Directness > 0.65f && dist > 8.5f)
-                score *= Directness > 0.74f ? 0.36f : 0.64f;
+            // Clear-cut open 1v1 chance inside the box: pull the trigger; strongly attenuate contested close-range efforts
+            // so packed defenses push attackers into realistic PL 16-25 m edge shots (0.10-0.16 xG/shot, 1.0-2.4 xG/90).
+            if (dist <= 15.5f && xg >= 0.25f && block < 0.12f) score += (isShortBroadcast || block < 0.06f) ? 0.34f : 0.22f;
+            if (!isShortBroadcast && dist <= 15.5f && block >= 0.15f) score *= TeamAIMath.Clamp(1.0f - 0.88f * block, 0.28f, 0.86f);
+            // Patient possession sides take clean openings and value low-xG long shots slightly less than direct sides.
+            if (ChanceQuality > 0.15f && dist <= 24.0f && block < 0.48f && LeadProtection <= 0f)
+                score += (isShortBroadcast ? 0.20f : 0.03f) * ChanceQuality;
+            if (ChanceQuality > 0f && dist > 19.5f && xg < 0.24f)
+                score *= 1f - (isShortBroadcast ? 0.30f : 0.14f) * ChanceQuality * (1f - xg / 0.24f);
+            // Direct low-block / counter sides stay selective uniformly across distances (never selectively banning mid-range!).
+            if (!isShortBroadcast && Directness > 0.65f && dist > 4.5f)
+                score *= Directness > 0.74f ? 0.56f : 0.74f;
             // WingPlay box finishes inside 17 m get clean priority over recycling another cross.
             if (WingBias > 0.30f && dist < 18.0f && block < 0.55f) score += (isShortBroadcast ? 0.24f : 0.08f) * WingBias;
             // Defensive / lead-protecting sides refrain from speculative efforts that sacrifice shape.
@@ -1146,13 +1155,18 @@ namespace OpenFifa.Core
             if (!shot && !ctx.SetPiece && !isShortBroadcast && cmd.TargetPlayerId >= 0)
             {
                 bool riskyType = opt.Action == TeamAIAction.LobPass || opt.Action == TeamAIAction.ThroughPass || opt.Action == TeamAIAction.Cross;
-                // Pressing pressure drives pass mishits anywhere; unpressured exits from own half stay composed.
-                float missThresh = pressFac > 0.25f ? 0.100f
-                    : (riskyType ? 0.130f : (kickDist > 22f ? 0.140f : 0.155f));
-                if (Math.Abs(aimErr) > missThresh)
+                // Pressing pressure drives pass mishits anywhere (including high-pressed build-up & counter-press traps);
+                // deep low-block own-third clearances stay composed so ParkTheBus clears its own box cleanly.
+                float missThresh = pressFac > 0.35f ? 0.088f
+                    : (pressFac > 0.25f ? 0.098f
+                    : (riskyType ? 0.128f : (kickDist > 20f ? 0.135f : 0.148f)));
+                int ownerSign = world.AttackSign(owner.Team);
+                float passOwnerDepth = TeamAIMath.Depth(ballPos.Z, ownerSign, world.Pitch);
+                bool deepBoxExit = opt.Intent == TeamAIIntent.Clear || (passOwnerDepth < 0.24f && opt.Action == TeamAIAction.LobPass);
+                if (!deepBoxExit && Math.Abs(aimErr) > missThresh)
                 {
                     cmd.TargetPlayerId = -1;
-                    dir = TeamAIMath.RotateFlat(dir, Math.Sign(aimErr) * 0.085f);
+                    dir = TeamAIMath.RotateFlat(dir, Math.Sign(aimErr) * 0.090f);
                 }
             }
             float power = opt.Power * (1f + rng.NextGaussian() * powerSd);

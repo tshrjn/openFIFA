@@ -281,7 +281,7 @@ namespace OpenFifa.Core
                     t.FlankBias = 0.15f;
                     break;
                 case TeamAIStyle.WingPlay:
-                    t.Set(width: 0.98f, depth: 0.58f, press: 0.40f, direct: 0.56f, runs: 0.86f, counter: 0.56f);
+                    t.Set(width: 0.98f, depth: 0.54f, press: 0.32f, direct: 0.56f, runs: 0.86f, counter: 0.56f);
                     t.FlankBias = 0.45f;
                     break;
                 case TeamAIStyle.ParkTheBus:

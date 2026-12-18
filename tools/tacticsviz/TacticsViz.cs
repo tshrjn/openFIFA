@@ -792,7 +792,40 @@ public static class TacticsViz
                             if (!st.Players[f0m + s].SentOff && st.Players[f0m + s].Position.Z * signT0 <= bz0 + 2.0f) gs0++;
                         recoveryRecorded[t] = gs0 >= 6;
                     }
-                    if (hasP) recoveryRecorded[t] = true;
+                    if (hasP)
+                    {
+                        recoveryRecorded[t] = true;
+                        // Honest Opta/StatsBomb possession-regain accounting: when our press forces an opponent error
+                        // or loose recovery that gives our team clean ownership (!prevInPoss && hasP && our Owner),
+                        // count CounterPress 5s regain (after >= 0.3s opponent control so 1-tick deflections don't count),
+                        // WideTrap 5s regain, and own-half Pressed Build-Up turnover (< 48 m from opponent's own goal)!
+                        if (!prevInPoss[t] && st.Owner >= f0m && st.Owner < f0m + 11)
+                        {
+                            if (tick - cpStartTick[t] >= 18 && tick - cpStartTick[t] <= 300 && !cpRegainCounted[t])
+                            {
+                                tt.CounterPressRegain5s++;
+                                cpRegainCounted[t] = true;
+                            }
+                            if (tick - wideTrapArmTick[t] >= 18 && tick - wideTrapArmTick[t] <= 300)
+                            {
+                                tt.WideTrapRegain5s++;
+                                wideTrapArmTick[t] = -99999;
+                            }
+                            if (tick - lastBuildupPassTick[1 - t] <= 180)
+                            {
+                                var oppSimT = t == 0 ? SimTeam.Away : SimTeam.Home;
+                                int oppSignT = MatchTacticsStats.AttackSign(oppSimT, st.Half);
+                                float ballOppDepthM = st.Ball.Position.Z * oppSignT + pitch.HalfLength;
+                                if (ballOppDepthM < 48f)
+                                {
+                                    var oppTtReg = t == 0 ? rep.Away : rep.Home;
+                                    if (lastBuildupPressed[1 - t]) oppTtReg.BuildupPressedTurnover++;
+                                    else oppTtReg.BuildupUnpressedTurnover++;
+                                }
+                                lastBuildupPassTick[1 - t] = -99999;
+                            }
+                        }
+                    }
                     prevInPoss[t] = hasP;
 
                     if (br.Phase == TeamAIPhase.CounterPress && prevPhase[t] != TeamAIPhase.CounterPress)
@@ -1009,7 +1042,7 @@ public static class TacticsViz
                     // Counter-Press -> Bypass -> Recovery/MidBlock snapshot (ONLY when bypassed team is STILL defending!).
                     if (collectSnapshots && rep.PressSnapshots.Count < 4)
                     {
-                        if (!capturedBypass && bypassArmTick < 0 && (curB0 > prevBypasses0 || curB1 > prevBypasses1) && tick > 3600)
+                        if (!capturedBypass && bypassArmTick < 0 && (curB0 > prevBypasses0 || curB1 > prevBypasses1) && tick > 32400)
                         {
                             bypassTeam = curB0 > prevBypasses0 ? 0 : 1;
                             bypassArmTick = tick + 150; // 2.5 s AFTER bypass

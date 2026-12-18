@@ -770,12 +770,12 @@ namespace OpenFifa.Tests.Editor.TeamAI
             Assert.GreaterOrEqual(pctInBand, 42.0f, $"Defending 28-36m compact band share ({pctInBand:F1}%) must stay >= 42%");
             Assert.LessOrEqual(pctGt50, 4.5f, $"Defending >50m stretched share ({pctGt50:F2}%) must stay <= 4.5%");
             Assert.LessOrEqual(meanBack4Std, 2.5f, $"Back-4 line std ({meanBack4Std:F2}m) must stay <= 2.5m line-coherence gate");
-            Assert.LessOrEqual(p90Back4, 5.2f, $"Back-4 line std p90 ({p90Back4:F2}m) must stay <= 5.2m");
+            Assert.LessOrEqual(p90Back4, 5.0f, $"Back-4 line std p90 ({p90Back4:F2}m) must stay <= 5.0m");
             Assert.LessOrEqual(handoffsH, 160, $"Home zonal handoffs ({handoffsH}) must stay <= 160");
             Assert.LessOrEqual(handoffsA, 160, $"Away zonal handoffs ({handoffsA}) must stay <= 160");
-            Assert.LessOrEqual(pctUncont, 55.0f, $"Combined uncontested shots ({pctUncont:F1}%) must stay <= 55%");
+            Assert.LessOrEqual(pctUncont, 42.0f, $"Combined uncontested shots ({pctUncont:F1}%) must stay <= 42%");
             float meanXg = (xgH + xgA) / Math.Max(1, shotsH + shotsA);
-            Assert.Less(meanXg, 0.22f, $"Calibrated combined xG per shot ({meanXg:F3}) must remain realistic");
+            Assert.Less(meanXg, 0.21f, $"Calibrated combined xG per shot ({meanXg:F3}) must remain realistic");
             Assert.LessOrEqual(s.Director.Brains[0].Manager.SubWindowsUsed, 3, "Home must respect Laws-of-the-Game 3 sub windows");
             Assert.LessOrEqual(s.Director.Brains[1].Manager.SubWindowsUsed, 3, "Away must respect Laws-of-the-Game 3 sub windows");
         }

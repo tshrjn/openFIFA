@@ -75,11 +75,11 @@ namespace OpenFifa.Core
             float line = TeamAIMath.Clamp(target, lo, hi);
             if (InPossession(phase))
             {
-                // Squeeze the back line up behind the ball: high-depth Possession/HighPress CBs push to 30-42 m
+                // Squeeze the back line up behind the ball: high-depth Possession/HighPress CBs push to 32-42 m
                 // once the first line is beaten (matching City/Liverpool average CB heights), while BuildUp stays >= 18 m.
-                float depthPush = 0.09f * TeamAIMath.Clamp01((tactics.Depth - 0.30f) / 0.50f);
-                float minSqueeze = phase == TeamAIPhase.FinalThird ? (0.42f + depthPush)
-                    : (phase == TeamAIPhase.Progression ? (0.32f + depthPush) : (0.15f + 0.06f * tactics.Depth));
+                float depthPush = 0.11f * TeamAIMath.Clamp01((tactics.Depth - 0.30f) / 0.50f);
+                float minSqueeze = phase == TeamAIPhase.FinalThird ? (0.45f + depthPush)
+                    : (phase == TeamAIPhase.Progression ? (0.35f + depthPush) : (0.16f + 0.06f * tactics.Depth));
                 if (phase != TeamAIPhase.BuildUp)
                 {
                     float squeezeCap = TeamAIMath.Lerp(0.42f, 0.56f, tactics.Depth);
@@ -127,7 +127,7 @@ namespace OpenFifa.Core
             float widthScale = inPossession ? (0.82f + 0.36f * tactics.Width) : (0.84f + 0.26f * tactics.Width);
             if (!inPossession && (int)tactics.Mentality < 0) widthScale *= 1f + (int)tactics.Mentality * 0.12f;
             float widthFrac = bp.Width * widthScale;
-            if (!inPossession && TeamAIFormations.CentreBacks(tactics.Formation) >= 3 && widthFrac > 0.56f) widthFrac = 0.56f;
+            if (!inPossession && TeamAIFormations.CentreBacks(tactics.Formation) >= 3 && widthFrac > 0.54f) widthFrac = 0.54f;
             float minDefWidth = (int)tactics.Mentality < 0 ? 0.56f : 0.58f;
             if (!inPossession && widthFrac < minDefWidth) widthFrac = minDefWidth;
             if (widthFrac > 0.97f) widthFrac = 0.97f;
@@ -191,8 +191,8 @@ namespace OpenFifa.Core
                         }
                         else if (isBallSide && tactics.ForwardRuns >= 0.45f)
                         {
-                            // Ball-side fullback holds a balanced attacking platform ahead of CBs so overlaps trigger
-                            // cleanly while keeping turnover recovery short enough for crisp Back-4 line sync!
+                            // Ball-side fullback holds a balanced attacking platform ahead of CBs so 4-3-3/4-2-3-1
+                            // overlaps & underlaps complete cleanly while keeping Back-4 recovery crisp (p90 <= 3.8 m)!
                             blockDepth = phase == TeamAIPhase.FinalThird ? 0.24f : 0.20f;
                         }
                         else
@@ -244,26 +244,27 @@ namespace OpenFifa.Core
                     // inside touchline WBs so CM and WB nodes NEVER overlap in pass networks or live play!).
                     if (slot.Role == TeamAIRole.CM)
                     {
-                        float hsLat = backThree ? 0.40f : TeamAIMath.Lerp(0.45f, 0.49f, wideFactor);
+                        float hsLat = backThree ? 0.44f : TeamAIMath.Lerp(0.45f, 0.49f, wideFactor);
                         if (phase == TeamAIPhase.BuildUp)
                         {
                             lateral = (lateral < 0f ? -1f : 1f) * hsLat;
+                            if (backThree) blockDepth = 0.62f;
                         }
                         else
                         {
-                            float cmMaxBall = backThree ? (phase == TeamAIPhase.FinalThird ? 0.46f : 0.42f) : 0.50f;
-                            float cmMaxFar = backThree ? (phase == TeamAIPhase.FinalThird ? 0.42f : 0.38f) : 0.46f;
+                            float cmMaxBall = backThree ? (phase == TeamAIPhase.FinalThird ? 0.66f : 0.62f) : 0.56f;
+                            float cmMaxFar = backThree ? (phase == TeamAIPhase.FinalThird ? 0.60f : 0.56f) : 0.52f;
                             if (isBallSide)
                             {
-                                blockDepth = System.Math.Min(cmMaxBall, blockDepth + 0.04f * ballSideMag);
+                                blockDepth = System.Math.Min(cmMaxBall, System.Math.Max(blockDepth + 0.06f * ballSideMag, backThree ? 0.58f : blockDepth));
                                 float bBlend = backThree ? 0.98f : (ballSideMag > 0.50f ? ballSideMag : 0.92f);
                                 lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), hsLat, bBlend);
                             }
                             else if (isFarSide)
                             {
-                                blockDepth = System.Math.Min(cmMaxFar, blockDepth - 0.03f * ballSideMag);
+                                blockDepth = System.Math.Min(cmMaxFar, System.Math.Max(blockDepth - 0.02f * ballSideMag, backThree ? 0.54f : blockDepth));
                                 float fBlend = backThree ? 0.98f : (ballSideMag > 0.50f ? ballSideMag : 0.92f);
-                                lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), backThree ? 0.38f : 0.45f, fBlend);
+                                lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), backThree ? 0.43f : 0.45f, fBlend);
                             }
                             else
                             {
@@ -336,8 +337,8 @@ namespace OpenFifa.Core
                     // so touchline traps & blocks stay tightly within 28-38 m width (3-5-2 far WB tucks inside |x| < 16 m!).
                     if (isFarSide)
                     {
-                        float tuckFactor = (backThree && slot.Role == TeamAIRole.FB) ? 0.48f
-                            : ((slot.Role == TeamAIRole.W || slot.Role == TeamAIRole.FB) ? 0.36f : 0.24f);
+                        float tuckFactor = (backThree && slot.Role == TeamAIRole.FB) ? 0.49f
+                            : ((slot.Role == TeamAIRole.W || slot.Role == TeamAIRole.FB) ? 0.38f : 0.24f);
                         lateral *= 1f - tuckFactor * ballSideMag;
                     }
                     // Keep 3-5-2 CMs cleanly inside half-spaces out of possession too (never drifting onto WBs!).
