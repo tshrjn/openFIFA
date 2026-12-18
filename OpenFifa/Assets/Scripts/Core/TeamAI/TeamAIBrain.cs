@@ -1055,9 +1055,9 @@ namespace OpenFifa.Core
                     overlappers++;
                     if (behindBall) _restBehind--;
                     float side = anchor.X > 0f ? 1f : -1f;
-                    float cbCap = Math.Min(0.78f, Math.Max(BackLineDepth, _actualBackLineDepth) + (Effective.ForwardRuns >= 0.55f ? 0.20f : 0.16f));
+                    float cbCap = Math.Min(0.80f, Math.Max(BackLineDepth, _actualBackLineDepth) + (Effective.ForwardRuns >= 0.55f ? 0.22f : 0.18f));
                     float maxOvlDepth = (int)Effective.Mentality > 0 ? Math.Min(onsideDepth, 0.84f) : Math.Min(onsideDepth, cbCap);
-                    float depth = Math.Min(Math.Max(ownerDepth + 0.12f, myDepth + 0.08f), maxOvlDepth);
+                    float depth = Math.Min(Math.Max(ownerDepth + 0.10f, myDepth + 0.08f), maxOvlDepth);
                     bool preferUnderlap;
                     if (latched)
                     {
@@ -1065,7 +1065,7 @@ namespace OpenFifa.Core
                     }
                     else
                     {
-                        bool carrierWide = TeamAIMath.Abs(owner.Position.X) > 19.5f;
+                        bool carrierWide = TeamAIMath.Abs(owner.Position.X) > 22.5f;
                         bool carrierFacingInward = owner.Facing.X * side < -0.25f;
                         bool fbInsideOrLevel = TeamAIMath.Abs(p.Position.X) <= TeamAIMath.Abs(owner.Position.X) + 0.5f;
                         preferUnderlap = carrierWide && !carrierFacingInward && fbInsideOrLevel;
@@ -1786,8 +1786,9 @@ namespace OpenFifa.Core
             bool goalSide = SimVec3.Dot(p.Position - ball, toGoal) > 0.08f;
             float ballDist = TeamAIMath.FlatDistance(p.Position, ball);
             float predDist = predBallDist;
-            float reachLimit = heavyExposed ? 2.45f : (exposed ? 1.50f : 1.25f);
-            float predLimit = heavyExposed ? 2.45f : (exposed ? 1.26f : 0.98f);
+            bool highPressDiscipline = Effective.PressingIntensity >= 0.70f && ballDepth > 0.35f;
+            float reachLimit = heavyExposed ? 2.45f : (highPressDiscipline ? (exposed ? 1.38f : 1.06f) : (exposed ? 1.50f : 1.25f));
+            float predLimit = heavyExposed ? 2.45f : (highPressDiscipline ? (exposed ? 1.15f : 0.86f) : (exposed ? 1.26f : 0.98f));
             float success = TackleWinChance(p, owner, ballDist) +
                             (exposed ? 0.1f : 0f) + (facingAway ? 0.05f : 0f);
             success += Rng.NextSigned() * Difficulty.DecisionNoise;
@@ -1800,8 +1801,8 @@ namespace OpenFifa.Core
                 : 1f;
             // Unified tackle calibration (scaled ONLY by MatchLengthScale for PR #79 short broadcast halves;
             // CreateBroadcast(2700f) and full-90 unit configs execute the EXACT same single code path!).
-            bool cleanGoalSide = inOwnBoxZone ? goalSideDot > 0.25f : goalSide;
-            bool frontCleanForSqueeze = goalSideDot > 0.38f && carrierApproachDot > 0.38f;
+            bool cleanGoalSide = inOwnBoxZone ? goalSideDot > 0.25f : (highPressDiscipline ? (goalSideDot > 0.34f && carrierApproachDot > 0.36f) : goalSide);
+            bool frontCleanForSqueeze = goalSideDot > 0.44f && carrierApproachDot > 0.48f;
             bool isShortBroadcast = world.IsBroadcastTempo && world.MatchLengthScale < 0.99f;
             bool deepOppBoxCurb = !isShortBroadcast && ballDepth > 0.74f && !heavyExposed;
             float zoneExtra = inOwnBoxZone ? 0.14f : (deepOppBoxCurb ? 0.10f : 0.02f);
