@@ -214,6 +214,8 @@ namespace OpenFifa.Core
                 w.Velocity = p.Velocity.Flat;
                 w.Facing = p.FacingDir;
                 w.MaxSpeed = PlayerKinematics.SprintSpeed(_sim.AttributesOf(id), cfg.Kinematics, p.Stamina);
+                w.Stamina = p.Stamina;
+                w.YellowCards = p.YellowCards;
                 w.Active = !p.SentOff;
                 w.HumanControlled = (humanMask & (1L << id)) != 0;
             }

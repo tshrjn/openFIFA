@@ -23,6 +23,12 @@ namespace OpenFifa.Core
         private readonly float _cellL;
         private readonly PitchSpec _pitch;
         private int _nextRow;
+        // Precomputed per-slice player kinematics for zero-alloc, struct-copy-free grid evaluation.
+        private readonly float[] _px = new float[TeamAIWorld.MaxPlayers];
+        private readonly float[] _pz = new float[TeamAIWorld.MaxPlayers];
+        private readonly float[] _invSpeedSq = new float[TeamAIWorld.MaxPlayers];
+        private readonly int[] _team = new int[TeamAIWorld.MaxPlayers];
+        private int _activeCount;
 
         /// <summary>Number of completed full-grid sweeps.</summary>
         public int Sweeps { get; private set; }
@@ -45,10 +51,11 @@ namespace OpenFifa.Core
         /// <summary>Refresh `rowCount` rows (wrapping). Returns true when a full sweep completed.</summary>
         public bool UpdateSlice(TeamAIWorld world, int rowCount)
         {
+            PrepareSlice(world);
             bool completed = false;
             for (int r = 0; r < rowCount; r++)
             {
-                UpdateRow(world, _nextRow);
+                UpdateRow(_nextRow);
                 _nextRow++;
                 if (_nextRow >= Rows)
                 {
@@ -62,17 +69,53 @@ namespace OpenFifa.Core
 
         public void RebuildAll(TeamAIWorld world)
         {
-            for (int r = 0; r < Rows; r++) UpdateRow(world, r);
+            PrepareSlice(world);
+            for (int r = 0; r < Rows; r++) UpdateRow(r);
             _nextRow = 0;
             Sweeps++;
         }
 
-        private void UpdateRow(TeamAIWorld world, int row)
+        private void PrepareSlice(TeamAIWorld world)
         {
+            var players = world.Players;
+            int n = world.PlayerCount;
+            int count = 0;
+            for (int i = 0; i < n; i++)
+            {
+                ref readonly var p = ref players[i];
+                if (!p.Active) continue;
+                _px[count] = p.Position.X + p.Velocity.X * DefaultReaction;
+                _pz[count] = p.Position.Z + p.Velocity.Z * DefaultReaction;
+                float sp = p.MaxSpeed > 0.5f ? p.MaxSpeed : 0.5f;
+                float inv = 1f / sp;
+                _invSpeedSq[count] = inv * inv;
+                _team[count] = p.Team;
+                count++;
+            }
+            _activeCount = count;
+        }
+
+        private void UpdateRow(int row)
+        {
+            float cellX = -_pitch.HalfWidth + (row + 0.5f) * _cellW;
+            float baseZ = -_pitch.HalfLength + 0.5f * _cellL;
+            int rowOff = row * Cols;
+            int count = _activeCount;
             for (int c = 0; c < Cols; c++)
             {
-                var cell = CellCentre(c, row);
-                _control[row * Cols + c] = EvaluateTeam0(world, cell, 0f, -1);
+                float cellZ = baseZ + c * _cellL;
+                float run0Sq = 998001f, run1Sq = 998001f;
+                for (int k = 0; k < count; k++)
+                {
+                    float dx = cellX - _px[k];
+                    float dz = cellZ - _pz[k];
+                    float rSq = (dx * dx + dz * dz) * _invSpeedSq[k];
+                    if (_team[k] == 0) { if (rSq < run0Sq) run0Sq = rSq; }
+                    else if (rSq < run1Sq) run1Sq = rSq;
+                }
+                float t0 = DefaultReaction + (float)Math.Sqrt(run0Sq);
+                float t1 = DefaultReaction + (float)Math.Sqrt(run1Sq);
+                _control[rowOff + c] = TeamAIMath.Sigmoid(LogisticK * (t1 - t0));
             }
         }
 
@@ -102,15 +145,23 @@ namespace OpenFifa.Core
 
         private static float EvaluateTeam0(TeamAIWorld world, SimVec3 point, float ballArrival, int excludeIndex)
         {
-            float t0 = 999f, t1 = 999f;
+            float run0Sq = 998001f, run1Sq = 998001f;
             var players = world.Players;
-            for (int i = 0; i < world.PlayerCount; i++)
+            int n = world.PlayerCount;
+            for (int i = 0; i < n; i++)
             {
-                if (!players[i].Active || i == excludeIndex) continue;
-                float t = TeamAIMath.TimeToIntercept(players[i], point, DefaultReaction);
-                if (players[i].Team == 0) { if (t < t0) t0 = t; }
-                else if (t < t1) t1 = t;
+                if (i == excludeIndex) continue;
+                ref readonly var p = ref players[i];
+                if (!p.Active) continue;
+                float dx = point.X - (p.Position.X + p.Velocity.X * DefaultReaction);
+                float dz = point.Z - (p.Position.Z + p.Velocity.Z * DefaultReaction);
+                float sp = p.MaxSpeed > 0.5f ? p.MaxSpeed : 0.5f;
+                float rSq = (dx * dx + dz * dz) / (sp * sp);
+                if (p.Team == 0) { if (rSq < run0Sq) run0Sq = rSq; }
+                else if (rSq < run1Sq) run1Sq = rSq;
             }
+            float t0 = DefaultReaction + (float)Math.Sqrt(run0Sq);
+            float t1 = DefaultReaction + (float)Math.Sqrt(run1Sq);
             // Both sides there before the ball: whoever is closer still gets first contact (a receiver with his
             // marker 1.5 m away is not a coin flip), at half strength since both can contest it.
             if (t0 < ballArrival && t1 < ballArrival) return 0.5f + 0.5f * (TeamAIMath.Sigmoid(LogisticK * (t1 - t0)) - 0.5f);

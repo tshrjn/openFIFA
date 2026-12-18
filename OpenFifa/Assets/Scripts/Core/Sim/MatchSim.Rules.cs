@@ -988,7 +988,9 @@ namespace OpenFifa.Core
                 _s.ShotLive = false;
             }
 
+            float outgoingStamina = p.Stamina;
             p.Stamina = 1.0f;
+            p.FatigueCeiling = 1.0f;
             p.ActionState = SimPlayerActionState.Free;
             p.PendingAction = IntentAction.None;
             p.PendingPower = 0f;
@@ -1012,7 +1014,7 @@ namespace OpenFifa.Core
 
             _s.HalfStoppages++;
             UpdateAddedTime();
-            Emit(MatchEventType.Substitution, id, benchIndex, simTeam, p.Position, detail: onPitchSlot);
+            Emit(MatchEventType.Substitution, id, benchIndex, simTeam, p.Position, value: outgoingStamina, detail: onPitchSlot);
             return true;
         }
 

@@ -13,24 +13,41 @@ namespace OpenFifa.Core
         public bool HasPossession { get; private set; }
 
         private const float Hysteresis = 0.03f;
+        private float _counterPressStartDepth = -1f;
+        /// <summary>Count of times an active counter-press was bypassed and aborted cleanly into Recovery/MidBlock.</summary>
+        public int CounterPressBypasses { get; private set; }
+        /// <summary>True briefly after a CounterPress bypass abort so the covering P2 stays assigned through the drop.</summary>
+        public bool RecentBypassDrop => _bypassDropTimer > 0f;
+        private float _bypassDropTimer;
 
         public void Reset(TeamAIPhase phase, bool hasPossession)
         {
             Phase = phase;
             HasPossession = hasPossession;
             TimeInPhase = 0f;
+            _counterPressStartDepth = -1f;
+            _bypassDropTimer = 0f;
         }
 
-        /// <summary>
-        /// Advance the machine.
-        /// </summary>
-        /// <param name="hasPossession">This team controls the ball (sticky possession, see TeamAIBrain).</param>
-        /// <param name="ballDepth">Ball depth 0..1 from this team's own goal.</param>
-        /// <param name="nearestToBall">Distance of this team's closest player to the ball (m).</param>
+        /// <summary>Advance the machine (default 3 nearby teammates for backward-compatible callers/tests).</summary>
         public TeamAIPhase Update(float dt, TeamAITactics tactics, bool hasPossession, float ballDepth,
-            float nearestToBall, TeamAIMatchPhase matchPhase, int restartTeam, int team)
+            float nearestToBall, TeamAIMatchPhase matchPhase, int restartTeam, int team) =>
+            Update(dt, tactics, hasPossession, ballDepth, nearestToBall, nearestToBall + 2f, 3, matchPhase, restartTeam, team);
+
+        /// <summary>Advance the machine (backward-compatible 9-arg overload).</summary>
+        public TeamAIPhase Update(float dt, TeamAITactics tactics, bool hasPossession, float ballDepth,
+            float nearestToBall, int teammatesNearBall, TeamAIMatchPhase matchPhase, int restartTeam, int team) =>
+            Update(dt, tactics, hasPossession, ballDepth, nearestToBall, nearestToBall + 2f, teammatesNearBall, matchPhase, restartTeam, team);
+
+        /// <summary>
+        /// Advance the machine with situational high-turnover counter-press gating (requires pressing style,
+        /// turnover in middle/attacking half, and tight 1st+2nd presser proximity) and press-bypass abort into MidBlock.
+        /// </summary>
+        public TeamAIPhase Update(float dt, TeamAITactics tactics, bool hasPossession, float ballDepth,
+            float nearestToBall, float secondNearestToBall, int teammatesNearBall, TeamAIMatchPhase matchPhase, int restartTeam, int team)
         {
             TimeInPhase += dt;
+            if (_bypassDropTimer > 0f) _bypassDropTimer = _bypassDropTimer > dt ? _bypassDropTimer - dt : 0f;
 
             if (matchPhase != TeamAIMatchPhase.InPlay && matchPhase != TeamAIMatchPhase.Stopped)
             {
@@ -56,31 +73,59 @@ namespace OpenFifa.Core
                 return Phase;
             }
 
-            // Out of possession.
+            // Out of possession: continuous situational counter-press on high turnovers with local numerical support,
+            // scaling height gate, proximity & duration smoothly with PressingIntensity via SmoothStep (zero hard cliffs).
             if (wasInPossession || Phase == TeamAIPhase.SetPieceAgainst || Phase == TeamAIPhase.SetPieceFor)
             {
-                bool counterPress = tactics.PressingIntensity >= 0.3f && nearestToBall < 10f && wasInPossession;
+                float pInt = TeamAIMath.Clamp01(tactics.PressingIntensity);
+                float cpRamp = TeamAIMath.SmoothStep(0.24f, 0.50f, pInt);
+                float minTurnoverDepth = TeamAIMath.Lerp(0.95f, 0.43f, cpRamp);
+                float maxFirstDist = TeamAIMath.Lerp(1.6f, 6.8f, cpRamp);
+                float maxSecondDist = TeamAIMath.Lerp(2.4f, 10.8f, cpRamp);
+                bool highTurnover = ballDepth >= minTurnoverDepth;
+                bool hasNumbers = teammatesNearBall >= 2 && nearestToBall < maxFirstDist && secondNearestToBall < maxSecondDist;
+                bool counterPress = highTurnover && hasNumbers && wasInPossession;
+                if (counterPress) _counterPressStartDepth = ballDepth;
                 Set(counterPress ? TeamAIPhase.CounterPress : TeamAIPhase.Recovery);
                 return Phase;
             }
 
             if (Phase == TeamAIPhase.CounterPress)
             {
-                float window = 1.5f + 4f * tactics.PressingIntensity;
+                // Bypass detector: if opponent breaks the first press line by > 8.5% pitch length (~8.9 m),
+                // immediately abort counter-press and drop into compact Recovery -> MidBlock.
+                bool bypassed = _counterPressStartDepth > 0f && ballDepth < _counterPressStartDepth - 0.085f;
+                if (bypassed)
+                {
+                    CounterPressBypasses++;
+                    _counterPressStartDepth = -1f;
+                    _bypassDropTimer = 5.0f;
+                    Set(TeamAIPhase.Recovery);
+                    return Phase;
+                }
+                float cpWinRamp = TeamAIMath.SmoothStep(0.24f, 0.55f, TeamAIMath.Clamp01(tactics.PressingIntensity));
+                float window = TeamAIMath.Lerp(0.8f, 4.8f, cpWinRamp);
                 if (TimeInPhase < window) return Phase;
-                // Counter-press failed: drop into recovery if the ball is in our half, otherwise settle.
+                _counterPressStartDepth = -1f;
                 Set(ballDepth < 0.5f ? TeamAIPhase.Recovery : SettledBlock(tactics, ballDepth, Phase, true));
                 return Phase;
             }
 
             if (Phase == TeamAIPhase.Recovery)
             {
-                if (TimeInPhase < 2.5f) return Phase;
+                if (TimeInPhase < 2.6f) return Phase;
                 Set(SettledBlock(tactics, ballDepth, Phase, true));
                 return Phase;
             }
 
-            Set(SettledBlock(tactics, ballDepth, Phase, false));
+            var nextSettled = SettledBlock(tactics, ballDepth, Phase, false);
+            // Require the front press unit to actually be engaged near the ball (with hysteresis while already pressing
+            // so a normal 14 m CB-to-CB build-up pass does not drop HighPress into a passive MidBlock!).
+            float p1Max = Phase == TeamAIPhase.HighPress ? 20.0f : 15.0f;
+            float p2Max = Phase == TeamAIPhase.HighPress ? 24.0f : 19.0f;
+            if (nextSettled == TeamAIPhase.HighPress && (nearestToBall > p1Max || secondNearestToBall > p2Max))
+                nextSettled = TeamAIPhase.MidBlock;
+            Set(nextSettled);
             return Phase;
         }
 
@@ -116,16 +161,17 @@ namespace OpenFifa.Core
         public static TeamAIPhase SettledBlock(TeamAITactics tactics, float ballDepth, TeamAIPhase current, bool fresh)
         {
             float h = fresh ? 0f : Hysteresis;
-            // ballDepth is from our own goal; the opponent's build-up happens at high ballDepth.
-            float pressLine = 0.68f - 0.18f * tactics.PressingIntensity; // high press starts higher for passive teams
-            float lowLine = 0.30f - 0.08f * tactics.Depth;
-            bool canPress = tactics.PressingIntensity >= 0.35f;
+            // Smooth continuous pressing line driven by PressingIntensity and Depth (zero threshold cliffs):
+            // at low pressDrive, pressLine rises past 1.0 so passive low-blocks never falsely enter HighPress.
+            float pressDrive = 0.74f * tactics.PressingIntensity + 0.26f * tactics.Depth;
+            float pressLine = TeamAIMath.Lerp(1.18f, 0.44f, pressDrive);
+            // Low-block threshold scales smoothly so Park-The-Bus & CounterAttack defend in compact LowBlock (~26 m)
+            // without pinning so deep inside their own third that they invite speculative edge-of-box shots.
+            float lowDrive = 0.65f * tactics.Depth + 0.35f * tactics.PressingIntensity;
+            float lowLine = TeamAIMath.Lerp(0.54f, 0.22f, lowDrive);
 
-            if (canPress)
-            {
-                float enter = current == TeamAIPhase.HighPress ? pressLine - h : pressLine + h;
-                if (ballDepth > enter) return TeamAIPhase.HighPress;
-            }
+            float enter = current == TeamAIPhase.HighPress ? pressLine - h : pressLine + h;
+            if (ballDepth > enter) return TeamAIPhase.HighPress;
             float lowEnter = current == TeamAIPhase.LowBlock ? lowLine + h : lowLine - h;
             if (ballDepth < lowEnter) return TeamAIPhase.LowBlock;
             return TeamAIPhase.MidBlock;

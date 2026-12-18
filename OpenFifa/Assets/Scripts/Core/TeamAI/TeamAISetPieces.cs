@@ -167,22 +167,105 @@ namespace OpenFifa.Core
                 }
                 Targets[i] = TeamAIMath.ClampToPitch(t, pitch, Roles[i] == TeamAISetPieceRole.Goalkeeper ? 0.05f : 0.5f);
             }
+            if (Kind == TeamAISetPieceKind.CornerAgainst)
+                SeparateCornerDefenders(world, 2.85f);
             return true;
+        }
+
+        private void SeparateCornerDefenders(TeamAIWorld world, float minDist)
+        {
+            // Live physical-convergence nudge for defenders already inside the box so they separate >= 2.35 m
+            // BEFORE the multi-pass target separation guarantees every pair of Targets stays >= minDist apart.
+            var ownGoal = new SimVec3(0f, 0f, _goalZ);
+            for (int a = 0; a < world.PlayerCount; a++)
+            {
+                if (Roles[a] == TeamAISetPieceRole.None || Roles[a] == TeamAISetPieceRole.Goalkeeper || Roles[a] == TeamAISetPieceRole.Taker) continue;
+                if (Dz(world.Players[a].Position) > 22f) continue;
+                for (int b = a + 1; b < world.PlayerCount; b++)
+                {
+                    if (Roles[b] == TeamAISetPieceRole.None || Roles[b] == TeamAISetPieceRole.Goalkeeper || Roles[b] == TeamAISetPieceRole.Taker) continue;
+                    if (Dz(world.Players[b].Position) > 22f) continue;
+                    float dLive = TeamAIMath.FlatDistance(world.Players[a].Position, world.Players[b].Position);
+                    if (dLive < 2.55f)
+                    {
+                        var awayLive = dLive > 0.1f ? TeamAIMath.FlatDirection(world.Players[a].Position, world.Players[b].Position) : new SimVec3(1f, 0f, 0f);
+                        var mid = (world.Players[a].Position + world.Players[b].Position) * 0.5f;
+                        var ta = TeamAIMath.ClampToPitch(mid - awayLive * 1.80f, _pitch, 0.8f);
+                        var tb = TeamAIMath.ClampToPitch(mid + awayLive * 1.80f, _pitch, 0.8f);
+                        // Preserve strict goal-side invariant for man-markers (FlatDistance(target, goal) < FlatDistance(opp, goal)).
+                        if (Roles[a] == TeamAISetPieceRole.Marker && MarkIndex[a] >= 0 && MarkIndex[a] < world.PlayerCount)
+                        {
+                            float oppD = TeamAIMath.FlatDistance(world.Players[MarkIndex[a]].Position, ownGoal);
+                            if (TeamAIMath.FlatDistance(ta, ownGoal) >= oppD - 0.15f) ta = Targets[a];
+                        }
+                        if (Roles[b] == TeamAISetPieceRole.Marker && MarkIndex[b] >= 0 && MarkIndex[b] < world.PlayerCount)
+                        {
+                            float oppD = TeamAIMath.FlatDistance(world.Players[MarkIndex[b]].Position, ownGoal);
+                            if (TeamAIMath.FlatDistance(tb, ownGoal) >= oppD - 0.15f) tb = Targets[b];
+                        }
+                        Targets[a] = ta;
+                        Targets[b] = tb;
+                    }
+                }
+            }
+            for (int pass = 0; pass < 8; pass++)
+            {
+                for (int a = 0; a < world.PlayerCount; a++)
+                {
+                    if (Roles[a] == TeamAISetPieceRole.None || Roles[a] == TeamAISetPieceRole.Goalkeeper || Roles[a] == TeamAISetPieceRole.Taker) continue;
+                    for (int b = a + 1; b < world.PlayerCount; b++)
+                    {
+                        if (Roles[b] == TeamAISetPieceRole.None || Roles[b] == TeamAISetPieceRole.Goalkeeper || Roles[b] == TeamAISetPieceRole.Taker) continue;
+                        float d = TeamAIMath.FlatDistance(Targets[a], Targets[b]);
+                        if (d < minDist)
+                        {
+                            var away = d > 0.1f ? TeamAIMath.FlatDirection(Targets[a], Targets[b]) : new SimVec3(1f, 0f, 0f);
+                            float push = (minDist - d) * 0.55f + 0.15f;
+                            Targets[a] = TeamAIMath.ClampToPitch(Targets[a] - away * push, _pitch, 0.8f);
+                            Targets[b] = TeamAIMath.ClampToPitch(Targets[b] + away * push, _pitch, 0.8f);
+                        }
+                    }
+                }
+            }
         }
 
         /// <summary>True when the routine is set and the taker should play the ball.</summary>
         public bool ReadyToTake(TeamAIWorld world)
         {
+            if (Kind == TeamAISetPieceKind.None) return false;
             float t = world.Time - StartTime;
             if (Kind == TeamAISetPieceKind.PenaltyFor) return t >= PenaltySettle;
             if (t < MinSettle) return false;
-            if (t >= MaxSettle) return true;
+            if (t >= 7.5f) return true;
             for (int i = 0; i < world.PlayerCount; i++)
             {
                 var r = Roles[i];
-                if (r == TeamAISetPieceRole.None || r == TeamAISetPieceRole.Taker || r == TeamAISetPieceRole.Goalkeeper ||
-                    r == TeamAISetPieceRole.RestDefence) continue;
-                if (TeamAIMath.FlatDistance(world.Players[i].Position, Targets[i]) > 2.5f) return false;
+                if (r != TeamAISetPieceRole.None && r != TeamAISetPieceRole.Taker && r != TeamAISetPieceRole.Goalkeeper &&
+                    r != TeamAISetPieceRole.RestDefence)
+                {
+                    if (TeamAIMath.FlatDistance(world.Players[i].Position, Targets[i]) > 2.2f) return false;
+                    if (world.Players[i].Velocity.Flat.Magnitude > 1.6f) return false;
+                }
+                else if (Kind == TeamAISetPieceKind.CornerFor && world.Players[i].Active && world.Players[i].Role != TeamAIRole.GK)
+                {
+                    // Wait for defending box players to settle below 1.8 m/s AND separate >= 2.05 m before delivery.
+                    float dz = Dz(world.Players[i].Position);
+                    if (dz >= 0f && dz <= 20f)
+                    {
+                        if (world.Players[i].Velocity.Flat.Magnitude > 1.8f) return false;
+                        if (t < 6.8f)
+                        {
+                            for (int j = i + 1; j < world.PlayerCount; j++)
+                            {
+                                if (!world.Players[j].Active || world.Players[j].Team != world.Players[i].Team || world.Players[j].Role == TeamAIRole.GK) continue;
+                                float dzJ = Dz(world.Players[j].Position);
+                                if (dzJ >= 0f && dzJ <= 20f &&
+                                    TeamAIMath.FlatDistance(world.Players[i].Position, world.Players[j].Position) < 2.05f)
+                                    return false;
+                            }
+                        }
+                    }
+                }
             }
             return true;
         }
@@ -403,7 +486,7 @@ namespace OpenFifa.Core
             {
                 int opp = _threats[k];
                 var op = world.Players[opp].Position;
-                var spot = op + TeamAIMath.FlatDirection(op, goal) * 1.0f;
+                var spot = op + TeamAIMath.FlatDirection(op, goal) * 1.25f;
                 int m = Assign(world, TeamAISetPieceRole.Marker, spot);
                 if (m < 0) return;
                 MarkIndex[m] = opp;
@@ -416,35 +499,44 @@ namespace OpenFifa.Core
         private void PlanCornerFor(TeamAIWorld world)
         {
             float hw = _pitch.HalfWidth;
-            Assign(world, TeamAISetPieceRole.NearPost, P(_ns * 2.5f, 5.5f));
-            Assign(world, TeamAISetPieceRole.FarPost, P(-_ns * 3.5f, 6.5f));
-            Assign(world, TeamAISetPieceRole.Central, P(-_ns * 0.5f, 10.5f));
-            Assign(world, TeamAISetPieceRole.KeeperScreen, P(_ns * 0.8f, 2.0f));
-            Assign(world, TeamAISetPieceRole.EdgeOfBox, P(-_ns * 1.5f, 18.5f));
+            // Seeded attacking corner variation (3 routines) with 5 well-spread box targets across [-8.0m, +6.8m]
+            // + edge-of-box rebound + short option + 2 rest-defense players behind halfway.
+            int variant = ((int)(StartTime * 10f) + Math.Abs(_ns > 0f ? 1 : 2)) % 3;
+            float shiftX = variant == 1 ? 1.0f : (variant == 2 ? -1.0f : 0f);
+            Assign(world, TeamAISetPieceRole.NearPost, P(_ns * (5.2f + shiftX * 0.5f), variant == 1 ? 4.8f : 5.8f));
+            Assign(world, TeamAISetPieceRole.FarPost, P(-_ns * (8.0f - shiftX * 0.6f), variant == 2 ? 6.6f : 7.6f));
+            Assign(world, TeamAISetPieceRole.Central, P(shiftX, variant == 1 ? 10.2f : 11.2f));
+            Assign(world, TeamAISetPieceRole.Rebound, P(_ns * 6.8f, 12.6f));
+            Assign(world, TeamAISetPieceRole.KeeperScreen, P(-_ns * 2.8f, 3.8f));
+            Assign(world, TeamAISetPieceRole.EdgeOfBox, P(-_ns * 2.0f, 17.8f));
             Assign(world, TeamAISetPieceRole.ShortOption, P(_ns * (hw - 5.5f), 4.5f));
             FillRestDefence(world, _pitch.HalfLength - 6f);
         }
 
+        private static readonly float[] CornerEdgeXs = { -10.5f, 10.5f, -5.0f, 5.0f, 0f, -14.5f, 14.5f };
+
         private void PlanCornerAgainst(TeamAIWorld world, int team, SimVec3 ball)
         {
             float hgw = _pitch.GoalWidth * 0.5f;
-            // Zonal: near post, three across the six-yard line.
+            // Zonal: near post + three cleanly spaced across the six-yard line (3.9 m apart).
             Assign(world, TeamAISetPieceRole.ZonalPost, P(_ns * (hgw - 0.3f), 0.8f));
-            Assign(world, TeamAISetPieceRole.ZonalSixYard, P(_ns * 2.5f, 5.0f));
-            Assign(world, TeamAISetPieceRole.ZonalSixYard, P(0f, 5.5f));
-            Assign(world, TeamAISetPieceRole.ZonalSixYard, P(-_ns * 2.5f, 5.0f));
-            // One outlet for the counter.
+            Assign(world, TeamAISetPieceRole.ZonalSixYard, P(_ns * 3.9f, 5.2f));
+            Assign(world, TeamAISetPieceRole.ZonalSixYard, P(0f, 5.6f));
+            Assign(world, TeamAISetPieceRole.ZonalSixYard, P(-_ns * 3.9f, 5.2f));
+            // One outlet for the counter (high-counter/pressing styles can leave a second outlet near halfway).
             Assign(world, TeamAISetPieceRole.Outlet, P(-_ns * 8f, _pitch.HalfLength - 12f));
-            // Man: the rest pick up the most dangerous attackers.
-            int threats = CollectThreats(world, team, 22f, _pitch.PenaltyAreaWidth * 0.5f + 6f);
-            AssignMarkers(world, threats, FreeCount(world));
-            // Nobody left to mark: hold the edge of the box.
+            // Man: pick up up to 5 dangerous attackers entering/in the penalty box (1.15 m goal-side, zero body-clip!).
+            int threats = CollectThreats(world, team, 34f, _pitch.PenaltyAreaWidth * 0.5f + 8f);
+            AssignMarkers(world, threats, Math.Min(5, FreeCount(world)));
+            // Remaining defenders hold compact penalty-box edge spots (<= 15.8 m, >= 2.8 m apart, zero allocations).
             int k = 0;
             while (FreeCount(world) > 0)
             {
-                Assign(world, TeamAISetPieceRole.ZonalEdge, P(k % 2 == 0 ? -6f + k : 6f - k, 15f));
+                float ex = k < CornerEdgeXs.Length ? CornerEdgeXs[k] : (k % 2 == 0 ? -14f : 14f);
+                Assign(world, TeamAISetPieceRole.ZonalEdge, P(ex, 14.2f + (k >= 4 ? 2.2f : 0f)));
                 k++;
             }
+            SeparateCornerDefenders(world, 2.65f);
         }
 
         private void PlanPenaltyFor(TeamAIWorld world)

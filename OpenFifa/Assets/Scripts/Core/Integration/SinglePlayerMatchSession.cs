@@ -652,6 +652,27 @@ namespace OpenFifa.Core
             AI.Fill(humanMask);
             bool decided = Director.Tick(AI.World, Sim.Dt);
 
+            // Automated AI Manager substitutions at stoppages / dead-ball windows (Laws of the Game: up to 3 windows,
+            // batching double/triple changes inside a single stoppage!).
+            if (decided && Sim.State.Phase != SimMatchPhase.InPlay && Sim.State.Phase != SimMatchPhase.FullTime)
+            {
+                for (int t = 0; t < 2; t++)
+                {
+                    var mgr = Director.Brains[t].Manager;
+                    if (!mgr.Enabled) continue;
+                    for (int batch = 0; batch < 3 && Sim.CanSubstitute(t); batch++)
+                    {
+                        var bench = Sim.GetBenchPlayersReadOnly(t);
+                        int usedMask = t == 0 ? Sim.State.HomeBenchUsedMask : Sim.State.AwayBenchUsedMask;
+                        int subsUsed = Sim.SubsUsed(t);
+                        if (!mgr.PlanSubstitution(AI.World, t, bench, usedMask, subsUsed, humanMask, out int outSlot, out int benchIdx))
+                            break;
+                        SubstitutePlayer(t, outSlot, benchIdx);
+                        AI.Fill(humanMask);
+                    }
+                }
+            }
+
             int n = HumanSlots.Count;
             for (int k = 0; k < n; k++)
             {
