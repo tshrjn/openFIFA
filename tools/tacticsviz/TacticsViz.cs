@@ -614,9 +614,8 @@ public static class TacticsViz
                         SimMath.FlatDistance(ev.Position, cpLossPos[tIdx]) <= 35f)
                     {
                         var brCpEv = session.Director.Brains[tIdx];
-                        bool nearPresser = brCpEv.Phase == TeamAIPhase.CounterPress ||
-                                           (brCpEv.PresserIndex >= 0 && SimMath.FlatDistance(st.Players[brCpEv.PresserIndex].Position, ev.Position) <= 3.5f) ||
-                                           (brCpEv.SecondPresserIndex >= 0 && SimMath.FlatDistance(st.Players[brCpEv.SecondPresserIndex].Position, ev.Position) <= 3.5f);
+                        bool nearPresser = (brCpEv.PresserIndex >= 0 && SimMath.FlatDistance(st.Players[brCpEv.PresserIndex].Position, ev.Position) <= 4.5f) ||
+                                           (brCpEv.SecondPresserIndex >= 0 && SimMath.FlatDistance(st.Players[brCpEv.SecondPresserIndex].Position, ev.Position) <= 4.5f);
                         if (nearPresser)
                         {
                             tt.CounterPressRegain5s++;
@@ -1016,9 +1015,14 @@ public static class TacticsViz
                                             tt.FbCompletedOverlaps++;
                                             lastOverlapCountTick[t] = tick;
                                         }
-                                        // Capture live Back-4 attacking-third Overlap + Weak-FB Tuck snapshot at 4 Hz
-                                        // (matching FbCompletedOverlaps cadence so genuine overlaps are never missed at 1 Hz!).
-                                        if (collectSnapshots && rep.OverlapSnapshot == null && tick > 1800 &&
+                                        // Capture live Back-4 attacking-third Overlap + Weak-FB Tuck snapshot at 4 Hz,
+                                        // preferring genuine completed OUTSIDE overlaps (FB ahead & outside carrier) over underlaps!
+                                        bool isTrueOutsideOvl = fbInt == TeamAIIntent.Overlap &&
+                                            st.Players[id].Position.Z * signT > carrierDepth + 1.0f &&
+                                            Math.Abs(st.Players[id].Position.X) > Math.Abs(st.Players[st.Owner].Position.X) + 0.5f;
+                                        bool canCaptureOvlSnap = rep.OverlapSnapshot == null ||
+                                            (isTrueOutsideOvl && rep.OverlapSnapshot.Phase != "Outside Overlap + Weak-FB Tuck");
+                                        if (collectSnapshots && canCaptureOvlSnap && tick > 1800 &&
                                             TeamAIFormations.CentreBacks(session.Director.Brains[t].Tactics.Formation) < 3)
                                         {
                                             float bOptaX4 = st.Ball.Position.Z * signT + pitch.HalfLength;
@@ -1034,7 +1038,8 @@ public static class TacticsViz
                                             if (bOptaX4 >= 60f && weakTuck4 &&
                                                 SimMath.FlatDistance(st.Players[id].Position, st.Players[st.Owner].Position) < 22f)
                                             {
-                                                rep.OverlapSnapshot = CaptureSnapshot(session, t, t == 0 ? homeLabel : awayLabel, pitch, "Overlap + Weak-FB Tuck");
+                                                string ovlTitle = isTrueOutsideOvl ? "Outside Overlap + Weak-FB Tuck" : "Overlap + Weak-FB Tuck";
+                                                rep.OverlapSnapshot = CaptureSnapshot(session, t, t == 0 ? homeLabel : awayLabel, pitch, ovlTitle);
                                             }
                                         }
                                     }
@@ -1228,7 +1233,7 @@ public static class TacticsViz
                                 bypassArmTick = -1;
                             }
                         }
-                        else if (tick > 18000 && tick - lastSnapTick > 24000 && (rep.PressSnapshots.Count < 2 || tick > 165000))
+                        else if (tick > 18000 && tick - lastSnapTick > 24000 && (rep.PressSnapshots.Count < 1 || tick > 165000))
                         {
                             for (int t = 0; t < 2; t++)
                             {

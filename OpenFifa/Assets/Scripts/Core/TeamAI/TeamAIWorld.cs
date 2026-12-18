@@ -25,6 +25,8 @@ namespace OpenFifa.Core
         public float BallControl;
         /// <summary>Current match stamina (0..1) copied from the sim each tick.</summary>
         public float Stamina;
+        /// <summary>Accumulated yellow cards in the current match (used for booked-player tackle restraint).</summary>
+        public int YellowCards;
         public bool Active;
         public bool HumanControlled;
 

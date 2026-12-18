@@ -74,17 +74,15 @@ namespace OpenFifa.Core
             }
 
             // Out of possession: continuous situational counter-press on high turnovers with local numerical support,
-            // scaling height gate & duration smoothly with PressingIntensity (zero hard cliffs).
+            // scaling height gate, proximity & duration smoothly with PressingIntensity via SmoothStep (zero hard cliffs).
             if (wasInPossession || Phase == TeamAIPhase.SetPieceAgainst || Phase == TeamAIPhase.SetPieceFor)
             {
-                // Continuous turnover-depth & proximity gate: high-press & possession sides counter-press actively
-                // (12-30/90) on high turnovers with local support, while low-block/ParkTheBus sides (PressingIntensity
-                // <= 0.32) drop straight into compact Recovery/LowBlock instead of counter-pressing like HighPress!
                 float pInt = TeamAIMath.Clamp01(tactics.PressingIntensity);
-                float minTurnoverDepth = TeamAIMath.Lerp(0.88f, 0.43f, pInt);
-                float maxFirstDist = TeamAIMath.Lerp(3.2f, 6.8f, pInt);
-                float maxSecondDist = TeamAIMath.Lerp(5.0f, 10.8f, pInt);
-                bool highTurnover = pInt > 0.34f && ballDepth >= minTurnoverDepth;
+                float cpRamp = TeamAIMath.SmoothStep(0.24f, 0.50f, pInt);
+                float minTurnoverDepth = TeamAIMath.Lerp(0.95f, 0.43f, cpRamp);
+                float maxFirstDist = TeamAIMath.Lerp(1.6f, 6.8f, cpRamp);
+                float maxSecondDist = TeamAIMath.Lerp(2.4f, 10.8f, cpRamp);
+                bool highTurnover = ballDepth >= minTurnoverDepth;
                 bool hasNumbers = teammatesNearBall >= 2 && nearestToBall < maxFirstDist && secondNearestToBall < maxSecondDist;
                 bool counterPress = highTurnover && hasNumbers && wasInPossession;
                 if (counterPress) _counterPressStartDepth = ballDepth;
@@ -105,7 +103,8 @@ namespace OpenFifa.Core
                     Set(TeamAIPhase.Recovery);
                     return Phase;
                 }
-                float window = 1.8f + 3.0f * TeamAIMath.Clamp01(tactics.PressingIntensity);
+                float cpWinRamp = TeamAIMath.SmoothStep(0.24f, 0.55f, TeamAIMath.Clamp01(tactics.PressingIntensity));
+                float window = TeamAIMath.Lerp(0.8f, 4.8f, cpWinRamp);
                 if (TimeInPhase < window) return Phase;
                 _counterPressStartDepth = -1f;
                 Set(ballDepth < 0.5f ? TeamAIPhase.Recovery : SettledBlock(tactics, ballDepth, Phase, true));

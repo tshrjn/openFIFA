@@ -417,13 +417,24 @@ def make_pressing_traps_figure(raw, out_path):
                 mtraps.append((m["key"], s))
         if mtraps:
             traps_by_match.append(mtraps)
-    # Round-robin pick across matches so multiple pressing styles & halves are represented
-    traps = []
-    for k in range(4):
-        for mt in traps_by_match:
-            if k < len(mt):
-                traps.append(mt[k])
-    chosen = traps[:3] + (bypass[:1] if bypass else traps[3:4])
+    # Select 3 pressing-trap panels spanning diverse styles AND both halves (>= 1 first-half, >= 2 second-half when present)
+    traps_1h = []
+    traps_2h = []
+    for mt in traps_by_match:
+        h1 = [x for x in mt if x[1].get("minute", 0) < 45.0]
+        h2 = [x for x in mt if x[1].get("minute", 0) >= 45.0]
+        if h1: traps_1h.append(h1[0])
+        if h2: traps_2h.append(h2[0])
+    chosen_traps = []
+    if traps_1h: chosen_traps.append(traps_1h[0])
+    for x in traps_2h:
+        if len(chosen_traps) < 3 and x not in chosen_traps:
+            chosen_traps.append(x)
+    for mt in traps_by_match:
+        for x in mt:
+            if len(chosen_traps) < 3 and x not in chosen_traps:
+                chosen_traps.append(x)
+    chosen = chosen_traps[:3] + (bypass[:1] if bypass else chosen_traps[3:4])
 
     fig, axes = plt.subplots(2, 2, figsize=(16.5, 10.6), facecolor=BG_DARK)
     plt.subplots_adjust(left=0.02, right=0.98, top=0.90, bottom=0.04, wspace=0.06, hspace=0.18)
@@ -709,6 +720,9 @@ def write_metrics_vs_opta(raw, real_stats, out_path):
                 "counterpress_events": t.get("counterpress_events", 0),
                 "counterpress_regain_5s_pct": round(t.get("counterpress_regain_5s_pct", 0.0), 1),
                 "bypass_5s_vert_comp_m": t.get("bypass_5s_vert_comp_m", {}),
+                "bypass_5s_6goal_side_pct": round(t.get("bypass_5s_6goal_side_pct", 0.0), 1),
+                "bypass_5s_n": t.get("bypass_5s_n", 0),
+                "offside_trap_stepups": t.get("offside_trap_stepups", 0),
                 "box_cross_deliveries": t.get("box_cross_deliveries", 0),
                 "box_delivery_near_pct": round(t.get("box_delivery_near_pct", 0.0), 1),
                 "box_delivery_far_pct": round(t.get("box_delivery_far_pct", 0.0), 1),

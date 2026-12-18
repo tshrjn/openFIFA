@@ -12,6 +12,13 @@ namespace OpenFifa.Core
         public static float Clamp(float v, float lo, float hi) => v < lo ? lo : (v > hi ? hi : v);
         public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
         public static float Lerp(float a, float b, float t) => a + (b - a) * t;
+        public static float SmoothStep(float edge0, float edge1, float x)
+        {
+            float span = edge1 - edge0;
+            if (span == 0f) return x >= edge1 ? 1f : 0f;
+            float t = Clamp01((x - edge0) / span);
+            return t * t * (3f - 2f * t);
+        }
         public static float Abs(float v) => v < 0f ? -v : v;
         public static float Sqrt(float v) => (float)Math.Sqrt(v);
 

@@ -176,6 +176,7 @@ namespace OpenFifa.Core
         {
             // Live physical-convergence nudge for defenders already inside the box so they separate >= 2.35 m
             // BEFORE the multi-pass target separation guarantees every pair of Targets stays >= minDist apart.
+            var ownGoal = new SimVec3(0f, 0f, _goalZ);
             for (int a = 0; a < world.PlayerCount; a++)
             {
                 if (Roles[a] == TeamAISetPieceRole.None || Roles[a] == TeamAISetPieceRole.Goalkeeper || Roles[a] == TeamAISetPieceRole.Taker) continue;
@@ -185,12 +186,25 @@ namespace OpenFifa.Core
                     if (Roles[b] == TeamAISetPieceRole.None || Roles[b] == TeamAISetPieceRole.Goalkeeper || Roles[b] == TeamAISetPieceRole.Taker) continue;
                     if (Dz(world.Players[b].Position) > 22f) continue;
                     float dLive = TeamAIMath.FlatDistance(world.Players[a].Position, world.Players[b].Position);
-                    if (dLive < 2.35f)
+                    if (dLive < 2.55f)
                     {
                         var awayLive = dLive > 0.1f ? TeamAIMath.FlatDirection(world.Players[a].Position, world.Players[b].Position) : new SimVec3(1f, 0f, 0f);
                         var mid = (world.Players[a].Position + world.Players[b].Position) * 0.5f;
-                        Targets[a] = TeamAIMath.ClampToPitch(mid - awayLive * 1.65f, _pitch, 0.8f);
-                        Targets[b] = TeamAIMath.ClampToPitch(mid + awayLive * 1.65f, _pitch, 0.8f);
+                        var ta = TeamAIMath.ClampToPitch(mid - awayLive * 1.80f, _pitch, 0.8f);
+                        var tb = TeamAIMath.ClampToPitch(mid + awayLive * 1.80f, _pitch, 0.8f);
+                        // Preserve strict goal-side invariant for man-markers (FlatDistance(target, goal) < FlatDistance(opp, goal)).
+                        if (Roles[a] == TeamAISetPieceRole.Marker && MarkIndex[a] >= 0 && MarkIndex[a] < world.PlayerCount)
+                        {
+                            float oppD = TeamAIMath.FlatDistance(world.Players[MarkIndex[a]].Position, ownGoal);
+                            if (TeamAIMath.FlatDistance(ta, ownGoal) >= oppD - 0.15f) ta = Targets[a];
+                        }
+                        if (Roles[b] == TeamAISetPieceRole.Marker && MarkIndex[b] >= 0 && MarkIndex[b] < world.PlayerCount)
+                        {
+                            float oppD = TeamAIMath.FlatDistance(world.Players[MarkIndex[b]].Position, ownGoal);
+                            if (TeamAIMath.FlatDistance(tb, ownGoal) >= oppD - 0.15f) tb = Targets[b];
+                        }
+                        Targets[a] = ta;
+                        Targets[b] = tb;
                     }
                 }
             }
