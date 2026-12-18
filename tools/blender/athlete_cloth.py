@@ -382,27 +382,27 @@ def build_tailored_jersey(body_obj, profile, collider_bvh):
         if loose:
             bmesh.ops.delete(bm, geom=loose, context='VERTS')
 
-    # Smooth the collar boundary loop onto a snug oval football crew neckline (zero off-the-shoulder gap!).
+    # Smooth the collar boundary loop onto a crisp oval football crew neckline (18 fairing passes -> zero sawtooth!).
     collar_bverts = [
         v for v in bm.verts
-        if v.is_boundary and abs(v.co.x) < 0.115 and v.co.z > 1.495
+        if v.is_boundary and abs(v.co.x) < 0.118 and v.co.z > 1.490
     ]
-    for _ in range(8):
+    for _ in range(18):
         upd = {}
         for v in collar_bverts:
             bnbrs = [e.other_vert(v) for e in v.link_edges if e.is_boundary and e.other_vert(v) in collar_bverts]
             if len(bnbrs) == 2:
                 avg = 0.5 * (bnbrs[0].co + bnbrs[1].co)
-                p = v.co.lerp(avg, 0.55)
+                p = v.co.lerp(avg, 0.60)
                 ang = math.atan2(p.y - JERSEY_NECK_CY, p.x)
-                tx = (JERSEY_NECK_RX * 1.04) * math.cos(ang)
-                ty = JERSEY_NECK_CY + (JERSEY_NECK_RY * 1.04) * math.sin(ang)
+                tx = (JERSEY_NECK_RX * 1.07) * math.cos(ang)
+                ty = JERSEY_NECK_CY + (JERSEY_NECK_RY * 1.07) * math.sin(ang)
                 tz = _collar_z(tx, ty)
-                upd[v] = Vector((p.x * 0.40 + tx * 0.60, p.y * 0.40 + ty * 0.60, p.z * 0.35 + tz * 0.65))
+                upd[v] = Vector((p.x * 0.25 + tx * 0.75, p.y * 0.25 + ty * 0.75, p.z * 0.25 + tz * 0.75))
         for v, co in upd.items():
             v.co = co
 
-    # Extrude clean cylindrical shirt hem from JERSEY_EXTRACT_Z down to JERSEY_HEM_Z (4 smooth rings, zero crotch pinch!).
+    # Extrude clean athletic shirt hem from JERSEY_EXTRACT_Z down to JERSEY_HEM_Z (sleek tapered cut, zero hover-skirt flare!).
     bottom_edges = [
         e for e in bm.edges
         if e.is_boundary and 0.5 * (e.verts[0].co.z + e.verts[1].co.z) < JERSEY_EXTRACT_Z + 0.015
@@ -416,11 +416,10 @@ def build_tailored_jersey(body_obj, profile, collider_bvh):
             new_verts = [g for g in ret["geom"] if isinstance(g, bmesh.types.BMVert)]
             new_edges = [g for g in ret["geom"] if isinstance(g, bmesh.types.BMEdge)]
             for v in new_verts:
-                # Gently flare out around hips so the hem clears the shorts cleanly.
                 radial = Vector((v.co.x, v.co.y + 0.025, 0.0))
                 if radial.length > 1e-4:
                     radial.normalize()
-                v.co = Vector((v.co.x + radial.x * 0.0045, v.co.y + radial.y * 0.0045, v.co.z - dz))
+                v.co = Vector((v.co.x + radial.x * 0.0020, v.co.y + radial.y * 0.0020, v.co.z - dz))
             cur_edges = new_edges
 
     # Tailor athletic ease: sleek modern football jersey fit (tailored sleeves, smooth chest-to-hem drape).
@@ -572,37 +571,40 @@ def build_tailored_shorts(body_obj, profile, collider_bvh):
 
     for v in bm.verts:
         co = v.co
-        if co.z > 0.892:
-            # Pelvis / glute zone: smooth athletic drape from snug waistband down to crotch arch.
-            cleft_w = (1.0 - _smoothstep(0.0, 0.095, abs(co.x))) * _smoothstep(-0.02, 0.05, co.y)
-            if cleft_w > 0.0:
-                target_y = max(co.y, hip_yb + 0.011)
-                co.y = co.y + (target_y - co.y) * 0.72 * cleft_w * _smoothstep(SHORTS_WAIST_Z, 0.94, co.z)
-            front_w = (1.0 - _smoothstep(0.0, 0.085, abs(co.x))) * _smoothstep(0.02, -0.06, co.y)
-            if front_w > 0.0:
-                target_yf = min(co.y, hip_yf - 0.011)
-                co.y = co.y + (target_yf - co.y) * 0.60 * front_w * _smoothstep(SHORTS_WAIST_Z, 0.94, co.z)
-            ease = 0.006 + 0.011 * _smoothstep(SHORTS_WAIST_Z, 0.892, co.z)
-            v.co = co + v.normal * ease
-        else:
-            # Strictly separated left & right leg tubes: generous lower thigh clearance so ZERO skin pokes in lunge stances!
-            side = 1.0 if co.x >= 0.0 else -1.0
-            cx = side * thigh_x
-            cy = thigh_y
-            dx = co.x - cx
-            dy = co.y - cy
-            r_cur = max(math.hypot(dx, dy), 1e-4)
-            t_leg = _smoothstep(0.892, SHORTS_HEM_Z, co.z)
-            ease_r = 0.013 + 0.014 * t_leg
-            new_x = cx + dx * ((r_cur + ease_r) / r_cur)
-            new_y = cy + dy * ((r_cur + ease_r) / r_cur)
-            min_gap = 0.014 * (1.0 - _smoothstep(0.87, 0.79, co.z)) + 0.003 * _smoothstep(0.87, 0.79, co.z)
-            if side > 0.0:
-                new_x = max(new_x, min_gap)
-            else:
-                new_x = min(new_x, -min_gap)
-            co.x = new_x
-            co.y = new_y
+        # Smooth continuous blend from pelvic drape (z >= 0.945) into sleek athletic thigh tubes (z <= 0.855)
+        # Eliminates BOTH the hard z=0.892 hip-shelf discontinuity AND stiff cone-skirt leg flare!
+        leg_blend = _smoothstep(0.945, 0.855, co.z)
+
+        # Pelvic drape target
+        pelv_co = co.copy()
+        cleft_w = (1.0 - _smoothstep(0.0, 0.095, abs(pelv_co.x))) * _smoothstep(-0.02, 0.05, pelv_co.y)
+        if cleft_w > 0.0:
+            target_y = max(pelv_co.y, hip_yb + 0.010)
+            pelv_co.y = pelv_co.y + (target_y - pelv_co.y) * 0.70 * cleft_w * _smoothstep(SHORTS_WAIST_Z, 0.93, pelv_co.z)
+        front_w = (1.0 - _smoothstep(0.0, 0.085, abs(pelv_co.x))) * _smoothstep(0.02, -0.06, pelv_co.y)
+        if front_w > 0.0:
+            target_yf = min(pelv_co.y, hip_yf - 0.010)
+            pelv_co.y = pelv_co.y + (target_yf - pelv_co.y) * 0.58 * front_w * _smoothstep(SHORTS_WAIST_Z, 0.93, pelv_co.z)
+        pelv_ease = 0.0065 + 0.0050 * _smoothstep(SHORTS_WAIST_Z, 0.875, pelv_co.z)
+        pelv_pos = pelv_co + v.normal * pelv_ease
+
+        # Tailored athletic Premier League leg-tube target (sleek straight quadriceps drape, zero bell-cone flare!)
+        side = 1.0 if co.x >= 0.0 else -1.0
+        cx = side * thigh_x
+        cy = thigh_y
+        dx = co.x - cx
+        dy = co.y - cy
+        r_cur = max(math.hypot(dx, dy), 1e-4)
+        t_leg = _smoothstep(0.900, SHORTS_HEM_Z, co.z)
+        ease_r = 0.0085 + 0.0055 * t_leg
+        leg_x = cx + dx * ((r_cur + ease_r) / r_cur)
+        leg_y = cy + dy * ((r_cur + ease_r) / r_cur)
+        if co.z < 0.892:
+            min_gap = 0.013 * (1.0 - _smoothstep(0.87, 0.79, co.z)) + 0.003 * _smoothstep(0.87, 0.79, co.z)
+            leg_x = max(leg_x, min_gap) if side > 0.0 else min(leg_x, -min_gap)
+        leg_pos = Vector((leg_x, leg_y, co.z))
+
+        v.co = pelv_pos.lerp(leg_pos, leg_blend)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     bm.to_mesh(shorts.data)
@@ -769,8 +771,23 @@ def verify_no_intersections(garment_obj, collider_bvh, label, push_margin=0.0025
     return pen_count, round(float(worst_pen * 1000.0), 3)
 
 
-def ensure_jersey_over_shorts(jersey, shorts, margin=0.0035):
+def ensure_jersey_over_shorts(jersey, shorts, margin=0.011):
     """Ensure the overhanging jersey hem sits cleanly outside the shorts waistband with zero clipping."""
+    # Gently tuck the completely-hidden upper shorts waistband (z > 0.945, buried under jersey) inward 4.5mm
+    bm_st = bmesh.new()
+    bm_st.from_mesh(shorts.data)
+    for v in bm_st.verts:
+        if v.co.z > 0.945:
+            tuck = _smoothstep(0.945, 0.990, v.co.z) * 0.0045
+            r = math.hypot(v.co.x, v.co.y)
+            if r > 1e-4:
+                v.co.x -= (v.co.x / r) * tuck
+                v.co.y -= (v.co.y / r) * tuck
+    bmesh.ops.recalc_face_normals(bm_st, faces=bm_st.faces[:])
+    bm_st.to_mesh(shorts.data)
+    bm_st.free()
+    shorts.data.update()
+
     bm_s = bmesh.new()
     bm_s.from_mesh(shorts.data)
     bmesh.ops.triangulate(bm_s, faces=bm_s.faces[:])
@@ -779,22 +796,25 @@ def ensure_jersey_over_shorts(jersey, shorts, margin=0.0035):
 
     bm_j = bmesh.new()
     bm_j.from_mesh(jersey.data)
+    tag_l = bm_j.verts.layers.int.get("rim_tag")
     pushed = 0
     for v in bm_j.verts:
-        if v.co.z > SHORTS_WAIST_Z + 0.03:
+        if v.co.z > SHORTS_WAIST_Z + 0.045:
             continue
+        is_interior = (tag_l is not None and v[tag_l] == 0)
+        eff_margin = margin * 0.45 if is_interior else margin
         loc, nrm, _, dist = shorts_bvh.find_nearest(v.co)
-        if loc is None or dist > 0.04:
+        if loc is None or dist > 0.055:
             continue
         signed = (v.co - loc).dot(nrm)
-        if signed < margin:
-            v.co = loc + nrm * margin
+        if signed < eff_margin:
+            v.co = loc + nrm * eff_margin
             pushed += 1
     bmesh.ops.recalc_face_normals(bm_j, faces=bm_j.faces[:])
     bm_j.to_mesh(jersey.data)
     bm_j.free()
     jersey.data.update()
-    log(f"layer separation (jersey over shorts): adjusted {pushed} hem verts")
+    log(f"layer separation (jersey over shorts): adjusted {pushed} hem verts (margin={margin*1000:.1f}mm)")
 
 
 def add_garment_rims_and_collar(jersey, shorts):
@@ -852,11 +872,14 @@ def add_garment_rims_and_collar(jersey, shorts):
             v.co = inner_fn(v)
             v[tag_layer] = 0
 
-    # Ribbed crew collar: authentic 3.2mm thick rolled athletic crew neckband turning smoothly inward 6mm!
+    # Ribbed crew collar: smooth 10mm tall, 3.6mm thick rolled athletic crew neckband (tagged rim_tag=2 on band + rim!).
+    for e in collar_edges:
+        for v in e.verts:
+            v[tag_layer] = 2
     extrude_rim(
         collar_edges,
-        lambda v: v.co + Vector((0.0, 0.0, 0.0032)) + v.normal * 0.0024,
-        lambda v: v.co + Vector((0.0, 0.0, -0.006)) - v.normal * 0.0036,
+        lambda v: v.co + Vector((0.0, 0.0, 0.0052)) + v.normal * 0.0036,
+        lambda v: v.co + Vector((0.0, 0.0, -0.0065)) - v.normal * 0.0038,
         tag_val=2,
     )
     # Sleeve cuffs: crisp 2.2mm thick hem edge turning cleanly inward 1.1cm toward bicep (no floating ring)
@@ -902,12 +925,13 @@ def add_garment_rims_and_collar(jersey, shorts):
     for v in bm.verts:
         if v.co.z < 0.888 and abs(v.co.x) < 0.009:
             v.co.x = math.copysign(0.009, v.co.x if v.co.x != 0.0 else 1.0)
-    # Only extrude the horizontal bottom leg hem rings (z < 0.72m), NOT the vertical inner-thigh slit!
+    # Extrude the COMPLETE bottom horizontal leg hem rings (z < SHORTS_HEM_Z + 0.032 strictly excludes crotch arch at z~0.87m!)
     leg_edges = [
         e for e in bm.edges
         if e.is_boundary
-        and 0.5 * (e.verts[0].co.z + e.verts[1].co.z) < (SHORTS_HEM_Z + 0.035)
-        and abs(e.verts[0].co.z - e.verts[1].co.z) < 0.025
+        and 0.5 * (e.verts[0].co.z + e.verts[1].co.z) < (SHORTS_HEM_Z + 0.032)
+        and abs(e.verts[0].co.z - e.verts[1].co.z) < 0.020
+        and min(abs(e.verts[0].co.x), abs(e.verts[1].co.x)) > 0.011
     ]
     if leg_edges:
         ret1 = bmesh.ops.extrude_edge_only(bm, edges=leg_edges)
@@ -919,7 +943,7 @@ def add_garment_rims_and_collar(jersey, shorts):
         ret2 = bmesh.ops.extrude_edge_only(bm, edges=edges1)
         verts2 = [g for g in ret2["geom"] if isinstance(g, bmesh.types.BMVert)]
         for v in verts2:
-            v.co = v.co + Vector((0.0, 0.0, 0.016)) - v.normal * 0.006
+            v.co = v.co + Vector((0.0, 0.0, 0.028)) - v.normal * 0.011
             v[tag_layer] = 0
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     bm.to_mesh(shorts.data)
@@ -1004,13 +1028,27 @@ def bake_cloth_maps(jersey, shorts, collider, normal_out, ao_out, size=1024):
     os.makedirs(os.path.dirname(os.path.abspath(normal_out)), exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(ao_out)), exist_ok=True)
 
-    # Combine a low-res target copy and a Catmull-Clark high-res source copy (with subtle cloth crease relief).
-    def copy_joined(name, objs, subsurf=0):
+    # Combine a low-res target copy and a high-res sculpted-crease source copy (with interior lips stripped so rays NEVER corrupt cuffs!).
+    def copy_joined(name, objs, subsurf=0, strip_interior=False, add_cloth_creases=False):
         copies = []
-        for o in objs:
+        for idx_o, o in enumerate(objs):
             c = o.copy()
             c.data = o.data.copy()
             bpy.context.collection.objects.link(c)
+            if strip_interior:
+                bm_s = bmesh.new()
+                bm_s.from_mesh(c.data)
+                tl = bm_s.verts.layers.int.get("rim_tag")
+                if tl is not None:
+                    drop = [f for f in bm_s.faces if any(v[tl] == 0 for v in f.verts)]
+                    if drop:
+                        bmesh.ops.delete(bm_s, geom=drop, context='FACES')
+                        lv = [v for v in bm_s.verts if not v.link_faces]
+                        if lv:
+                            bmesh.ops.delete(bm_s, geom=lv, context='VERTS')
+                bm_s.to_mesh(c.data)
+                bm_s.free()
+                c.data.update()
             if subsurf > 0:
                 m = c.modifiers.new("sub", 'SUBSURF')
                 m.levels = subsurf
@@ -1019,6 +1057,40 @@ def bake_cloth_maps(jersey, shorts, collider, normal_out, ao_out, size=1024):
                 bpy.context.view_layer.objects.active = c
                 c.select_set(True)
                 bpy.ops.object.modifier_apply(modifier=m.name)
+            if add_cloth_creases:
+                # Sculpt authentic EA FC match-pose tension creases (chest-to-armpit diagonals, lumbar back drape, hip-flexor folds, ribbed collar!)
+                bm_c = bmesh.new()
+                bm_c.from_mesh(c.data)
+                bm_c.normal_update()
+                tl = bm_c.verts.layers.int.get("rim_tag")
+                is_j = (idx_o == 0)
+                for v in bm_c.verts:
+                    co = v.co
+                    tag = v[tl] if tl is not None else 1
+                    disp = 0.0
+                    if is_j:
+                        if tag == 2:
+                            # Fine physical ribbed crew-neckband corrugation
+                            ang = math.atan2(co.y - JERSEY_NECK_CY, co.x)
+                            disp += 0.00055 * math.sin(ang * 56.0)
+                        else:
+                            # Diagonal chest-to-armpit compression folds + waist/lumbar natural drape
+                            ax = abs(co.x)
+                            armpit_f = math.exp(-((ax - 0.165) / 0.085) ** 2 - ((co.z - 1.36) / 0.095) ** 2)
+                            diag_wave = math.sin((ax * 2.1 + (co.z - 1.30) * 1.8) * 34.0)
+                            waist_f = _smoothstep(1.34, 1.06, co.z) * (1.0 - _smoothstep(0.22, 0.30, ax))
+                            drape = math.sin(co.x * 26.0 + 0.65 * math.sin(co.z * 14.0)) * 0.6 + math.cos(co.z * 28.0 - ax * 18.0) * 0.4
+                            disp += (0.0018 * armpit_f * diag_wave + 0.0020 * waist_f * drape)
+                    else:
+                        # Shorts diagonal hip-flexor & lower-thigh tension folds
+                        hip_f = _smoothstep(0.99, 0.84, co.z) * _smoothstep(0.67, 0.78, co.z)
+                        fold = math.sin((abs(co.x) * 1.4 - co.z * 1.7) * 28.0) * 0.6 + math.sin(co.x * 32.0 + co.y * 22.0) * 0.4
+                        disp += 0.0019 * hip_f * fold
+                    v.co = co + v.normal * disp
+                bmesh.ops.recalc_face_normals(bm_c, faces=bm_c.faces[:])
+                bm_c.to_mesh(c.data)
+                bm_c.free()
+                c.data.update()
             copies.append(c)
         bpy.ops.object.select_all(action='DESELECT')
         for c in copies:
@@ -1031,8 +1103,8 @@ def bake_cloth_maps(jersey, shorts, collider, normal_out, ao_out, size=1024):
             p.use_smooth = True
         return joined
 
-    low = copy_joined("Bake_Low", [jersey, shorts], subsurf=0)
-    high = copy_joined("Bake_High", [jersey, shorts], subsurf=2)
+    low = copy_joined("Bake_Low", [jersey, shorts], subsurf=0, strip_interior=False, add_cloth_creases=False)
+    high = copy_joined("Bake_High", [jersey, shorts], subsurf=2, strip_interior=True, add_cloth_creases=True)
 
     # Create Cycles bake material & target images
     mat = bpy.data.materials.new("M_ClothBake")
@@ -1053,8 +1125,8 @@ def bake_cloth_maps(jersey, shorts, collider, normal_out, ao_out, size=1024):
     scene.cycles.diffuse_bounces = 0
     scene.cycles.glossy_bounces = 0
     scene.render.bake.use_selected_to_active = True
-    scene.render.bake.cage_extrusion = 0.025
-    scene.render.bake.max_ray_distance = 0.05
+    scene.render.bake.cage_extrusion = 0.006
+    scene.render.bake.max_ray_distance = 0.014
     scene.render.bake.margin = 8
 
     # 1. Bake Normal map (High -> Low, 1 sample is exact for geometric normals)
@@ -1067,12 +1139,17 @@ def bake_cloth_maps(jersey, shorts, collider, normal_out, ao_out, size=1024):
     bpy.context.view_layer.objects.active = low
     t0 = time.perf_counter()
     bpy.ops.object.bake(type='NORMAL')
+    # Clamp any wild grazing ray misses softly toward neutral tangent normal (0.5, 0.5, 1.0) so ZERO green/red cuff bars exist!
+    npx = np.array(img_nrm.pixels[:], dtype=np.float32).reshape(size, size, 4)
+    bad = npx[:, :, 2] < 0.72
+    npx[bad, 0] = 0.5; npx[bad, 1] = 0.5; npx[bad, 2] = 1.0
+    img_nrm.pixels.foreach_set(npx.ravel())
     img_nrm.filepath_raw = os.path.abspath(normal_out)
     img_nrm.file_format = 'PNG'
     img_nrm.save()
-    log(f"baked normal map {size}x{size} -> {normal_out} ({time.perf_counter()-t0:.1f}s)")
+    log(f"baked clean creased normal map {size}x{size} -> {normal_out} ({time.perf_counter()-t0:.1f}s)")
 
-    # 2. Bake AO map (denoised 512x512 with body collider occlusion for silky-smooth under-hem & collar AO!)
+    # 2. Bake AO map (denoised 512x512, soft high floor 0.78 -> ZERO charcoal shoulder/chest stains!)
     ao_size = min(size, 512)
     scene.cycles.samples = 16
     scene.cycles.use_denoising = True
@@ -1087,22 +1164,20 @@ def bake_cloth_maps(jersey, shorts, collider, normal_out, ao_out, size=1024):
     bpy.context.view_layer.objects.active = low
     t0 = time.perf_counter()
     bpy.ops.object.bake(type='AO')
-    # Smooth Cycles Monte-Carlo AO grain in pure NumPy (3-pass separable box blur = Gaussian) with zero external deps.
     px = np.array(img_ao.pixels[:], dtype=np.float32).reshape(ao_size, ao_size, 4)
     ch = px[:, :, 0]
-    for _ in range(3):
-        # 5-tap separable box blur horizontally & vertically
+    for _ in range(5):
         p = np.pad(ch, ((0, 0), (2, 2)), mode='edge')
         ch = (p[:, :-4] + p[:, 1:-3] + p[:, 2:-2] + p[:, 3:-1] + p[:, 4:]) * 0.2
         p = np.pad(ch, ((2, 2), (0, 0)), mode='edge')
         ch = (p[:-4, :] + p[1:-3, :] + p[2:-2, :] + p[3:-1, :] + p[4:, :]) * 0.2
-    ch = np.clip(0.35 + 0.85 * ch, 0.25, 1.0)
+    ch = np.clip(0.76 + 0.28 * ch, 0.76, 1.0)
     px[:, :, 0] = ch; px[:, :, 1] = ch; px[:, :, 2] = ch; px[:, :, 3] = 1.0
     img_ao.pixels.foreach_set(px.ravel())
     img_ao.filepath_raw = os.path.abspath(ao_out)
     img_ao.file_format = 'PNG'
     img_ao.save()
-    log(f"baked & smoothed AO map {ao_size}x{ao_size} -> {ao_out} ({time.perf_counter()-t0:.1f}s)")
+    log(f"baked & smoothed clean AO map {ao_size}x{ao_size} -> {ao_out} ({time.perf_counter()-t0:.1f}s)")
 
     # Clean up temporary bake objects
     bpy.data.objects.remove(low, do_unlink=True)
@@ -1126,7 +1201,14 @@ def paint_vertex_colors(body_obj, jersey, shorts):
         for v in bm.verts:
             co = v.co
             tag = v[tag_layer] if tag_layer is not None else 1
-            ext = 1.0 if tag >= 1 else 0.0
+            # Encode Alpha channel cleanly: 0.0 = interior lip, 0.58 = 3D ribbed crew collar exterior, 1.0 = main exterior!
+            # (Note: alpha is linear in Unity Color vertex streams -> 0.0 / 0.58 / 1.0 are cleanly separated at 0.25 & 0.80!)
+            if tag == 2:
+                ext = 0.58
+            elif tag >= 1:
+                ext = 1.0
+            else:
+                ext = 0.0
 
             # Tiny-NeDO pin weight (R): pinned smoothly at shoulders/collar or waistband, free at hem/cuffs.
             if is_jersey:
@@ -1136,31 +1218,28 @@ def paint_vertex_colors(body_obj, jersey, shorts):
             else:
                 pin = _smoothstep(0.95, SHORTS_WAIST_Z - 0.01, co.z)
 
-            # Curvature + structural AO (B): darkens fold valleys, armpits, inner cuffs, under-hem!
+            # Soft structural AO (B): gentle fold depth without ANY dark charcoal shoulder/armpit stains!
             nbrs = [e.other_vert(v) for e in v.link_edges]
             concave = 0.0
             if nbrs:
                 avg = sum((n.co for n in nbrs), Vector((0.0, 0.0, 0.0))) / len(nbrs)
-                # Positive when vertex sits deeper than neighbors (fold valley)
-                concave = max(0.0, (avg - co).dot(v.normal) * 28.0)
-            ao = 1.0 - min(0.32, concave)
+                concave = max(0.0, (avg - co).dot(v.normal) * 16.0)
+            ao = 1.0 - min(0.14, concave)
             if not is_jersey:
-                # Subtle cast shadow under overhanging jersey hem onto upper shorts
                 under_hem = _smoothstep(JERSEY_HEM_Z - 0.04, JERSEY_HEM_Z + 0.02, co.z)
-                ao *= (1.0 - 0.28 * under_hem)
+                ao *= (1.0 - 0.14 * under_hem)
             else:
-                # Subtle armpit shadow + collar rim grounding
-                armpit = _smoothstep(0.26, 0.16, abs(co.x)) * _smoothstep(1.42, 1.34, co.z) * _smoothstep(1.24, 1.33, co.z)
-                ao *= (1.0 - 0.16 * armpit)
+                armpit = _smoothstep(0.25, 0.16, abs(co.x)) * _smoothstep(1.40, 1.33, co.z) * _smoothstep(1.25, 1.33, co.z)
+                ao *= (1.0 - 0.08 * armpit)
                 if tag == 2:
-                    ao *= 0.92
-            if ext < 0.5:
-                ao = min(ao, 0.32)
+                    ao *= 0.96
+            if tag == 0:
+                ao = min(ao, 0.64)
 
             v_rgba[v.index] = (
                 max(0.0, min(1.0, pin)),
                 garment_id,
-                max(0.22, min(1.0, ao)),
+                max(0.58, min(1.0, ao)),
                 ext,
             )
 
@@ -1172,7 +1251,7 @@ def paint_vertex_colors(body_obj, jersey, shorts):
         bm.free()
         me.update()
 
-    # Body vertex colors: G = 0.0 (body/skin/socks/boots), B = subtle grounding AO under collar/cuffs/shorts
+    # Body vertex colors: G = 0.0, B = clean soft grounding AO (min 0.92 -> ZERO bruised neck stain!)
     bm = bmesh.new()
     bm.from_mesh(body_obj.data)
     col_layer = bm.loops.layers.color.verify()
@@ -1180,13 +1259,12 @@ def paint_vertex_colors(body_obj, jersey, shorts):
         for loop in f.loops:
             co = loop.vert.co
             ao = 1.0
-            # Soft shadow on skin right under collar rim, sleeve cuffs, and shorts leg cuffs
-            if abs(co.x) < 0.10 and 1.46 <= co.z <= 1.525:
-                ao *= 0.85
+            if abs(co.x) < 0.10 and 1.46 <= co.z <= 1.515:
+                ao *= 0.94
             if abs(co.x) > 0.36 and abs(co.x) < 0.44 and co.z > 1.35:
-                ao *= 0.84
+                ao *= 0.92
             if 0.64 <= co.z <= 0.72:
-                ao *= 0.84
+                ao *= 0.92
             loop[col_layer] = (1.0, 0.0, ao, 1.0)
     bm.to_mesh(body_obj.data)
     bm.free()
@@ -1213,10 +1291,10 @@ def transfer_skin_weights(garment_obj, body_obj, rig, is_shorts=False):
     garment_obj.select_set(True)
     bpy.ops.object.modifier_apply(modifier=m.name)
 
-    # Enforce strict left/right leg separation below the crotch arch — NEVER pin mid-thigh verts to pelvis=1.0!
+    # Smooth biomechanical pelvis<->thigh hip deformation with ZERO abrupt z=0.860 hinge kink AND ZERO center curtain!
     if is_shorts:
         bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
-        bpy.ops.object.vertex_group_smooth(group_select_mode='ALL', factor=0.35, repeat=2, expand=0.0)
+        bpy.ops.object.vertex_group_smooth(group_select_mode='ALL', factor=0.45, repeat=4, expand=0.0)
         bpy.ops.object.mode_set(mode='OBJECT')
         right_leg_vgs = {vg.index for vg in garment_obj.vertex_groups if vg.name.endswith("_r") and ("thigh" in vg.name or "calf" in vg.name)}
         left_leg_vgs = {vg.index for vg in garment_obj.vertex_groups if vg.name.endswith("_l") and ("thigh" in vg.name or "calf" in vg.name)}
@@ -1224,37 +1302,79 @@ def transfer_skin_weights(garment_obj, body_obj, rig, is_shorts=False):
         thigh_r_vg = garment_obj.vertex_groups.get("thigh_r")
         pelvis_vg = garment_obj.vertex_groups.get("pelvis")
         for v in garment_obj.data.vertices:
-            if v.co.z < 0.888:
-                # Strictly one leg only — remove opposite leg AND remove pelvis drag below z=0.855 so ZERO center curtain forms!
+            z = v.co.z
+            ax = abs(v.co.x)
+            # 1. Strict left/right leg isolation below z=0.915 so legs NEVER bridge across midplane
+            if z < 0.892 or ax > 0.012:
                 if v.co.x >= 0.0:
                     for gi in right_leg_vgs:
                         garment_obj.vertex_groups[gi].remove([v.index])
-                    if pelvis_vg is not None and v.co.z < 0.860:
-                        pelvis_vg.remove([v.index])
-                    # Ensure vertex still has valid thigh_l weight
-                    rem = sum(g.weight for g in v.groups)
-                    if rem < 0.05 and thigh_l_vg is not None:
-                        thigh_l_vg.add([v.index], 1.0, 'REPLACE')
                 else:
                     for gi in left_leg_vgs:
                         garment_obj.vertex_groups[gi].remove([v.index])
-                    if pelvis_vg is not None and v.co.z < 0.860:
-                        pelvis_vg.remove([v.index])
-                    rem = sum(g.weight for g in v.groups)
-                    if rem < 0.05 and thigh_r_vg is not None:
-                        thigh_r_vg.add([v.index], 1.0, 'REPLACE')
-            elif v.co.z < 0.915:
-                # High crotch arch: remove cross-leg contamination while preserving smooth pelvis-to-thigh transition.
-                if v.co.x > 0.010:
+            # 2. Smooth biomechanical hip-joint pelvis<->thigh cosine ramp AND 100% pelvis-locked waistband!
+            # Locking waistband z >= 0.905 to 100% pelvis matches jersey hem weighting so shorts NEVER pierce jersey front!
+            if pelvis_vg is not None and thigh_l_vg is not None and thigh_r_vg is not None:
+                if z >= 0.905:
                     for gi in right_leg_vgs:
                         garment_obj.vertex_groups[gi].remove([v.index])
-                elif v.co.x < -0.010:
                     for gi in left_leg_vgs:
                         garment_obj.vertex_groups[gi].remove([v.index])
+                    pelvis_vg.add([v.index], 1.0, 'REPLACE')
+                else:
+                    # Smooth biomechanical pelvis<->thigh transition across z in [0.775, 0.905] (inner crotch [0.848, 0.905])
+                    inner_w = 1.0 - _smoothstep(0.025, 0.072, ax)
+                    z_lo = 0.775 * (1.0 - inner_w) + 0.848 * inner_w
+                    z_hi = 0.905
+                    pelv_frac = _smoothstep(z_lo, z_hi, z)
+                    if v.co.y > 0.01:
+                        pelv_frac = min(1.0, pelv_frac * 1.08)
+                    leg_vg = thigh_l_vg if v.co.x >= 0.0 else thigh_r_vg
+                    if pelv_frac <= 0.005:
+                        pelvis_vg.remove([v.index])
+                        leg_vg.add([v.index], 1.0, 'REPLACE')
+                    else:
+                        pelvis_vg.add([v.index], pelv_frac, 'REPLACE')
+                        leg_vg.add([v.index], 1.0 - pelv_frac, 'REPLACE')
+        # Gentle smoothing pass inside each leg/hip transition (keeps crotch crease smooth in deep squats/splits)
+        bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
+        bpy.ops.object.vertex_group_smooth(group_select_mode='ALL', factor=0.30, repeat=4, expand=0.0)
+        bpy.ops.object.mode_set(mode='OBJECT')
+        # Re-enforce zero cross-leg contamination below z=0.892 and zero leg leakage on waistband z >= 0.918
+        for v in garment_obj.data.vertices:
+            if v.co.z < 0.892:
+                opp = right_leg_vgs if v.co.x >= 0.0 else left_leg_vgs
+                for gi in opp:
+                    garment_obj.vertex_groups[gi].remove([v.index])
+            elif v.co.z >= 0.918 and pelvis_vg is not None:
+                for gi in right_leg_vgs:
+                    garment_obj.vertex_groups[gi].remove([v.index])
+                for gi in left_leg_vgs:
+                    garment_obj.vertex_groups[gi].remove([v.index])
+                pelvis_vg.add([v.index], 1.0, 'REPLACE')
     else:
         bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
         bpy.ops.object.vertex_group_smooth(group_select_mode='ALL', factor=0.30, repeat=1, expand=0.0)
         bpy.ops.object.mode_set(mode='OBJECT')
+        # 1. Strip any thigh-bone leakage on jersey bottom hem (z < 1.08) so hem tracks pelvis in lockstep with shorts waistband
+        leg_vgs = {vg.index for vg in garment_obj.vertex_groups if "thigh" in vg.name or "calf" in vg.name}
+        arm_vgs = {vg.index for vg in garment_obj.vertex_groups if "upperarm" in vg.name or "lowerarm" in vg.name}
+        pelvis_vg = garment_obj.vertex_groups.get("pelvis")
+        spine3_vg = garment_obj.vertex_groups.get("spine_03")
+        for v in garment_obj.data.vertices:
+            if v.co.z < 1.08:
+                for gi in leg_vgs:
+                    garment_obj.vertex_groups[gi].remove([v.index])
+                rem = sum(g.weight for g in v.groups)
+                if rem < 0.05 and pelvis_vg is not None:
+                    pelvis_vg.add([v.index], 1.0, 'REPLACE')
+            # 2. Strip stray upperarm leakage on the inner collar/trapezius ring so sprint arm-backswing NEVER pops rear collar!
+            if v.co.z > 1.44 and abs(v.co.x) < 0.125:
+                for gi in arm_vgs:
+                    garment_obj.vertex_groups[gi].remove([v.index])
+                rem = sum(g.weight for g in v.groups)
+                if rem < 0.05 and spine3_vg is not None:
+                    spine3_vg.add([v.index], 1.0, 'REPLACE')
 
     ab.normalize_weights(garment_obj, max_influences=4)
     from bl_ext.user_default.mpfb.services.rigservice import RigService
@@ -1268,14 +1388,18 @@ def prune_hidden_body_faces(body_obj):
     bm.from_mesh(body_obj.data)
     bm.verts.ensure_lookup_table()
 
-    # Restore safe shoulder body margin (now that cloth normals are 100% outward, keep inner neck/upper chest seamless!)
+    # Differentiate posterior (y > 0) vs anterior (y <= 0) neckline so upper-back trapezius skin NEVER pokes
+    # through the rear collar during sprint/slide forward lean, AND prune thigh skin above SHORTS_HEM_Z + 0.044
+    # while deeply tucking (-8.5mm) the retained 4.4cm inner thigh collar (paired with the 360-deg inward shorts
+    # hem return) so ZERO front-thigh skin EVER pokes through shorts AND ZERO green cuff pinhole is visible!
     def is_deep_hidden(co):
+        neck_cut = (JERSEY_NECK_Z_BACK - 0.010) if co.y > -0.015 else (JERSEY_NECK_Z_FRONT - 0.022)
         in_torso = (
             abs(co.x) < 0.25
-            and (SHORTS_HEM_Z + 0.080) < co.z < (JERSEY_NECK_Z_FRONT - 0.055)
+            and (SHORTS_HEM_Z + 0.044) < co.z < neck_cut
         )
         in_upper_arm_deep = (
-            0.16 <= abs(co.x) <= (JERSEY_SLEEVE_X - 0.060)
+            0.16 <= abs(co.x) <= (JERSEY_SLEEVE_X - 0.055)
             and 1.32 < co.z < 1.54
         )
         return in_torso or in_upper_arm_deep
@@ -1287,10 +1411,19 @@ def prune_hidden_body_faces(body_obj):
         loose = [v for v in bm.verts if not v.link_faces]
         if loose:
             bmesh.ops.delete(bm, geom=loose, context='VERTS')
+    # Deeply tuck retained inner-cuff thigh skin (4.4cm inside shorts hem) inward -8.5mm (17mm inside 8.5mm shorts wall!)
+    # so ZERO quadriceps skin pokes through in-game crouching/sprinting AND ZERO hollow cuff pinhole peeks through!
+    bm.normal_update()
+    tucked = 0
+    for v in bm.verts:
+        if abs(v.co.x) < 0.24 and (SHORTS_HEM_Z + 0.004) < v.co.z <= (SHORTS_HEM_Z + 0.062):
+            w = _smoothstep(SHORTS_HEM_Z + 0.004, SHORTS_HEM_Z + 0.030, v.co.z)
+            v.co -= v.normal * (0.0085 * w)
+            tucked += 1
     bm.to_mesh(body_obj.data)
     bm.free()
     body_obj.data.update()
-    log(f"pruned {removed} deep interior body faces (kept skin margin inside collar/cuffs/shorts)")
+    log(f"pruned {removed} deep interior body faces, tucked {tucked} inner-cuff thigh verts")
 
 
 def assign_head_face_uvs(body_obj):
@@ -1444,6 +1577,54 @@ def build_combined_lods(body_obj, jersey, shorts, rig, base_name, no_lods, colli
             bm_t.to_mesh(lod_obj.data)
         bm_t.free()
         lod_obj.data.update()
+
+        # Add 6 real masculine athletic craniofacial BlendShapes (Unity imports with delta positions + delta normals!)
+        # Strictly zeroed at hairline & ears so HairCapBuilder and ear anatomy stay 100% locked.
+        basis = lod_obj.shape_key_add(name="Basis", from_mix=False)
+        sk_names = [
+            "Face_JawWide",
+            "Face_Cheekbones",
+            "Face_BrowStrong",
+            "Face_NoseBroad",
+            "Face_LipFull",
+            "Face_ChinStrong",
+        ]
+        sks = {n: lod_obj.shape_key_add(name=n, from_mix=False) for n in sk_names}
+        for vi, v in enumerate(lod_obj.data.vertices):
+            co = v.co
+            if co.z < 1.565 or abs(co.x) > 0.115:
+                continue
+            kx = co.x
+            ky = co.z - 1.4906
+            kz = -(co.y + 0.0119) - 0.024
+            ax = abs(kx)
+            sx = 1.0 if kx >= 0.0 else -1.0
+            front = _smoothstep(-0.015, 0.040, kz)
+            # 1. Square masculine jaw / masseter width (+8.5mm lateral, +3mm forward)
+            jaw_w = front * _smoothstep(0.020, 0.048, ax) * _smoothstep(0.092, 0.068, ax) * _smoothstep(0.105, 0.132, ky) * _smoothstep(0.190, 0.160, ky)
+            if jaw_w > 1e-4:
+                sks["Face_JawWide"].data[vi].co = Vector((co.x + sx * 0.0085 * jaw_w, co.y - 0.0030 * jaw_w, co.z - 0.0020 * jaw_w))
+            # 2. High sculpted zygomatic cheekbones (+6.5mm out & forward)
+            chk_w = front * _smoothstep(0.024, 0.048, ax) * _smoothstep(0.085, 0.062, ax) * _smoothstep(0.174, 0.200, ky) * _smoothstep(0.228, 0.208, ky)
+            if chk_w > 1e-4:
+                sks["Face_Cheekbones"].data[vi].co = Vector((co.x + sx * 0.0062 * chk_w, co.y - 0.0042 * chk_w, co.z + 0.0015 * chk_w))
+            # 3. Athletic masculine supraorbital brow ridge (+5.5mm forward, -1.5mm down)
+            brw_w = _smoothstep(0.032, 0.068, kz) * _smoothstep(0.064, 0.028, ax) * _smoothstep(0.228, 0.240, ky) * _smoothstep(0.264, 0.248, ky)
+            if brw_w > 1e-4:
+                sks["Face_BrowStrong"].data[vi].co = Vector((co.x, co.y - 0.0055 * brw_w, co.z - 0.0014 * brw_w))
+            # 4. Nose alar breadth & dorsal bridge strength (+5.2mm width, +3.5mm projection)
+            nos_w = _smoothstep(0.048, 0.078, kz) * _smoothstep(0.028, 0.008, ax) * _smoothstep(0.178, 0.192, ky) * _smoothstep(0.232, 0.214, ky)
+            if nos_w > 1e-4:
+                sks["Face_NoseBroad"].data[vi].co = Vector((co.x + sx * 0.0048 * nos_w, co.y - 0.0032 * nos_w, co.z))
+            # 5. Fuller athletic lips (+3.6mm forward, +1.6mm plump vertical spread)
+            lip_w = _smoothstep(0.042, 0.070, kz) * _smoothstep(0.028, 0.010, ax) * _smoothstep(0.148, 0.156, ky) * _smoothstep(0.172, 0.164, ky)
+            if lip_w > 1e-4:
+                sy_l = 1.0 if ky > 0.1605 else -1.0
+                sks["Face_LipFull"].data[vi].co = Vector((co.x, co.y - 0.0036 * lip_w, co.z + sy_l * 0.0016 * lip_w))
+            # 6. Strong masculine chin projection & vertical length (+6.5mm forward, -5.5mm lower)
+            chn_w = _smoothstep(0.020, 0.056, kz) * _smoothstep(0.042, 0.014, ax) * _smoothstep(0.102, 0.122, ky) * _smoothstep(0.152, 0.134, ky)
+            if chn_w > 1e-4:
+                sks["Face_ChinStrong"].data[vi].co = Vector((co.x, co.y - 0.0062 * chn_w, co.z - 0.0052 * chn_w))
 
         # Unify material slots cleanly to M_Body (Eyes kept if present)
         ab.normalize_weights(lod_obj, max_influences=4)
@@ -1622,12 +1803,12 @@ def main():
     # 4. Enforce zero body/cloth intersections & clean layer order (jersey hem over shorts waistband)
     j_pen, j_worst = verify_no_intersections(jersey, collider_bvh, "jersey", push_margin=0.003)
     s_pen, s_worst = verify_no_intersections(shorts, collider_bvh, "shorts", push_margin=0.0025)
-    ensure_jersey_over_shorts(jersey, shorts, margin=0.0035)
+    ensure_jersey_over_shorts(jersey, shorts, margin=0.011)
 
     # 5. Add ribbed crew collar + inward-turned hem/cuff thickness, re-check post-subsurf clearance, orient outward, & UV0 atlas
     add_garment_rims_and_collar(jersey, shorts)
     # Catmull-Clark subsurf slightly shrinks curved cylinders inward — re-enforce exterior clearance so zero thigh/shoulder skin pokes through!
-    for g_obj, g_lbl, g_margin in ((jersey, "jersey_post_sub", 0.0040), (shorts, "shorts_post_sub", 0.0070)):
+    for g_obj, g_lbl, g_margin in ((jersey, "jersey_post_sub", 0.0045), (shorts, "shorts_post_sub", 0.0085)):
         bm_cl = bmesh.new()
         bm_cl.from_mesh(g_obj.data)
         tag_l = bm_cl.verts.layers.int.get("rim_tag")
@@ -1655,6 +1836,8 @@ def main():
         bm_cl.free()
         g_obj.data.update()
         log(f"post-subsurf clearance [{g_lbl}]: pushed {pushed_sub} exterior verts to >={g_margin*1000:.1f} mm")
+    # Re-enforce jersey hem cleanly outside shorts waistband AFTER post-subsurf push (eliminates ALL white shorts poke-through!)
+    ensure_jersey_over_shorts(jersey, shorts, margin=0.011)
     _orient_garment_normals(jersey, collider_bvh, "jersey")
     _orient_garment_normals(shorts, collider_bvh, "shorts")
     assign_kit_uv_atlas(jersey, shorts)
@@ -1667,7 +1850,31 @@ def main():
     # Remove collider now that simulation & AO bake are done
     bpy.data.objects.remove(collider, do_unlink=True)
 
-    # 7. Transfer smooth bone weights, encode Vertex Colors (pin/garment/AO/rim), prune hidden inner body
+    # 7. Smooth hip-joint skinning on body mesh + transfer smooth bone weights onto garments
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = basemesh
+    basemesh.select_set(True)
+    pelvis_b = basemesh.vertex_groups.get("pelvis")
+    tl_b = basemesh.vertex_groups.get("thigh_l")
+    tr_b = basemesh.vertex_groups.get("thigh_r")
+    if pelvis_b is not None and tl_b is not None and tr_b is not None:
+        # Smooth hip socket deformation on body mesh (eliminates trochanter/groin pinch in wide stances & kicks!)
+        for v in basemesh.data.vertices:
+            if 0.78 <= v.co.z <= 0.98 and abs(v.co.x) > 0.015:
+                p_frac = _smoothstep(0.79, 0.96, v.co.z)
+                leg_vg = tl_b if v.co.x >= 0.0 else tr_b
+                opp_vg = tr_b if v.co.x >= 0.0 else tl_b
+                opp_vg.remove([v.index])
+                # Blend existing weight gently toward smooth anatomical hip gradient
+                cur_p = 0.0
+                for g in v.groups:
+                    if g.group == pelvis_b.index:
+                        cur_p = g.weight
+                new_p = cur_p * 0.45 + p_frac * 0.55
+                pelvis_b.add([v.index], new_p, 'REPLACE')
+                leg_vg.add([v.index], 1.0 - new_p, 'REPLACE')
+        ab.normalize_weights(basemesh, max_influences=4)
+
     transfer_skin_weights(jersey, basemesh, rig, is_shorts=False)
     transfer_skin_weights(shorts, basemesh, rig, is_shorts=True)
     paint_vertex_colors(basemesh, jersey, shorts)

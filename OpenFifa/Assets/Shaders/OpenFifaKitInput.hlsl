@@ -71,21 +71,23 @@ CBUFFER_START(UnityPerMaterial)
     half _Dirt;
     half4 _DirtColor;
 
-    // 3D NeDO garment meshes (Vertex Color: R=pin, G=garmentID 0/0.5/1, B=AO, A=exterior)
+    // 3D NeDO garment meshes (Vertex Color: R=pin, G=garmentID 0/0.5/1, B=AO, A=0 interior / 0.58 collar / 1 exterior)
     float _HasGarmentMesh;
     float _HasClothNormalMap;
     float _HasClothAOMap;
     half _ClothNormalScale;
     half _ClothAOStrength;
+    float _HasClothKnitTile;
 
-    // Super-high-resolution facial detail maps (2K/4K canonical Face UV0 + 1K Iris/Brow atlas)
+    // Super-high-resolution facial detail maps (2K/4K canonical Face UV0 + 512px MicroTile + 1K Iris/Brow atlas)
     float _HasFaceDetailNormal;
     half _FaceDetailNormalScale;
     float _HasFaceDetailMask;
+    float _HasFaceMicroTile;
     float _HasFaceIrisBrow;
     float _HasFaceAlbedoOverride;
     half _FaceDetailStrength;
-    float4 _FaceMorph;       // per-player 3D craniofacial morphs: x jaw, y cheekbones, z brow/chin, w nose/lips
+    float4 _FaceMorph;       // subtle residual morph (primary craniofacial sculpting driven by 6 real FBX BlendShapes)
 CBUFFER_END
 
 // Pose-invariant per-player 3D craniofacial bone-structure morph (displaces strictly along skinned normalOS
@@ -135,8 +137,10 @@ TEXTURE2D(_KitNormal);
 TEXTURE2D(_KitMask);
 TEXTURE2D(_ClothNormalMap);
 TEXTURE2D(_ClothAOMap);
+TEXTURE2D(_ClothKnitTile);
 TEXTURE2D(_FaceDetailNormal);
 TEXTURE2D(_FaceDetailMask);
+TEXTURE2D(_FaceMicroTile);
 TEXTURE2D(_FaceIrisBrowTex);
 TEXTURE2D(_FaceAlbedoOverride);
 

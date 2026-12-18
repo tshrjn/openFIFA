@@ -5,21 +5,25 @@ using UnityEngine;
 namespace OpenFifa.Gameplay
 {
     /// <summary>
-    /// Procedural 3D strand-textured sculpted hair volume + feathered silhouette breakup cards for OpenFootball
-    /// (<see cref="HairStyle.Short"/>, <see cref="HairStyle.Curly"/>, and <see cref="HairStyle.Tied"/>).
-    /// Matches EA FC 26 hair architecture:
-    /// - High-resolution organically sculpted hair volume mesh (continuous smooth crown + barbershop temple/nape fade,
-    ///   zero fish-scale shingle grid, zero crown gap) textured with high-frequency anisotropic hair fibers.
-    /// - Selective ultra-fine feathered silhouette/fringe breakup cards around the forehead hairline & crown edge.
-    /// - 2-tier LODGroup (LOD0 detailed close-up hair, LOD1 ~320-tri opaque broadcast shell for iPad TBDR).
-    /// - <see cref="TinyNedoHairSimulation"/> (quadratic tip sway on all styles + GPU Tiny-NeDO v3 Cosserat rods on Tied).
+    /// EA FC 26 Hybrid Volumetric + Feathered Hairline Groom Builder for OpenFootball heads:
+    /// - High-resolution organically sculpted volumetric hair dome with analytical sculpted normals,
+    ///   clean barbershop ear-arch cutout (zero ear clipping!), and seamless non-mirror anisotropic fiber UVs
+    ///   (eliminates BOTH metallic pinecone/fish-scale cards AND flat Play-Doh blobs!).
+    /// - Selective ultra-fine feathered forehead hairline wisps OUTSIDE the sculpted fringe edge so the
+    ///   forehead transitions organically into individual strands without crown card clutter.
+    /// - 2-Tier LODGroup: LOD0 (0.032+) full groom; LOD1 opaque Cull-Back Early-Z/HSR shell (OpenFifa/HairOpaque).
+    /// - Live Tiny-NeDO v3 GPU Cosserat Rod binding for HairStyle.Tied ponytail ribbons + tip inertia on all styles.
     /// </summary>
     public static class HairCapBuilder
     {
         public const string HairTemplateMaterialPath = "Hair/OpenFifaHairTemplate";
+        public const string HairOpaqueTemplateMaterialPath = "Hair/OpenFifaHairLOD1Template";
         public const string HairAlbedoAlphaPath = "Hair/HairCard_AlbedoAlpha";
         public const string HairNormalPath = "Hair/HairCard_Normal";
         public const string HairIDMaskPath = "Hair/HairCard_IDMask";
+
+        public const int TiedPonytailStrandCount = 24;
+        public const int TiedPonytailNodesPerStrand = 6;
 
         private static readonly Vector3 HeadCentreBone = new Vector3(MannequinHeadSpace.CentreBoneX, MannequinHeadSpace.CentreBoneY, MannequinHeadSpace.CentreBoneZ);
         private const float HeadCentreKitY = MannequinHeadSpace.CentreKitY;
@@ -27,12 +31,14 @@ namespace OpenFifa.Gameplay
         private static readonly Vector3 KitUpInBone = new Vector3(0f, MannequinHeadSpace.UpBoneY, MannequinHeadSpace.UpBoneZ);
         private static readonly Vector3 KitFrontInBone = new Vector3(0f, MannequinHeadSpace.FrontBoneY, MannequinHeadSpace.FrontBoneZ);
 
-        private static readonly Vector3 CraniumCentre = new Vector3(0f, 0.240f, -0.012f);
-        private static readonly Vector3 CraniumRadii = new Vector3(0.090f, 0.106f, 0.121f);
+        private static readonly Vector3 CraniumCentre = new Vector3(0f, 0.236f, -0.015f);
+        private static readonly Vector3 CraniumRadii = new Vector3(0.0775f, 0.100f, 0.103f);
 
         private static readonly Dictionary<HairStyle, Mesh> Meshes = new Dictionary<HairStyle, Mesh>();
         private static readonly Dictionary<HairStyle, Mesh> Lod1Meshes = new Dictionary<HairStyle, Mesh>();
+        private static readonly Dictionary<HairStyle, int> PonytailVertOffsets = new Dictionary<HairStyle, int>();
         private static readonly Dictionary<Color32, Material> Materials = new Dictionary<Color32, Material>();
+        private static readonly Dictionary<Color32, Material> Lod1Materials = new Dictionary<Color32, Material>();
 
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int TipColorId = Shader.PropertyToID("_TipColor");
@@ -41,6 +47,7 @@ namespace OpenFifa.Gameplay
         private static readonly int IDMaskMapId = Shader.PropertyToID("_IDMaskMap");
 
         private static Material _templateMat;
+        private static Material _opaqueTemplateMat;
         private static Texture2D _hairAlbedoAlpha;
         private static Texture2D _hairNormal;
         private static Texture2D _hairIdMask;
@@ -67,9 +74,21 @@ namespace OpenFifa.Gameplay
                 : (style == HairStyle.Short || style == HairStyle.Curly || style == HairStyle.Tied
                    || style == HairStyle.Parted || style == HairStyle.Afro || style == HairStyle.Braids);
 
-        /// <summary>
-        /// Adds (or replaces) the 2-tier LOD 3D strand hair under the model's head bone and binds Tiny-NeDO hair dynamics.
-        /// </summary>
+        private static HairStyle CanonicalMeshStyle(HairStyle style)
+        {
+            switch (style)
+            {
+                case HairStyle.Curly:
+                case HairStyle.Afro:
+                    return HairStyle.Curly;
+                case HairStyle.Tied:
+                case HairStyle.Braids:
+                    return HairStyle.Tied;
+                default:
+                    return HairStyle.Short;
+            }
+        }
+
         public static MeshRenderer Attach(GameObject model, HairStyle style, Color colour)
         {
             if (model == null) return null;
@@ -94,9 +113,10 @@ namespace OpenFifa.Gameplay
                 root.transform.localRotation = r;
             }
 
+            var lod0Mesh = GetMesh(style);
             var lod0Go = new GameObject("Hair_LOD0");
             lod0Go.transform.SetParent(root.transform, false);
-            lod0Go.AddComponent<MeshFilter>().sharedMesh = GetMesh(style);
+            lod0Go.AddComponent<MeshFilter>().sharedMesh = lod0Mesh;
             var mr0 = lod0Go.AddComponent<MeshRenderer>();
             mr0.sharedMaterial = material;
             mr0.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
@@ -105,20 +125,21 @@ namespace OpenFifa.Gameplay
             lod1Go.transform.SetParent(root.transform, false);
             lod1Go.AddComponent<MeshFilter>().sharedMesh = GetLod1Mesh(style);
             var mr1 = lod1Go.AddComponent<MeshRenderer>();
-            mr1.sharedMaterial = material;
+            mr1.sharedMaterial = GetLod1Material(colour) ?? material;
             mr1.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
 
             var lodGroup = root.AddComponent<LODGroup>();
             lodGroup.SetLODs(new[]
             {
-                new LOD(0.06f, new Renderer[] { mr0 }),
-                new LOD(0.01f, new Renderer[] { mr1 }),
+                new LOD(0.032f, new Renderer[] { mr0 }),
+                new LOD(0.008f, new Renderer[] { mr1 }),
             });
             lodGroup.RecalculateBounds();
 
+            int ponyOff = PonytailVertOffsets.TryGetValue(style, out var off) ? off : -1;
             var hairSim = model.GetComponent<TinyNedoHairSimulation>();
             if (hairSim == null) hairSim = model.AddComponent<TinyNedoHairSimulation>();
-            hairSim.Initialize(head, root.transform, mr0, style);
+            hairSim.Initialize(head, root.transform, mr0, style, ponyOff);
 
             return mr0;
         }
@@ -141,6 +162,7 @@ namespace OpenFifa.Gameplay
             if (_hairResourcesLoaded) return;
             _hairResourcesLoaded = true;
             _templateMat = Resources.Load<Material>(HairTemplateMaterialPath);
+            _opaqueTemplateMat = Resources.Load<Material>(HairOpaqueTemplateMaterialPath);
             _hairAlbedoAlpha = Resources.Load<Texture2D>(HairAlbedoAlphaPath);
             _hairNormal = Resources.Load<Texture2D>(HairNormalPath);
             _hairIdMask = Resources.Load<Texture2D>(HairIDMaskPath);
@@ -162,17 +184,7 @@ namespace OpenFifa.Gameplay
                 if (shader == null) return null;
                 m = new Material(shader) { name = "Hair_" + ColorUtility.ToHtmlStringRGB(colour), hideFlags = HideFlags.DontSave };
             }
-
-            if (m.HasProperty(BaseColorId)) m.SetColor(BaseColorId, colour);
-            if (m.HasProperty(TipColorId))
-            {
-                var tip = new Color(
-                    Mathf.Clamp01(colour.r * 1.32f + 0.022f),
-                    Mathf.Clamp01(colour.g * 1.28f + 0.018f),
-                    Mathf.Clamp01(colour.b * 1.22f + 0.014f),
-                    1f);
-                m.SetColor(TipColorId, tip);
-            }
+            ConfigureHairColors(m, colour);
             if (_hairAlbedoAlpha != null && m.HasProperty(MainTexId)) m.SetTexture(MainTexId, _hairAlbedoAlpha);
             if (_hairNormal != null && m.HasProperty(BumpMapId)) m.SetTexture(BumpMapId, _hairNormal);
             if (_hairIdMask != null && m.HasProperty(IDMaskMapId)) m.SetTexture(IDMaskMapId, _hairIdMask);
@@ -180,62 +192,102 @@ namespace OpenFifa.Gameplay
             return m;
         }
 
+        private static Material GetLod1Material(Color colour)
+        {
+            Color32 key = colour;
+            if (Lod1Materials.TryGetValue(key, out var m) && m != null) return m;
+            EnsureHairResources();
+
+            if (_opaqueTemplateMat != null)
+            {
+                m = new Material(_opaqueTemplateMat) { name = "HairLOD1_" + ColorUtility.ToHtmlStringRGB(colour), hideFlags = HideFlags.DontSave };
+            }
+            else
+            {
+                var shader = Shader.Find("OpenFifa/HairOpaque");
+                if (shader == null) return null;
+                m = new Material(shader) { name = "HairLOD1_" + ColorUtility.ToHtmlStringRGB(colour), hideFlags = HideFlags.DontSave };
+            }
+            ConfigureHairColors(m, colour);
+            if (_hairAlbedoAlpha != null && m.HasProperty(MainTexId)) m.SetTexture(MainTexId, _hairAlbedoAlpha);
+            Lod1Materials[key] = m;
+            return m;
+        }
+
+        private static void ConfigureHairColors(Material m, Color colour)
+        {
+            if (m.HasProperty(BaseColorId)) m.SetColor(BaseColorId, colour);
+            if (m.HasProperty(TipColorId))
+            {
+                var tip = new Color(
+                    Mathf.Clamp01(colour.r * 1.40f + 0.028f),
+                    Mathf.Clamp01(colour.g * 1.34f + 0.022f),
+                    Mathf.Clamp01(colour.b * 1.26f + 0.016f),
+                    1f);
+                m.SetColor(TipColorId, tip);
+            }
+        }
+
         public static Mesh GetMesh(HairStyle style)
         {
             if (Meshes.TryGetValue(style, out var mesh) && mesh != null) return mesh;
 
-            var verts = new List<Vector3>(2048);
-            var normals = new List<Vector3>(2048);
-            var uvs = new List<Vector2>(2048);
-            var colors = new List<Color>(2048);
-            var tris = new List<int>(4096);
+            var verts = new List<Vector3>(2400);
+            var normals = new List<Vector3>(2400);
+            var uvs = new List<Vector2>(2400);
+            var colors = new List<Color>(2400);
+            var tris = new List<int>(4800);
 
-            if (style == HairStyle.Short || style == HairStyle.Parted)
+            var canonical = CanonicalMeshStyle(style);
+            int ponyOffset = -1;
+            if (canonical == HairStyle.Short)
             {
-                // High-res sculpted athletic textured crop + sleek barbershop fade + fine forehead fringe wisps
+                // High-res organically sculpted textured crop with barbershop ear arch + feathered forehead hairline wisps!
                 AddSculptedHairVolume(verts, normals, uvs, colors, tris, HairStyle.Short, 48, 22);
-                AddShortFringeBreakupWisps(verts, normals, uvs, colors, tris);
+                AddForeheadHairlineWisps(verts, normals, uvs, colors, tris, HairStyle.Short);
             }
-            else if (style == HairStyle.Curly || style == HairStyle.Afro || style == HairStyle.Braids)
+            else if (canonical == HairStyle.Curly)
             {
-                // High-res multi-scale sculpted tight afro-curl crown + clean temple fade + fuzzy silhouette micro-curls
+                // High-res multi-scale sculpted tight afro-curl crown + barbershop temple/ear fade + delicate hairline coils!
                 AddSculptedHairVolume(verts, normals, uvs, colors, tris, HairStyle.Curly, 48, 24);
-                AddCurlySilhouetteWisps(verts, normals, uvs, colors, tris);
+                AddForeheadHairlineWisps(verts, normals, uvs, colors, tris, HairStyle.Curly);
             }
             else
             {
-                // Sleek pulled-back volume + directional swept strands + bun + Tiny-NeDO Cosserat rod ponytail
-                AddSculptedHairVolume(verts, normals, uvs, colors, tris, HairStyle.Tied, 40, 18);
-                AddTiedStrandCards(verts, normals, uvs, colors, tris);
+                // Sleek pulled-back sculpted volume + bun + 24 live GPU Cosserat Rod ponytail ribbons!
+                AddSculptedHairVolume(verts, normals, uvs, colors, tris, HairStyle.Tied, 42, 18);
+                ponyOffset = AddTiedBunAndPonytail(verts, normals, uvs, colors, tris);
             }
+
+            PonytailVertOffsets[style] = ponyOffset;
 
             mesh = new Mesh { name = "HairCap_" + style, hideFlags = HideFlags.DontSave };
             mesh.SetVertices(verts);
-            mesh.SetNormals(normals);
+            mesh.SetNormals(normals); // Analytical sculpted normals + preserved card tube normals!
             mesh.SetUVs(0, uvs);
             mesh.SetColors(colors);
             mesh.SetTriangles(tris, 0);
-            mesh.RecalculateNormals(); // smooth normals across sculpted organic waves & curl domes!
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();
             Meshes[style] = mesh;
             return mesh;
         }
 
-        /// <summary>Lightweight opaque broadcast LOD1 hair shell (~320 tris, zero clip overdraw on iPad TBDR).</summary>
+        /// <summary>Lightweight OPAQUE Cull-Back LOD1 hair shell (~340 tris, zero clip/overdraw on iPad TBDR).</summary>
         public static Mesh GetLod1Mesh(HairStyle style)
         {
             if (Lod1Meshes.TryGetValue(style, out var mesh) && mesh != null) return mesh;
-            var verts = new List<Vector3>(256);
-            var normals = new List<Vector3>(256);
-            var uvs = new List<Vector2>(256);
-            var colors = new List<Color>(256);
-            var tris = new List<int>(512);
+            var verts = new List<Vector3>(320);
+            var normals = new List<Vector3>(320);
+            var uvs = new List<Vector2>(320);
+            var colors = new List<Color>(320);
+            var tris = new List<int>(640);
 
-            AddSculptedHairVolume(verts, normals, uvs, colors, tris, style, 18, 10);
-            if (style == HairStyle.Tied)
+            var canonical = CanonicalMeshStyle(style);
+            AddSculptedHairVolume(verts, normals, uvs, colors, tris, canonical, 18, 10);
+            if (canonical == HairStyle.Tied)
             {
-                AddBunEllipsoid(verts, normals, uvs, colors, tris, new Vector3(0f, 0.282f, -0.116f), new Vector3(0.032f, 0.028f, 0.030f), 10, 7);
+                AddBunEllipsoid(verts, normals, uvs, colors, tris, new Vector3(0f, 0.280f, -0.118f), new Vector3(0.032f, 0.028f, 0.030f), 10, 7);
             }
 
             mesh = new Mesh { name = "HairCap_LOD1_" + style, hideFlags = HideFlags.DontSave };
@@ -244,19 +296,29 @@ namespace OpenFifa.Gameplay
             mesh.SetUVs(0, uvs);
             mesh.SetColors(colors);
             mesh.SetTriangles(tris, 0);
-            mesh.RecalculateNormals();
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();
             Lod1Meshes[style] = mesh;
             return mesh;
         }
 
+        /// <summary>
+        /// Anatomical barbershop hairline with explicit EAR-ARCH CUTOUT so 3D hair geometry NEVER clips or overlaps
+        /// the upper ear helix in 3/4 or profile views!
+        /// </summary>
         public static float Hairline(float x, float z)
         {
             float nz = MannequinHeadSpace.Frontness(z);
-            float hl = Mathf.Lerp(0.150f, 0.288f, Smooth(-0.55f, 0.75f, nz));
+            float hl = Mathf.Lerp(0.152f, 0.288f, Smooth(-0.55f, 0.75f, nz));
             float ax = Mathf.Abs(x);
-            return Mathf.Min(hl, Mathf.Lerp(0.288f, 0.252f, Smooth(0.055f, 0.08f, ax) * Smooth(0.8f, 0.2f, nz)));
+            hl = Mathf.Min(hl, Mathf.Lerp(0.288f, 0.254f, Smooth(0.055f, 0.080f, ax) * Smooth(0.80f, 0.22f, nz)));
+
+            // Clean barbershop arch snugly above the ear helix (ear sits at z=-0.022, y=0.214, |x|>0.068 — zero bald canyon!)
+            float earBandZ = Smooth(-0.058f, -0.040f, z) * Smooth(0.020f, -0.002f, z);
+            float earSideX = Smooth(0.054f, 0.068f, ax);
+            float earArchY = 0.232f;
+            hl = Mathf.Lerp(hl, Mathf.Max(hl, earArchY), earBandZ * earSideX);
+            return hl;
         }
 
         private static float Smooth(float a, float b, float x)
@@ -284,89 +346,126 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
-        /// High-resolution organically sculpted volumetric hair dome with barbershop taper fade,
-        /// multi-octave sculpted hair waves / tight afro-curl clusters, and continuous tiled hair-strand UVs.
-        /// Eliminates both flat plastic blobs AND metallic fish-scale card shingles!
+        /// Evaluates the exact smooth polar angle phi where the barbershop hairline sits at azimuth theta,
+        /// with a natural masculine athletic M-temple recession and clean barbershop arch ABOVE the ears!
         /// </summary>
+        private static float HairlinePhiAt(float theta, HairStyle style)
+        {
+            // Binary-search exact phi where cranium surface.y == Hairline(surface.x, surface.z)
+            float lo = 0.25f, hi = 2.45f;
+            for (int iter = 0; iter < 10; iter++)
+            {
+                float mid = 0.5f * (lo + hi);
+                CraniumPoint(mid, theta, out var s, out _);
+                float hl = Hairline(s.x, s.z);
+                // Natural masculine slight temple recession + soft organic hairline variation (zero ruler-flat monk bangs!)
+                float frontW = Smooth(0.02f, 0.09f, s.z);
+                float templeRecess = frontW * Smooth(0.028f, 0.062f, Mathf.Abs(s.x)) * (style == HairStyle.Curly ? 0.004f : 0.008f);
+                float orgWave = (Mathf.Sin(theta * 11f) * 0.0022f + Mathf.Cos(theta * 19f + 0.8f) * 0.0016f) * frontW;
+                if (s.y > hl + templeRecess + orgWave) lo = mid;
+                else hi = mid;
+            }
+            return 0.5f * (lo + hi);
+        }
+
+        private static Vector3 EvalSculptedPoint(HairStyle style, float phi, float theta, float maxPhi, out float crownWeight, out float edgeFade, out float aoVal)
+        {
+            CraniumPoint(phi, theta, out var surface, out var n);
+            // Smooth distance from exact continuous hairline curve (0 at boundary -> 1 well inside scalp)
+            float fromEdge = Mathf.Max(0f, maxPhi - phi);
+            // Soft gradual taper over the front/temple 0.30 rad so there is NEVER a thick blunt monk-bangs shelf!
+            float frontW = Smooth(0.01f, 0.09f, surface.z);
+            float taperSpan = Mathf.Lerp(0.18f, 0.34f, frontW);
+            edgeFade = Smooth(0.0f, taperSpan, fromEdge);
+            crownWeight = 1f - Smooth(0.45f, 1.15f, phi);
+            float frontBoost = Smooth(-0.02f, 0.08f, surface.z) * crownWeight * edgeFade;
+
+            float height;
+            if (style == HairStyle.Curly)
+            {
+                // Athletic Bellingham/Saka curly taper fade: tapered temples, plush multi-scale afro-curl crown!
+                float baseThick = Mathf.Lerp(0.0014f, 0.0140f, Smooth(0.08f, 0.72f, crownWeight)) + frontBoost * 0.0025f;
+                float px = surface.x * 118f, py = surface.y * 118f, pz = surface.z * 118f;
+                float c1 = Mathf.Sin(px * 1.1f + pz * 0.9f) * Mathf.Cos(py * 1.3f - px * 0.7f);
+                float c2 = Mathf.Sin(px * 1.9f - py * 1.6f + 1.2f) * Mathf.Sin(pz * 2.1f + px * 0.8f);
+                float c3 = Mathf.Cos(px * 2.8f + py * 2.4f - pz * 2.5f);
+                float c4 = Mathf.Sin(theta * 13f + phi * 11f) * Mathf.Cos(theta * 7f - phi * 15f);
+                float curlRelief = 0.36f * c1 + 0.30f * c2 + 0.22f * c3 + 0.12f * c4;
+                float curlAmp = Mathf.Lerp(0.0010f, 0.0052f, crownWeight);
+                height = (baseThick + curlRelief * curlAmp) * edgeFade;
+                aoVal = Mathf.Clamp01(0.70f + 0.28f * curlRelief);
+            }
+            else if (style == HairStyle.Short)
+            {
+                // Modern athletic textured crop (Cole Palmer / Saliba): sleek tapered fade sides, sculpted swept top!
+                float baseThick = Mathf.Lerp(0.0012f, 0.0095f, Smooth(0.06f, 0.75f, crownWeight)) + frontBoost * 0.0032f;
+                float px = surface.x * 78f, py = surface.y * 78f, pz = surface.z * 78f;
+                float w1 = Mathf.Sin(px * 1.3f + pz * 0.45f + 0.6f) * Mathf.Cos(pz * 0.95f - px * 0.35f);
+                float w2 = Mathf.Sin(px * 2.5f - pz * 1.1f + py * 0.8f);
+                float w3 = Mathf.Cos(theta * 9f + phi * 4f);
+                float waveRelief = 0.50f * w1 + 0.32f * w2 + 0.18f * w3;
+                float waveAmp = Mathf.Lerp(0.0005f, 0.0028f, crownWeight);
+                height = (baseThick + waveRelief * waveAmp) * edgeFade;
+                aoVal = Mathf.Clamp01(0.78f + 0.20f * waveRelief);
+            }
+            else
+            {
+                // Sleek pulled-back Van Dijk Tied hair with subtle swept-back tension grooves
+                float baseThick = Mathf.Lerp(0.0012f, 0.0052f, crownWeight);
+                float groove = Mathf.Sin(theta * 18f) * 0.0007f + Mathf.Cos(theta * 31f + phi * 3f) * 0.0004f;
+                height = (baseThick + groove) * edgeFade;
+                aoVal = Mathf.Clamp01(0.82f + 0.14f * Mathf.Sin(theta * 18f));
+            }
+
+            // Tuck boundary ring flush -3.8mm into the scalp fade so temples/forehead NEVER float off the skull!
+            float sink = Mathf.Lerp(-0.0038f, 0f, Smooth(0.0f, 0.10f, fromEdge));
+            return surface + n * (height + sink);
+        }
+
         private static void AddSculptedHairVolume(
             List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs, List<Color> colors, List<int> tris,
             HairStyle style, int lon, int lat)
         {
             int baseIndex = verts.Count;
-            var keep = new bool[(lon + 1) * (lat + 1)];
             float stripSelect = (style == HairStyle.Curly) ? 0.75f : 0.0f;
+            const float eps = 0.008f;
+
+            // Precompute exact smooth hairline phi per longitude column -> ZERO stair-step grid boundary!
+            var maxPhis = new float[lon + 1];
+            for (int i = 0; i <= lon; i++)
+            {
+                float theta = (i / (float)lon) * Mathf.PI * 2f;
+                maxPhis[i] = HairlinePhiAt(theta, style);
+            }
 
             for (int j = 0; j <= lat; j++)
             {
                 float v = j / (float)lat;
-                float phi = 0.012f + v * (Mathf.PI * 0.76f);
                 for (int i = 0; i <= lon; i++)
                 {
                     float uFrac = i / (float)lon;
                     float theta = uFrac * Mathf.PI * 2f;
-                    CraniumPoint(phi, theta, out var surface, out var n);
+                    float maxPhi = maxPhis[i];
+                    float phi = Mathf.Lerp(0.015f, maxPhi, v);
 
-                    float hl = Hairline(surface.x, surface.z);
-                    float above = surface.y - hl;
-                    // Smooth taper flush into the painted barbershop fade right at the hairline (zero hard rim!)
-                    float edgeFade = Smooth(-0.004f, 0.028f, above);
-                    float crownWeight = 1f - Smooth(0.45f, 1.15f, phi);
-                    float frontBoost = Smooth(-0.02f, 0.08f, surface.z) * crownWeight;
-
-                    float height;
-                    float aoVal;
-                    if (style == HairStyle.Curly)
-                    {
-                        // Modern athletic curly taper fade (Bellingham / Saka): tight temples, plush bumpy afro-curl crown!
-                        float baseThick = Mathf.Lerp(0.0022f, 0.0135f, Smooth(0.08f, 0.72f, crownWeight)) + frontBoost * 0.003f;
-                        // 5 non-aligned 3D curl harmonics -> organic tight afro-curl clusters (never regular stripes!)
-                        float px = surface.x * 115f, py = surface.y * 115f, pz = surface.z * 115f;
-                        float c1 = Mathf.Sin(px * 1.1f + pz * 0.9f) * Mathf.Cos(py * 1.3f - px * 0.7f);
-                        float c2 = Mathf.Sin(px * 1.9f - py * 1.6f + 1.2f) * Mathf.Sin(pz * 2.1f + px * 0.8f);
-                        float c3 = Mathf.Cos(px * 2.8f + py * 2.4f - pz * 2.5f);
-                        float c4 = Mathf.Sin(theta * 13f + phi * 11f) * Mathf.Cos(theta * 7f - phi * 15f);
-                        float curlRelief = (0.36f * c1 + 0.30f * c2 + 0.22f * c3 + 0.12f * c4);
-                        float curlAmp = Mathf.Lerp(0.0012f, 0.0048f, crownWeight);
-                        height = (baseThick + curlRelief * curlAmp) * edgeFade;
-                        // Subtle darker crevices in between curl clusters -> deep tactile 3D curl definition!
-                        aoVal = Mathf.Clamp01(0.68f + 0.32f * curlRelief);
-                    }
-                    else if (style == HairStyle.Short)
-                    {
-                        // Athletic textured crop (Cole Palmer / Saliba / Raya): tight barbershop fade on sides, swept wave top!
-                        float baseThick = Mathf.Lerp(0.0018f, 0.0095f, Smooth(0.05f, 0.75f, crownWeight)) + frontBoost * 0.0042f;
-                        // Asymmetric forward-swept layered locks & natural slight parting wave
-                        float px = surface.x * 75f, py = surface.y * 75f, pz = surface.z * 75f;
-                        float w1 = Mathf.Sin(px * 1.3f + pz * 0.45f + 0.6f) * Mathf.Cos(pz * 0.95f - px * 0.35f);
-                        float w2 = Mathf.Sin(px * 2.5f - pz * 1.1f + py * 0.8f);
-                        float w3 = Mathf.Cos(theta * 9f + phi * 4f);
-                        float waveRelief = 0.50f * w1 + 0.32f * w2 + 0.18f * w3;
-                        float waveAmp = Mathf.Lerp(0.0006f, 0.0026f, crownWeight);
-                        height = (baseThick + waveRelief * waveAmp) * edgeFade;
-                        aoVal = Mathf.Clamp01(0.76f + 0.22f * waveRelief);
-                    }
+                    Vector3 p = EvalSculptedPoint(style, phi, theta, maxPhi, out float crownW, out float edgeFade, out float aoVal);
+                    float maxPhiNext = maxPhis[(i + 1) % lon];
+                    Vector3 pPhi = EvalSculptedPoint(style, Mathf.Min(phi + eps, maxPhi), theta, maxPhi, out _, out _, out _);
+                    Vector3 pThe = EvalSculptedPoint(style, Mathf.Min(phi, maxPhiNext), theta + eps, maxPhiNext, out _, out _, out _);
+                    Vector3 n = Vector3.Cross(pPhi - p, pThe - p);
+                    if (n.sqrMagnitude < 1e-10f) CraniumPoint(phi, theta, out _, out n);
                     else
                     {
-                        // Tied (Van Dijk): sleek tight pulled-back hair with subtle swept-back tension grooves
-                        float baseThick = Mathf.Lerp(0.0020f, 0.0052f, crownWeight);
-                        float groove = Mathf.Sin(theta * 18f) * 0.0007f + Mathf.Cos(theta * 31f + phi * 3f) * 0.0004f;
-                        height = (baseThick + groove) * edgeFade;
-                        aoVal = Mathf.Clamp01(0.80f + 0.16f * Mathf.Sin(theta * 18f));
+                        n.Normalize();
+                        CraniumPoint(phi, theta, out _, out var refN);
+                        if (Vector3.Dot(n, refN) < 0f) n = -n;
                     }
-
-                    // Pull vertices gently inward right below hairline so outer seam tucks invisibly into the head
-                    float sink = (above < 0.002f) ? -0.0018f : 0f;
-                    var p = surface + n * (height + sink);
-                    keep[j * (lon + 1) + i] = above > -0.003f;
 
                     verts.Add(KitToBone(p));
                     normals.Add(KitDirToBone(n));
-                    // High-frequency tiled UVs along scalp flow (mirror-repeated cleanly inside ResolveHairUV)
                     float uTile = style == HairStyle.Curly ? 9.0f : 7.0f;
-                    float vTile = style == HairStyle.Curly ? 5.0f : 3.5f;
-                    uvs.Add(new Vector2(uFrac * uTile, v * vTile));
-                    // R = rootToTip (higher on crown peaks), G = sculpted crease AO, B = strip selector, A = 1.0 (solid volume)
-                    colors.Add(new Color(Mathf.Lerp(0.25f, 0.78f, crownWeight * edgeFade), aoVal, stripSelect, 1.0f));
+                    uvs.Add(new Vector2(uFrac * uTile, v));
+                    colors.Add(new Color(Mathf.Lerp(0.28f, 0.80f, crownW * edgeFade), aoVal, stripSelect, 1.0f));
                 }
             }
 
@@ -375,7 +474,6 @@ namespace OpenFifa.Gameplay
                 for (int i = 0; i < lon; i++)
                 {
                     int a = j * (lon + 1) + i, b = a + 1, c = a + lon + 1, d = c + 1;
-                    if (!(keep[a] && keep[b] && keep[c] && keep[d])) continue;
                     tris.Add(baseIndex + a); tris.Add(baseIndex + c); tris.Add(baseIndex + b);
                     tris.Add(baseIndex + b); tris.Add(baseIndex + c); tris.Add(baseIndex + d);
                 }
@@ -410,18 +508,15 @@ namespace OpenFifa.Gameplay
                 Vector3 surfP = CraniumCentre + Vector3.Scale(ellDir / ellLen, CraniumRadii);
                 Vector3 surfN = new Vector3(ellDir.x / (CraniumRadii.x * ellLen), ellDir.y / (CraniumRadii.y * ellLen), ellDir.z / (CraniumRadii.z * ellLen)).normalized;
 
-                float backClamp = surfP.z < -0.06f ? 0.55f : 1.0f;
-                float loft = baseHeight + (archHeight * Mathf.Sin(t * Mathf.PI) + tipLoft * t * (1f - 0.35f * t)) * backClamp;
-                float curlLat = curlAmp * Mathf.Sin(t * Mathf.PI * 2.5f + seed * 6.28318f) * t;
-                float curlOut = curlAmp * 0.40f * Mathf.Cos(t * Mathf.PI * 2.5f + seed * 6.28318f) * t * backClamp;
+                float loft = baseHeight + (archHeight * Mathf.Sin(t * Mathf.PI) + tipLoft * t * (1f - 0.55f * t));
+                float curlLat = curlAmp * Mathf.Sin(t * Mathf.PI * 2.2f + seed * 6.28318f) * t;
+                Vector3 cur = surfP + surfN * loft + side * curlLat;
 
-                Vector3 cur = surfP + surfN * (loft + curlOut) + side * curlLat;
-
-                float hw = halfWidth * (1f - 0.42f * t * t);
-                Vector3 pL = cur - side * hw - surfN * (hw * 0.14f);
-                Vector3 pR = cur + side * hw - surfN * (hw * 0.14f);
-                Vector3 nL = (surfN - side * 0.22f).normalized;
-                Vector3 nR = (surfN + side * 0.22f).normalized;
+                float hw = halfWidth * (1f - 0.45f * t * t);
+                Vector3 pL = cur - side * hw;
+                Vector3 pR = cur + side * hw;
+                Vector3 nL = (surfN - side * 0.16f).normalized;
+                Vector3 nR = (surfN + side * 0.16f).normalized;
 
                 verts.Add(KitToBone(pL));
                 verts.Add(KitToBone(pR));
@@ -443,114 +538,53 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
-        /// Ultra-fine feathered fringe & silhouette breakup wisps for Short hair (Cole Palmer textured hairline),
-        /// with ZERO shiny fish-scale shingle grid across the top of the head!
+        /// Organic diagonal feathered forehead fringe wisps seated smoothly at the tapered hairline
+        /// (breaks up the forehead hairline naturally like Cole Palmer / Bellingham with ZERO monk-bangs wall!).
         /// </summary>
-        private static void AddShortFringeBreakupWisps(
-            List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs, List<Color> colors, List<int> tris)
+        private static void AddForeheadHairlineWisps(
+            List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs, List<Color> colors, List<int> tris,
+            HairStyle style)
         {
-            int seedIdx = 200;
-            // 1. Feathered forehead fringe wisps breaking up the front hairline naturally
-            for (int i = 0; i < 24; i++)
-            {
-                float s1 = Hash(seedIdx++);
-                float s2 = Hash(seedIdx++);
-                float s3 = Hash(seedIdx++);
-                float u = (i + 0.5f) / 24f;
-                float theta = Mathf.Lerp(-0.92f, 0.92f, u) + (s1 - 0.5f) * 0.06f;
-                float phi = Mathf.Lerp(0.62f, 0.78f, s2);
-                CraniumPoint(phi, theta, out var surf, out var nrm);
-                Vector3 flow = new Vector3(0.28f + (s3 - 0.5f) * 0.35f, -0.68f, 0.65f).normalized;
-                AddHairCard(verts, normals, uvs, colors, tris, surf, nrm, flow,
-                    0.024f + 0.012f * s2, 0.0085f, 0.0065f, 0.0040f, 0.0022f, 0.0018f, 2, 0.90f, s1);
-            }
+            int seedIdx = style == HairStyle.Curly ? 620 : 220;
+            int strip = style == HairStyle.Curly ? 3 : 2;
+            float baseH = style == HairStyle.Curly ? 0.0042f : 0.0032f;
+            float curlA = style == HairStyle.Curly ? 0.0028f : 0.0014f;
 
-            // 2. Soft silhouette flyaway locks along upper crown ridge (breaks up outer profile edge!)
-            for (int i = 0; i < 22; i++)
+            for (int i = 0; i < 38; i++)
             {
                 float s1 = Hash(seedIdx++);
                 float s2 = Hash(seedIdx++);
                 float s3 = Hash(seedIdx++);
-                float theta = (i / 22f) * Mathf.PI * 2f + s1 * 0.2f;
-                float phi = Mathf.Lerp(0.24f, 0.56f, s2);
+                float u = (i + 0.5f) / 38f;
+                float theta = Mathf.Lerp(-0.92f, 0.92f, u) + (s1 - 0.5f) * 0.045f;
+                float maxPhi = HairlinePhiAt(theta, style);
+                float phi = maxPhi - Mathf.Lerp(0.08f, 0.22f, s2);
                 CraniumPoint(phi, theta, out var surf, out var nrm);
-                Vector3 flow = new Vector3(Mathf.Sin(theta) * 0.45f + 0.22f, -0.25f, Mathf.Cos(theta) * 0.45f + 0.55f).normalized;
+                // Asymmetric diagonal textured sweep across forehead (Cole Palmer style, zero straight bangs!)
+                float sweepX = style == HairStyle.Curly ? ((s3 - 0.5f) * 0.55f) : (0.34f + (s3 - 0.5f) * 0.30f);
+                Vector3 flow = new Vector3(sweepX, -0.74f, 0.58f).normalized;
                 AddHairCard(verts, normals, uvs, colors, tris, surf, nrm, flow,
-                    0.028f + 0.010f * s3, 0.0090f, 0.0085f, 0.0038f, 0.0025f, 0.0020f, 2, 0.94f, s1);
+                    0.017f + 0.011f * s2, 0.0065f, baseH, 0.0020f, 0.0004f, curlA, strip, 0.90f, s1);
             }
         }
 
-        /// <summary>
-        /// Soft outer silhouette micro-curl wisps hugging the high curly crown & hairline edge
-        /// (gives authentic fuzzy backlit curl silhouette with ZERO shiny crown glare blotch!).
-        /// </summary>
-        private static void AddCurlySilhouetteWisps(
-            List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs, List<Color> colors, List<int> tris)
-        {
-            int seedIdx = 600;
-            // Ring 1: Forehead hairline micro-curls
-            for (int i = 0; i < 24; i++)
-            {
-                float s1 = Hash(seedIdx++);
-                float s2 = Hash(seedIdx++);
-                float s3 = Hash(seedIdx++);
-                float theta = Mathf.Lerp(-1.15f, 1.15f, (i + 0.5f) / 24f) + (s1 - 0.5f) * 0.08f;
-                float phi = Mathf.Lerp(0.64f, 0.80f, s2);
-                CraniumPoint(phi, theta, out var surf, out var nrm);
-                Vector3 flow = new Vector3((s3 - 0.5f) * 0.7f, -0.55f, 0.75f).normalized;
-                AddHairCard(verts, normals, uvs, colors, tris, surf, nrm, flow,
-                    0.020f + 0.009f * s2, 0.0095f, 0.0095f, 0.0045f, 0.0035f, 0.0042f, 3, 0.88f, s1);
-            }
-
-            // Ring 2: Outer upper-crown silhouette curl halo (strictly along mid-phi silhouette, NOT flat cards on top pole!)
-            for (int i = 0; i < 32; i++)
-            {
-                float s1 = Hash(seedIdx++);
-                float s2 = Hash(seedIdx++);
-                float s3 = Hash(seedIdx++);
-                float theta = (i / 32f) * Mathf.PI * 2f + (s1 - 0.5f) * 0.18f;
-                float phi = Mathf.Lerp(0.32f, 0.68f, s2);
-                CraniumPoint(phi, theta, out var surf, out var nrm);
-                float swirl = theta + (s3 - 0.5f) * 1.8f;
-                Vector3 flow = new Vector3(Mathf.Sin(swirl) * 0.7f, 0.25f, Mathf.Cos(swirl) * 0.7f).normalized;
-                AddHairCard(verts, normals, uvs, colors, tris, surf, nrm, flow,
-                    0.022f + 0.010f * s3, 0.0095f, 0.0125f, 0.0055f, 0.0040f, 0.0050f, 3, 0.92f, s1);
-            }
-        }
-
-        private static void AddTiedStrandCards(
+        private static int AddTiedBunAndPonytail(
             List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs, List<Color> colors, List<int> tris)
         {
             Vector3 knotKit = new Vector3(0f, 0.278f, -0.118f);
-            int seedIdx = 900;
-            // Fine pulled-back flyaway strands converging into the occipital bun
-            float[] ringPhis = { 0.42f, 0.72f };
-            int[] ringCounts = { 22, 24 };
-            for (int r = 0; r < ringPhis.Length; r++)
-            {
-                for (int i = 0; i < ringCounts[r]; i++)
-                {
-                    float s1 = Hash(seedIdx++);
-                    float theta = ((i + r * 0.5f) / ringCounts[r]) * Mathf.PI * 2f;
-                    CraniumPoint(ringPhis[r], theta, out var surf, out var nrm);
-                    if (surf.y < Hairline(surf.x, surf.z) + 0.010f) continue;
-                    Vector3 toKnot = (knotKit - surf).normalized;
-                    float len = Mathf.Clamp(Vector3.Distance(surf, knotKit) * 0.45f, 0.026f, 0.056f);
-                    AddHairCard(verts, normals, uvs, colors, tris, surf, nrm, toKnot,
-                        len, 0.010f, 0.0042f, 0.0022f, 0.0015f, 0.0008f, 2, 0.90f, s1);
-                }
-            }
-
-            // Sculpted textured bun + soft downward-draping layered ponytail (driven by Tiny-NeDO v3 Cosserat rods!)
             AddBunEllipsoid(verts, normals, uvs, colors, tris, knotKit, new Vector3(0.031f, 0.027f, 0.028f), 14, 10);
-            for (int i = 0; i < 24; i++)
+
+            int seedIdx = 900;
+            int ponyStartVert = verts.Count;
+            for (int i = 0; i < TiedPonytailStrandCount; i++)
             {
                 float s1 = Hash(seedIdx++);
                 float s2 = Hash(seedIdx++);
-                float ang = (i / 24f) * Mathf.PI * 2f;
+                float ang = (i / (float)TiedPonytailStrandCount) * Mathf.PI * 2f;
                 Vector3 start = knotKit + new Vector3(Mathf.Cos(ang) * 0.015f, Mathf.Sin(ang) * 0.012f, -0.012f);
-                AddFreePonytailRibbon(verts, normals, uvs, colors, tris, start, ang, 0.068f + 0.030f * s1, 0.011f, i % 3 == 0 ? 2 : 1, s2);
+                AddFreePonytailRibbon(verts, normals, uvs, colors, tris, start, ang, 0.072f + 0.028f * s1, 0.011f, i % 3 == 0 ? 2 : 1, s2);
             }
+            return ponyStartVert;
         }
 
         private static void AddBunEllipsoid(
@@ -569,7 +603,7 @@ namespace OpenFifa.Gameplay
                     var dir = new Vector3(Mathf.Sin(phi) * Mathf.Sin(theta), Mathf.Cos(phi), Mathf.Sin(phi) * Mathf.Cos(theta));
                     verts.Add(KitToBone(Vector3.Scale(dir, radii) + centre));
                     normals.Add(KitDirToBone(new Vector3(dir.x / radii.x, dir.y / radii.y, dir.z / radii.z).normalized));
-                    uvs.Add(new Vector2(u * 4.0f, v * 2.0f));
+                    uvs.Add(new Vector2(u * 4.0f, v));
                     colors.Add(new Color(0.55f, 0.85f, 0.0f, 1.0f));
                 }
             }
@@ -588,7 +622,7 @@ namespace OpenFifa.Gameplay
             List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs, List<Color> colors, List<int> tris,
             Vector3 root, float radialAng, float length, float halfWidth, int stripIndex, float seed)
         {
-            const int Segs = 5;
+            const int Segs = TiedPonytailNodesPerStrand - 1;
             int baseIndex = verts.Count;
             Vector3 outDir = new Vector3(Mathf.Cos(radialAng) * 0.30f, -0.25f, -0.55f).normalized;
             Vector3 side = Vector3.Cross(outDir, Vector3.down);

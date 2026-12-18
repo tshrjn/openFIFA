@@ -1,31 +1,33 @@
 // OpenFifa Anisotropic Strand Hair Shader (URP 17 / Unity 6.3).
 //
-// Kajiya-Kay / Marschner dual-lobe anisotropic specular (primary shifted R lobe +
-// warm melanin-tinted TRT secondary lobe + restrained backlit Fresnel rim),
-// seamless high-frequency strand-textured sculpted volume + feathered silhouette breakup cards,
-// per-strand melanin color jitter, root-to-tip AO darkening, _HairInertia tip sway,
-// additional lights, and DepthNormals/ShadowCaster/DepthOnly passes.
+// Marschner / Kajiya-Kay dual-lobe anisotropic specular (primary cuticle R lobe +
+// warm melanin-tinted TRT secondary lobe + backlit stadium Fresnel rim halo),
+// MSAA AlphaToMask feathered tips, per-strand melanin jitter, root-to-tip AO,
+// _HairInertia dynamic tip sway, live Tiny-NeDO v3 GPU Cosserat Rod vertex pulling
+// (_TINY_NEDO_HAIR_RODS), URP Forward+ cluster lighting, and compliant Shadow/Depth/DepthNormals.
 Shader "OpenFifa/Hair"
 {
     Properties
     {
         _BaseColor("Hair Base Colour", Color) = (0.09, 0.06, 0.04, 1)
-        _TipColor("Hair Tip Tint", Color) = (0.15, 0.11, 0.08, 1)
+        _TipColor("Hair Tip Tint", Color) = (0.16, 0.12, 0.09, 1)
         [NoScaleOffset] _MainTex("Hair Card Albedo/Alpha", 2D) = "white" {}
         [NoScaleOffset][Normal] _BumpMap("Hair Card Normal", 2D) = "bump" {}
         [NoScaleOffset] _IDMaskMap("Hair Card ID/RootTip/Depth/Trans", 2D) = "white" {}
-        _Cutoff("Alpha Cutoff", Range(0.05, 0.85)) = 0.30
+        _Cutoff("Alpha Cutoff", Range(0.05, 0.85)) = 0.28
         _BumpScale("Normal Scale", Range(0, 2)) = 0.90
-        _PrimaryShift("Primary Spec Shift", Range(-1, 1)) = -0.10
-        _SecondaryShift("Secondary Spec Shift", Range(-1, 1)) = 0.22
-        _PrimaryExp("Primary Spec Exponent", Range(8, 256)) = 112
-        _SecondaryExp("Secondary Spec Exponent", Range(4, 128)) = 28
-        _PrimarySpec("Primary Spec Strength", Range(0, 2.0)) = 0.24
-        _SecondarySpec("Secondary Spec Strength", Range(0, 2.0)) = 0.28
-        _RimStrength("Backlit Rim / Transmission", Range(0, 2.0)) = 0.36
-        _RootAO("Root AO Darkening", Range(0, 1)) = 0.44
+        _PrimaryShift("Primary Spec Shift", Range(-1, 1)) = -0.08
+        _SecondaryShift("Secondary Spec Shift", Range(-1, 1)) = 0.20
+        _PrimaryExp("Primary Spec Exponent", Range(8, 256)) = 92
+        _SecondaryExp("Secondary Spec Exponent", Range(4, 128)) = 24
+        _PrimarySpec("Primary Spec Strength", Range(0, 2.0)) = 0.36
+        _SecondarySpec("Secondary Spec Strength", Range(0, 2.0)) = 0.36
+        _RimStrength("Backlit Rim / Transmission", Range(0, 2.0)) = 0.50
+        _RootAO("Root AO Darkening", Range(0, 1)) = 0.40
         _StrandVariation("Per-Strand Melanin Jitter", Range(0, 0.5)) = 0.26
         _HairInertia("Dynamic Tip Sway OS (xyz, scale)", Vector) = (0, 0, 0, 0)
+        _RibbonVertOffset("Cosserat Rod Ribbon Vertex Offset", Float) = -1
+        _RibbonVertCount("Cosserat Rod Ribbon Vertex Count", Float) = 0
     }
 
     SubShader
@@ -57,30 +59,53 @@ Shader "OpenFifa/Hair"
             half _RootAO;
             half _StrandVariation;
             float4 _HairInertia;
+            float _RibbonVertOffset;
+            float _RibbonVertCount;
         CBUFFER_END
 
         TEXTURE2D(_MainTex);
         TEXTURE2D(_BumpMap);
         TEXTURE2D(_IDMaskMap);
 
+        #if defined(_TINY_NEDO_HAIR_RODS)
+        StructuredBuffer<float4> _RibbonPos;
+        StructuredBuffer<float4> _RibbonNorm;
+        #endif
+
         float3 ApplyHairTipInertia(float3 posOS, half4 vcol)
         {
-            // Pin sculpted volume (vcol.a > 0.5) & strand roots (vcol.r == 0) rigidly to the skull;
-            // sway outer strand tips quadratically by head acceleration (zero scalp clipping!).
-            float tipW = (1.0 - step(0.5, vcol.a)) * (vcol.r * vcol.r);
+            // Pin inner scalp-blocker (vcol.a > 0.5) & strand roots (vcol.r == 0) rigidly to cranium;
+            // sway outer card tips quadratically with per-lock phase modulation from vcol.b!
+            float tipW = (1.0 - step(0.5, vcol.a)) * (vcol.r * vcol.r) * (0.75 + 0.50 * vcol.b);
             return posOS + _HairInertia.xyz * (tipW * _HairInertia.w);
         }
 
-        // Continuous C0 mirror-repeat UV mapping inside one 0.25-wide atlas strip (zero mip-wrap seam!).
+        // Pull live GPU Cosserat Rod world positions/normals for HairStyle.Tied ponytail ribbons when active.
+        void ApplyHairCosseratRodWS(uint vertexID, inout float3 posWS, inout float3 nrmWS)
+        {
+        #if defined(_TINY_NEDO_HAIR_RODS)
+            float rel = (float)vertexID - _RibbonVertOffset;
+            if (_RibbonVertOffset >= 0.0 && rel >= 0.0 && rel < _RibbonVertCount)
+            {
+                uint rIdx = (uint)rel;
+                float4 rp = _RibbonPos[rIdx];
+                float4 rn = _RibbonNorm[rIdx];
+                if (dot(rp.xyz, rp.xyz) > 1e-4)
+                {
+                    posWS = rp.xyz;
+                    if (dot(rn.xyz, rn.xyz) > 1e-6) nrmWS = normalize(rn.xyz);
+                }
+            }
+        #endif
+        }
+
+        // Seamless non-mirror UV mapping for inner scalp-blocker (never reverses V strand growth tangent!).
         float2 ResolveHairUV(float2 rawUV, half4 vcol)
         {
             half isSolid = step(0.5, vcol.a);
             if (isSolid < 0.5) return rawUV;
-            // vcol.b selects strip offset: 0.0 = Strip 0 (dense straight/wavy), 0.75 = Strip 3 (dense curly coils)
             float stripOffset = (vcol.b > 0.5) ? 0.75 : 0.0;
-            float triU = abs(frac(rawUV.x * 0.5) * 2.0 - 1.0);
-            float triV = abs(frac(rawUV.y * 0.5) * 2.0 - 1.0);
-            return float2(stripOffset + 0.015 + triU * 0.22, 0.04 + triV * 0.88);
+            return float2(stripOffset + 0.02 + frac(rawUV.x) * 0.21, saturate(rawUV.y) * 0.90 + 0.04);
         }
         ENDHLSL
 
@@ -90,6 +115,7 @@ Shader "OpenFifa/Hair"
             Tags { "LightMode" = "UniversalForward" }
             Cull Off
             ZWrite On
+            AlphaToMask On
 
             HLSLPROGRAM
             #pragma target 3.5
@@ -97,9 +123,11 @@ Shader "OpenFifa/Hair"
             #pragma fragment HairFrag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile _ EVALUATE_SH_MIXED EVALUATE_SH_VERTEX
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_instancing
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_HAIR_RODS
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -110,6 +138,7 @@ Shader "OpenFifa/Hair"
                 float4 tangentOS  : TANGENT;
                 float2 uv         : TEXCOORD0;
                 half4  color      : COLOR;
+                uint   vertexID   : SV_VertexID;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -142,20 +171,25 @@ Shader "OpenFifa/Hair"
                 VertexPositionInputs posIn = GetVertexPositionInputs(posOS);
                 VertexNormalInputs nrmIn = GetVertexNormalInputs(input.normalOS, input.tangentOS);
 
-                o.positionWS = posIn.positionWS;
-                o.positionCS = posIn.positionCS;
-                o.normalWS = nrmIn.normalWS;
+                float3 posWS = posIn.positionWS;
+                float3 nrmWS = nrmIn.normalWS;
+                ApplyHairCosseratRodWS(input.vertexID, posWS, nrmWS);
+
+                o.positionWS = posWS;
+                o.positionCS = TransformWorldToHClip(posWS);
+                o.normalWS = nrmWS;
                 real sign = input.tangentOS.w * GetOddNegativeScale();
-                o.tangentWS = float4(nrmIn.tangentWS.xyz, sign);
-                o.bitangentWS = sign * cross(nrmIn.normalWS, nrmIn.tangentWS.xyz);
+                float3 tanWS = SafeNormalize(nrmIn.tangentWS.xyz - nrmWS * dot(nrmWS, nrmIn.tangentWS.xyz));
+                o.tangentWS = float4(tanWS, sign);
+                o.bitangentWS = sign * cross(nrmWS, tanWS);
                 o.uv = input.uv;
                 o.color = input.color;
-                o.fogFactor = ComputeFogFactor(posIn.positionCS.z);
+                o.fogFactor = ComputeFogFactor(o.positionCS.z);
 
                 half3 probeOcc = 0;
-                OUTPUT_SH4(posIn.positionWS, o.normalWS, GetWorldSpaceNormalizeViewDir(posIn.positionWS), o.vertexSH, probeOcc);
+                OUTPUT_SH4(posWS, o.normalWS, GetWorldSpaceNormalizeViewDir(posWS), o.vertexSH, probeOcc);
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
-                o.shadowCoord = GetShadowCoord(posIn);
+                o.shadowCoord = TransformWorldToShadowCoord(posWS);
             #endif
                 return o;
             }
@@ -172,14 +206,15 @@ Shader "OpenFifa/Hair"
             half3 EvalHairLight(half3 baseCol, half3 primaryCol, half3 secondaryCol, half3 normalWS, half3 T1, half3 T2, half3 V, half3 L, half3 lightCol, half ao, half transMask)
             {
                 half ndl = dot(normalWS, L);
-                half diffuseWrap = saturate((ndl + 0.44) / 1.44);
+                half diffuseWrap = saturate((ndl + 0.45) / 1.45);
                 half spec1 = KajiyaStrandSpec(T1, V, L, _PrimaryExp) * _PrimarySpec;
                 half spec2 = KajiyaStrandSpec(T2, V, L, _SecondaryExp) * _SecondarySpec;
-                half specMask = saturate(ndl * 2.4 + 0.15) * ao;
-                half fres = pow(1.0 - saturate(dot(normalWS, V)), 3.2);
-                half backGlow = pow(saturate(dot(V, -L)), 2.8) * 0.65 + 0.25;
-                half3 rim = lightCol * backGlow * fres * _RimStrength * lerp(0.50, 1.35, transMask)
-                          * max(baseCol * 1.4 + 0.04, half3(0.06, 0.055, 0.05));
+                // Decouple cuticle R specular from deep root AO so silky anisotropic sheen reads crisply on dark hair!
+                half specMask = saturate(ndl * 2.0 + 0.25) * lerp(0.58, 1.0, ao);
+                half fres = pow(1.0 - saturate(dot(normalWS, V)), 2.6);
+                half backGlow = pow(saturate(dot(V, -L)), 2.2) * 0.72 + 0.28;
+                half3 rim = lightCol * backGlow * fres * _RimStrength * lerp(0.60, 1.45, transMask)
+                          * max(baseCol * 1.8 + 0.08, half3(0.11, 0.105, 0.10));
                 return baseCol * lightCol * diffuseWrap * ao
                      + lightCol * (primaryCol * spec1 + secondaryCol * spec2) * specMask
                      + rim;
@@ -196,7 +231,9 @@ Shader "OpenFifa/Hair"
                 half3 nTS     = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_LinearClamp, uv), _BumpScale);
 
                 half alpha = lerp(cardTex.a, 1.0, isSolidVol);
-                clip(alpha - _Cutoff);
+                // Smooth alpha-to-coverage feathering around cutoff (soft MSAA tips!)
+                half covAlpha = saturate((alpha - _Cutoff) / max(fwidth(alpha), 0.06) + 0.5);
+                clip(alpha - _Cutoff * 0.72);
 
                 float3 N = SafeNormalize(input.normalWS) * (facing >= 0.0 ? 1.0 : -1.0);
                 float3 rawT = input.tangentWS.xyz;
@@ -207,24 +244,24 @@ Shader "OpenFifa/Hair"
                 half3 normalWS = SafeNormalize(TransformTangentToWorld(nTS, tbn));
                 half3 strandT = B;
 
-                // Per-strand melanin color variation + root-to-tip gradient + natural dark hair floor
-                half rootToTip = lerp(idMask.g, input.color.r, lerp(0.45, 0.65, isSolidVol));
+                // Per-strand melanin variation + natural lifted floor so dark hair never crushes to flat charcoal!
+                half rootToTip = lerp(idMask.g, input.color.r, lerp(0.42, 0.65, isSolidVol));
                 half strandRnd = frac(idMask.r + input.color.b * (1.0 - isSolidVol)) - 0.5;
                 half3 rawCol = lerp(_BaseColor.rgb, _TipColor.rgb, rootToTip);
-                half3 baseCol = max(rawCol, half3(0.024, 0.020, 0.018));
-                baseCol *= (1.0 + strandRnd * _StrandVariation) * lerp(0.68, 1.18, cardTex.r);
+                half3 baseCol = max(rawCol, half3(0.036, 0.030, 0.026));
+                baseCol *= (1.0 + strandRnd * _StrandVariation) * lerp(0.62, 1.28, cardTex.r);
 
-                half ao = lerp(1.0 - _RootAO, 1.0, saturate(rootToTip * 1.35))
-                        * lerp(0.62, 1.0, idMask.b)
-                        * lerp(0.58, 1.0, input.color.g);
+                half ao = lerp(1.0 - _RootAO, 1.0, saturate(rootToTip * 1.40))
+                        * lerp(0.66, 1.0, idMask.b)
+                        * lerp(0.68, 1.0, input.color.g);
 
-                // Calibrated silky anisotropic sheen: cohesive across sculpted volume AND feathered silhouette wisps!
-                half specWeight = lerp(0.95, 0.78, isSolidVol);
+                // Cohesive silky Marschner sheen across BOTH sculpted volume (0.88) AND feathered hairline wisps (0.82)!
+                half specWeight = lerp(0.82, 0.88, isSolidVol);
                 half shiftNoise = (idMask.r - 0.5) * 0.24;
                 half3 T1 = SafeNormalize(strandT + normalWS * (_PrimaryShift + shiftNoise));
                 half3 T2 = SafeNormalize(strandT + normalWS * (_SecondaryShift + shiftNoise * 1.20));
-                half3 primaryCol = lerp(half3(0.78, 0.80, 0.85), baseCol + 0.22, 0.35) * specWeight;
-                half3 secondaryCol = max(baseCol * 1.9, half3(0.09, 0.07, 0.05)) * specWeight;
+                half3 primaryCol = lerp(half3(0.82, 0.84, 0.90), baseCol + 0.25, 0.30) * specWeight;
+                half3 secondaryCol = max(baseCol * 2.2, half3(0.12, 0.09, 0.06)) * specWeight;
 
                 float4 shadowCoord = 0;
             #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
@@ -237,27 +274,29 @@ Shader "OpenFifa/Hair"
                 half3 mainCol = mainLight.color * mainLight.distanceAttenuation * lerp(0.45, 1.0, mainLight.shadowAttenuation);
                 half3 gi = SAMPLE_GI(0, input.vertexSH, normalWS);
 
-                half3 col = baseCol * gi * 0.90 * ao
+                half3 col = baseCol * gi * 1.05 * ao
                           + EvalHairLight(baseCol, primaryCol, secondaryCol, normalWS, T1, T2, V, mainLight.direction, mainCol, ao, idMask.a);
 
-                // Subtle grazing ambient sky rim so dark hair silhouettes read cleanly without turning grey/metallic!
-                half skyFres = pow(1.0 - saturate(dot(normalWS, V)), 3.4) * specWeight;
-                col += gi * skyFres * _RimStrength * 0.26 * max(baseCol * 1.3 + 0.04, half3(0.06, 0.06, 0.065));
+                // Cool stadium floodlight backlit silhouette halo (separates dark hair crisply from dark crowd stands!)
+                half skyFres = pow(1.0 - saturate(dot(normalWS, V)), 2.7) * specWeight;
+                col += (gi * 0.55 + half3(0.16, 0.19, 0.24)) * skyFres * _RimStrength * 0.34;
 
-            #ifdef _ADDITIONAL_LIGHTS
-                uint addCount = GetAdditionalLightsCount();
-                for (uint li = 0u; li < addCount; ++li)
-                {
-                    Light addL = GetAdditionalLight(li, input.positionWS, half4(1, 1, 1, 1));
+            #if defined(_ADDITIONAL_LIGHTS)
+                InputData inputData = (InputData)0;
+                inputData.positionWS = input.positionWS;
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
+                uint pixelLightCount = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(pixelLightCount)
+                    Light addL = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
                     half3 addCol = addL.color * addL.distanceAttenuation * addL.shadowAttenuation;
                     col += EvalHairLight(baseCol, primaryCol, secondaryCol, normalWS, T1, T2, V, addL.direction, addCol, ao, idMask.a);
-                }
+                LIGHT_LOOP_END
             #endif
 
                 col = MixFog(col, input.fogFactor);
-                if (any(isnan(col) || isinf(col))) col = baseCol * 0.25;
-                col = clamp(col, 0.0, 4.5);
-                return half4(col, 1.0);
+                bool finite = all(col >= 0.0 && col <= 1e5);
+                col = finite ? min(col, 4.5) : (baseCol * 0.25);
+                return half4(col, lerp(covAlpha, 1.0, isSolidVol));
             }
             ENDHLSL
         }
@@ -276,12 +315,14 @@ Shader "OpenFifa/Hair"
             #pragma vertex ShadowVert
             #pragma fragment ShadowFrag
             #pragma multi_compile_instancing
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_HAIR_RODS
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
             float3 _LightDirection;
             float3 _LightPosition;
 
-            struct Attr { float4 pos : POSITION; float3 nrm : NORMAL; float2 uv : TEXCOORD0; half4 col : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Attr { float4 pos : POSITION; float3 nrm : NORMAL; float2 uv : TEXCOORD0; half4 col : COLOR; uint vertexID : SV_VertexID; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Vary { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; half isSolid : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
 
             Vary ShadowVert(Attr i)
@@ -292,7 +333,14 @@ Shader "OpenFifa/Hair"
                 float3 posOS = ApplyHairTipInertia(i.pos.xyz, i.col);
                 float3 posWS = TransformObjectToWorld(posOS);
                 float3 nrmWS = TransformObjectToWorldNormal(i.nrm);
-                o.posCS = TransformWorldToHClip(ApplyShadowBias(posWS, nrmWS, _LightDirection));
+                ApplyHairCosseratRodWS(i.vertexID, posWS, nrmWS);
+            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                float3 lightDirWS = SafeNormalize(_LightPosition - posWS);
+            #else
+                float3 lightDirWS = _LightDirection;
+            #endif
+                float4 posCS = TransformWorldToHClip(ApplyShadowBias(posWS, nrmWS, lightDirWS));
+                o.posCS = ApplyShadowClamping(posCS);
                 o.uv = i.uv;
                 o.isSolid = step(0.5, i.col.a);
                 return o;
@@ -320,8 +368,9 @@ Shader "OpenFifa/Hair"
             #pragma vertex DepthVert
             #pragma fragment DepthFrag
             #pragma multi_compile_instancing
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_HAIR_RODS
 
-            struct Attr { float4 pos : POSITION; float2 uv : TEXCOORD0; half4 col : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Attr { float4 pos : POSITION; float3 nrm : NORMAL; float2 uv : TEXCOORD0; half4 col : COLOR; uint vertexID : SV_VertexID; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Vary { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; half isSolid : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
 
             Vary DepthVert(Attr i)
@@ -329,7 +378,11 @@ Shader "OpenFifa/Hair"
                 Vary o;
                 UNITY_SETUP_INSTANCE_ID(i);
                 UNITY_TRANSFER_INSTANCE_ID(i, o);
-                o.posCS = TransformObjectToHClip(ApplyHairTipInertia(i.pos.xyz, i.col));
+                float3 posOS = ApplyHairTipInertia(i.pos.xyz, i.col);
+                float3 posWS = TransformObjectToWorld(posOS);
+                float3 nrmWS = TransformObjectToWorldNormal(i.nrm);
+                ApplyHairCosseratRodWS(i.vertexID, posWS, nrmWS);
+                o.posCS = TransformWorldToHClip(posWS);
                 o.uv = i.uv;
                 o.isSolid = step(0.5, i.col.a);
                 return o;
@@ -339,7 +392,7 @@ Shader "OpenFifa/Hair"
             {
                 half a = lerp(SAMPLE_TEXTURE2D(_MainTex, sampler_LinearClamp, i.uv).a, 1.0, i.isSolid);
                 clip(a - _Cutoff);
-                return 0;
+                return i.posCS.z;
             }
             ENDHLSL
         }
@@ -356,8 +409,10 @@ Shader "OpenFifa/Hair"
             #pragma vertex DNVert
             #pragma fragment DNFrag
             #pragma multi_compile_instancing
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_HAIR_RODS
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
 
-            struct Attr { float4 pos : POSITION; float3 nrm : NORMAL; float2 uv : TEXCOORD0; half4 col : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Attr { float4 pos : POSITION; float3 nrm : NORMAL; float2 uv : TEXCOORD0; half4 col : COLOR; uint vertexID : SV_VertexID; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Vary { float4 posCS : SV_POSITION; float3 nrmWS : TEXCOORD0; float2 uv : TEXCOORD1; half isSolid : TEXCOORD2; UNITY_VERTEX_INPUT_INSTANCE_ID };
 
             Vary DNVert(Attr i)
@@ -365,18 +420,38 @@ Shader "OpenFifa/Hair"
                 Vary o;
                 UNITY_SETUP_INSTANCE_ID(i);
                 UNITY_TRANSFER_INSTANCE_ID(i, o);
-                o.posCS = TransformObjectToHClip(ApplyHairTipInertia(i.pos.xyz, i.col));
-                o.nrmWS = TransformObjectToWorldNormal(i.nrm);
+                float3 posOS = ApplyHairTipInertia(i.pos.xyz, i.col);
+                float3 posWS = TransformObjectToWorld(posOS);
+                float3 nrmWS = TransformObjectToWorldNormal(i.nrm);
+                ApplyHairCosseratRodWS(i.vertexID, posWS, nrmWS);
+                o.posCS = TransformWorldToHClip(posWS);
+                o.nrmWS = nrmWS;
                 o.uv = i.uv;
                 o.isSolid = step(0.5, i.col.a);
                 return o;
             }
 
-            half4 DNFrag(Vary i) : SV_Target
+            void DNFrag(
+                Vary i,
+                half facing : VFACE,
+                out half4 outNormalWS : SV_Target0
+            #ifdef _WRITE_RENDERING_LAYERS
+                , out uint outRenderingLayers : SV_Target1
+            #endif
+            )
             {
                 half a = lerp(SAMPLE_TEXTURE2D(_MainTex, sampler_LinearClamp, i.uv).a, 1.0, i.isSolid);
                 clip(a - _Cutoff);
-                return half4(NormalizeNormalPerPixel(i.nrmWS), 0.0);
+                float3 nWS = NormalizeNormalPerPixel(i.nrmWS * (facing >= 0.0 ? 1.0 : -1.0));
+            #if defined(_GBUFFER_NORMALS_OCT)
+                float2 octN = PackNormalOctQuadEncode(nWS);
+                outNormalWS = half4(PackFloat2To888(saturate(octN * 0.5 + 0.5)), 0.0);
+            #else
+                outNormalWS = half4(nWS, 0.0);
+            #endif
+            #ifdef _WRITE_RENDERING_LAYERS
+                outRenderingLayers = EncodeMeshRenderingLayer();
+            #endif
             }
             ENDHLSL
         }

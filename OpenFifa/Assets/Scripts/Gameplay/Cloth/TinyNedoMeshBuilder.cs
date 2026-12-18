@@ -27,6 +27,11 @@ namespace OpenFifa.Gameplay
         public float[] ClusterInvSize;    // [C]
         public uint[] CoarseRowPtr;       // [C + 1]
         public uint[] CoarseNeighbors;    // [c_nnz]
+        // Tiny-NeDO v3 Level-2 Super-Cluster V-Cycle (~8 coarse clusters per super-cluster)
+        public uint[] SuperId;            // [C]
+        public float[] SuperInvSize;      // [S]
+        public uint[] SuperRowPtr;        // [S + 1]
+        public uint[] SuperNeighbors;     // [s_nnz]
         public bool IsValid => Positions != null && Positions.Length > 0 && FaceArea != null && FaceArea.Length > 0;
     }
 
@@ -272,6 +277,72 @@ namespace OpenFifa.Gameplay
             }
             coarseRow[C] = (uint)coarseNbr.Count;
 
+            // 6. Build Level-2 Super-Clusters (~8 coarse clusters each) for Tiny-NeDO v3 V-Cycle!
+            const int targetSuperSize = 8;
+            var superId = new uint[C];
+            var cAssigned = new bool[C];
+            var superSizes = new List<int>();
+            var cQueue = new Queue<int>(targetSuperSize * 2);
+            for (int seed = 0; seed < C; seed++)
+            {
+                if (cAssigned[seed]) continue;
+                uint sid = (uint)superSizes.Count;
+                int count = 0;
+                cQueue.Clear();
+                cQueue.Enqueue(seed);
+                cAssigned[seed] = true;
+                while (cQueue.Count > 0 && count < targetSuperSize)
+                {
+                    int u = cQueue.Dequeue();
+                    superId[u] = sid;
+                    count++;
+                    foreach (int nb in coarseAdj[u])
+                    {
+                        if (!cAssigned[nb] && count + cQueue.Count < targetSuperSize)
+                        {
+                            cAssigned[nb] = true;
+                            cQueue.Enqueue(nb);
+                        }
+                    }
+                }
+                while (cQueue.Count > 0)
+                {
+                    int u = cQueue.Dequeue();
+                    superId[u] = sid;
+                    count++;
+                }
+                superSizes.Add(count);
+            }
+            int S = superSizes.Count;
+            var superInvSize = new float[S];
+            var superAdj = new HashSet<int>[S];
+            for (int s = 0; s < S; s++)
+            {
+                superInvSize[s] = 1f / Mathf.Max(superSizes[s], 1);
+                superAdj[s] = new HashSet<int> { s };
+            }
+            for (int c = 0; c < C; c++)
+            {
+                int si = (int)superId[c];
+                foreach (int nb in coarseAdj[c])
+                {
+                    int sj = (int)superId[nb];
+                    if (si != sj)
+                    {
+                        superAdj[si].Add(sj);
+                        superAdj[sj].Add(si);
+                    }
+                }
+            }
+            var superRow = new uint[S + 1];
+            var superNbr = new List<uint>(S * 7);
+            for (int s = 0; s < S; s++)
+            {
+                superRow[s] = (uint)superNbr.Count;
+                foreach (int nb in superAdj[s]) superNbr.Add((uint)nb);
+            }
+            superRow[S] = (uint)superNbr.Count;
+
             result.ClothToFullMap = clothToFull.ToArray();
             result.GarmentKind = garmentKind.ToArray();
             result.Positions = positions;
@@ -287,6 +358,10 @@ namespace OpenFifa.Gameplay
             result.ClusterInvSize = clusterInvSize;
             result.CoarseRowPtr = coarseRow;
             result.CoarseNeighbors = coarseNbr.ToArray();
+            result.SuperId = superId;
+            result.SuperInvSize = superInvSize;
+            result.SuperRowPtr = superRow;
+            result.SuperNeighbors = superNbr.ToArray();
             return result;
         }
     }

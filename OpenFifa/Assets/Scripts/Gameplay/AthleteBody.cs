@@ -32,16 +32,20 @@ namespace OpenFifa.Gameplay
 
         public const string ClothNormalResourcePath = "Cloth/AthleteCloth_Normal";
         public const string ClothAOResourcePath = "Cloth/AthleteCloth_AO";
+        public const string ClothKnitTileResourcePath = "Cloth/AthleteCloth_KnitTile";
         public const string FaceDetailNormalResourcePath = "Face/AthleteFace_DetailNormal";
         public const string FaceDetailMaskResourcePath = "Face/AthleteFace_DetailMask";
+        public const string FaceMicroTileResourcePath = "Face/AthleteFace_MicroTile";
         public const string FaceIrisBrowResourcePath = "Face/AthleteFace_IrisAndBrow";
 
         private static readonly int HeadParamsId = KitShaderIds.HeadParams;
         private static Texture2D _cachedClothNormal;
         private static Texture2D _cachedClothAO;
+        private static Texture2D _cachedClothKnitTile;
         private static bool _clothMapsLoaded;
         private static Texture2D _cachedFaceNormal;
         private static Texture2D _cachedFaceMask;
+        private static Texture2D _cachedFaceMicroTile;
         private static Texture2D _cachedFaceIrisBrow;
         private static bool _faceMapsLoaded;
 
@@ -66,7 +70,7 @@ namespace OpenFifa.Gameplay
                 var mesh = smr.sharedMesh;
                 if (mesh == null || !mesh.name.StartsWith(AthleteHeadSpace.MeshPrefix)) continue;
                 if (!mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color)) continue;
-                if (!mesh.isReadable) return true;
+                if (!mesh.isReadable) return true; // baked with vertex color attribute from athlete_cloth.py
                 var colors = mesh.colors32;
                 if (colors != null && colors.Length > 0)
                 {
@@ -103,6 +107,7 @@ namespace OpenFifa.Gameplay
                 _faceMapsLoaded = true;
                 _cachedFaceNormal = Resources.Load<Texture2D>(FaceDetailNormalResourcePath);
                 _cachedFaceMask = Resources.Load<Texture2D>(FaceDetailMaskResourcePath);
+                _cachedFaceMicroTile = Resources.Load<Texture2D>(FaceMicroTileResourcePath);
                 _cachedFaceIrisBrow = Resources.Load<Texture2D>(FaceIrisBrowResourcePath);
             }
             if (_cachedFaceNormal != null)
@@ -114,6 +119,11 @@ namespace OpenFifa.Gameplay
             {
                 material.SetTexture(KitShaderIds.FaceDetailMask, _cachedFaceMask);
                 material.SetFloat(KitShaderIds.HasFaceDetailMask, 1f);
+            }
+            if (_cachedFaceMicroTile != null && material.HasProperty(KitShaderIds.HasFaceMicroTile))
+            {
+                material.SetTexture(KitShaderIds.FaceMicroTile, _cachedFaceMicroTile);
+                material.SetFloat(KitShaderIds.HasFaceMicroTile, 1f);
             }
             if (_cachedFaceIrisBrow != null)
             {
@@ -139,6 +149,7 @@ namespace OpenFifa.Gameplay
                 _clothMapsLoaded = true;
                 _cachedClothNormal = Resources.Load<Texture2D>(ClothNormalResourcePath);
                 _cachedClothAO = Resources.Load<Texture2D>(ClothAOResourcePath);
+                _cachedClothKnitTile = Resources.Load<Texture2D>(ClothKnitTileResourcePath);
             }
             if (_cachedClothNormal != null)
             {
@@ -149,6 +160,11 @@ namespace OpenFifa.Gameplay
             {
                 material.SetTexture(KitShaderIds.ClothAOMap, _cachedClothAO);
                 material.SetFloat(KitShaderIds.HasClothAOMap, 1f);
+            }
+            if (_cachedClothKnitTile != null && material.HasProperty(KitShaderIds.HasClothKnitTile))
+            {
+                material.SetTexture(KitShaderIds.ClothKnitTile, _cachedClothKnitTile);
+                material.SetFloat(KitShaderIds.HasClothKnitTile, 1f);
             }
         }
 
