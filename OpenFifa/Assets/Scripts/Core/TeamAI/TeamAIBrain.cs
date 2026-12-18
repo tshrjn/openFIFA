@@ -1405,7 +1405,7 @@ namespace OpenFifa.Core
                     ? TeamAIMath.FlatDistance(p.Position, spot) > (ultraBusBox ? 0.30f : 0.50f)
                     : TeamAIMath.FlatDistance(p.Position, spot) > 6f;
                 SetMoveTracking(ref cmd, p, spot, world.Players[ownerIndex].Velocity, blockSprint,
-                    TeamAIIntent.CoverShadow);
+                    BoxGuard > 0f ? TeamAIIntent.CoverShadow : TeamAIIntent.Press);
                 if (blockSprint && (ballDepth < 0.29f || BoxGuard >= 0.70f)) cmd.SpeedLimit = p.MaxSpeed;
                 cmd.TargetPlayerId = world.Players[ownerIndex].Id;
                 return;
