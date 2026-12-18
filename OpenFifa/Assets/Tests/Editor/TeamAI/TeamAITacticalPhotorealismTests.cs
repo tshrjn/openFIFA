@@ -696,7 +696,7 @@ namespace OpenFifa.Tests.Editor.TeamAI
             var hp = TeamAITactics.FromStyle(TeamAIStyle.HighPress, TeamAIFormation.F433);
             var cb = TeamAITactics.FromStyle(TeamAIStyle.CounterAttack, TeamAIFormation.F442);
             var s = CreateEqualSession(hp, cb, 808UL, 540f);
-            int reds = 0, fouls = 0, shotsH = 0, shotsA = 0, defSamples = 0, stretchedGt50 = 0;
+            int reds = 0, fouls = 0, shotsH = 0, shotsA = 0, shotsUncontested = 0, defSamples = 0, inBand28_36 = 0, stretchedGt50 = 0;
             float vertSum = 0f, back4StdSum = 0f, xgH = 0f, xgA = 0f;
             var back4Stds = new System.Collections.Generic.List<float>(256);
             int tick = 0;
@@ -711,6 +711,15 @@ namespace OpenFifa.Tests.Editor.TeamAI
                     {
                         if (ev[e].Team == SimTeam.Home) { shotsH++; xgH += ev[e].Value; }
                         else { shotsA++; xgA += ev[e].Value; }
+                        int oFirst = ev[e].Team == SimTeam.Home ? 11 : 0;
+                        bool contested = false;
+                        for (int sIdx = 1; sIdx < 11; sIdx++)
+                        {
+                            int did = oFirst + sIdx;
+                            if (!s.Sim.State.Players[did].SentOff && TeamAIMath.FlatDistance(s.Sim.State.Players[did].Position, ev[e].Position) <= 2.5f)
+                            { contested = true; break; }
+                        }
+                        if (!contested) shotsUncontested++;
                     }
                 }
                 if (s.Sim.State.Phase == SimMatchPhase.InPlay && tick % 60 == 0 && s.Sim.State.PossessionTeam == SimTeam.Away)
@@ -728,6 +737,7 @@ namespace OpenFifa.Tests.Editor.TeamAI
                     }
                     float vlen = hi - lo;
                     vertSum += vlen;
+                    if (vlen >= 28f && vlen <= 36f) inBand28_36++;
                     if (vlen > 50f) stretchedGt50++;
                     if (bzCnt >= 2)
                     {
@@ -745,13 +755,17 @@ namespace OpenFifa.Tests.Editor.TeamAI
             float meanBack4Std = defSamples > 0 ? back4StdSum / defSamples : 0f;
             back4Stds.Sort();
             float p90Back4 = back4Stds.Count > 0 ? back4Stds[(int)(back4Stds.Count * 0.90)] : 0f;
+            float pctInBand = defSamples > 0 ? 100f * inBand28_36 / defSamples : 0f;
             float pctGt50 = defSamples > 0 ? 100f * stretchedGt50 / defSamples : 0f;
+            float pctUncont = (shotsH + shotsA) > 0 ? 100f * shotsUncontested / (shotsH + shotsA) : 0f;
             Assert.AreEqual(0, reds, "Disciplined AI tackling must not trigger reckless red cards in 11v11 play");
             Assert.LessOrEqual(fouls, 16, $"Combined fouls ({fouls}) must stay realistic");
             Assert.That(meanVert, Is.InRange(27.5f, 36.0f), $"Defending vertical block mean ({meanVert:F1}m) must stay within 28-36m band");
-            Assert.LessOrEqual(pctGt50, 5.0f, $"Defending >50m stretched share ({pctGt50:F2}%) must stay <= 5.0%");
-            Assert.LessOrEqual(meanBack4Std, 2.8f, $"Back-4 line std ({meanBack4Std:F2}m) must stay <= 2.8m line-coherence gate");
+            Assert.GreaterOrEqual(pctInBand, 48.0f, $"Defending 28-36m compact band share ({pctInBand:F1}%) must stay >= 48%");
+            Assert.LessOrEqual(pctGt50, 4.5f, $"Defending >50m stretched share ({pctGt50:F2}%) must stay <= 4.5%");
+            Assert.LessOrEqual(meanBack4Std, 2.5f, $"Back-4 line std ({meanBack4Std:F2}m) must stay <= 2.5m line-coherence gate");
             Assert.LessOrEqual(p90Back4, 5.0f, $"Back-4 line std p90 ({p90Back4:F2}m) must stay <= 5.0m");
+            Assert.LessOrEqual(pctUncont, 50.0f, $"Combined uncontested shots ({pctUncont:F1}%) must stay <= 50%");
             float meanXg = (xgH + xgA) / Math.Max(1, shotsH + shotsA);
             Assert.Less(meanXg, 0.175f, $"Calibrated combined xG per shot ({meanXg:F3}) must remain inside Opta band");
         }

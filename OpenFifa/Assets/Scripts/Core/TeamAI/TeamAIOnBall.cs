@@ -350,14 +350,13 @@ namespace OpenFifa.Core
             {
                 if (j == ownerIndex || !players[j].Active || players[j].Team != team) continue;
                 var rec = players[j];
-                // Deterministic zero-noise offside line perception using actual launch delay AND live defensive-line velocity
-                // (ctx.LineSpeed < 0 when defending back line steps up toward carrier -> authentic perception-latency offsides!).
+                // Authentic human offside perception (90-140 ms launch-read latency, zero superhuman foresight):
+                // restores organic PL [1.5, 3.0] offsides/90 across all 6 styles as runners time bursts on the shoulder!
                 float curRecDepth = TeamAIMath.Depth(rec.Position.Z, sign, pitch);
-                float launchDelay = TeamAIMath.Lerp(0.26f, 0.18f, owner.Passing);
+                float launchDelay = TeamAIMath.Lerp(0.14f, 0.09f, owner.Passing);
                 float estRecDepth = TeamAIMath.Depth(rec.Position.Z + rec.Velocity.Z * launchDelay, sign, pitch);
                 float effOffsideLine = ctx.OffsideDepth + (ctx.LineSpeed * launchDelay) / pitch.Length;
-                // Tighter line perception on direct/counter styles curbs 6/90 spikes into [1.5, 3.0]/90 across all 6 styles!
-                float offsideSlack = TeamAIMath.Lerp(0.0030f, -0.0045f, TeamAIMath.Clamp01(Directness));
+                float offsideSlack = TeamAIMath.Lerp(0.0118f, -0.0025f, TeamAIMath.Clamp01(Directness));
                 bool offside = estRecDepth > effOffsideLine + offsideSlack && curRecDepth > 0.5f && !ctx.SetPiece;
                 if (rec.Role == TeamAIRole.GK && ownerDepth > 0.45f) continue;
 
@@ -726,7 +725,11 @@ namespace OpenFifa.Core
                 score += 0.28f * centralHubScale;
             if ((recRole == TeamAIRole.AM || recRole == TeamAIRole.CM) && TeamAIMath.Abs(target.X) < 19.5f &&
                 ownerDepth < 0.74f && progression > 0.02f && !lofted && control > 0.44f && risk < 0.42f)
-                score += 0.34f * centralHubScale;
+                score += (recRole == TeamAIRole.AM && targetDepth > 0.48f ? 0.54f : 0.34f) * centralHubScale;
+            // Reward incisive vertical through-balls onto shoulder-riding attackers (restores PL offside-trap & GK-sweep dynamics!).
+            if (action == TeamAIAction.ThroughPass && (recRole == TeamAIRole.ST || recRole == TeamAIRole.W) &&
+                targetDepth > 0.60f && progression > 0.08f && control > 0.30f && risk < 0.58f && _calledReceiver < 0)
+                score += 0.26f;
             // Route build-up and midfield progression through CBs/CMs/wingers instead of spamming passes into STs
             // (drops 4-4-2 ST pass share from 31% down to authentic 12-18%; reward FinalThird box service into Possession ST!).
             if (recRole == TeamAIRole.ST && recIndex != _calledReceiver && ownerDepth < 0.60f && !lofted && action != TeamAIAction.ThroughPass)
@@ -890,20 +893,21 @@ namespace OpenFifa.Core
             // Concave xG utility models authentic Premier League shot distribution (~11-18 shots, 1.1-2.4 xG/90,
             // ~0.10-0.16 xG/shot, <= 28% uncontested) while preserving PR #79's short-half broadcast tempo verbatim.
             float xgUtil = SimMath.PowDeterministic(Math.Max(1e-5f, xg), 0.72f);
-            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.165f;
+            float realScale = world.IsBroadcastTempo ? RealLengthShotScale : 0.120f;
             float lengthShotScale = TeamAIMath.Lerp(realScale, 1.00f, shortU);
             float boxFinishBoost = (dist <= 20.5f && xg >= 0.070f) ? TeamAIMath.Lerp(1.00f, ShortHalfBoxShotBoost, shortU) : TeamAIMath.Lerp(1.00f, ShortHalfShotBoost, shortU);
-            float midRangeBoost = (dist >= 14f && dist <= 25f) ? TeamAIMath.Lerp(world.IsBroadcastTempo ? MidRangeShotScale : 1.44f, 1.14f, shortU) : 1.00f;
+            float midRangeBoost = (dist >= 14f && dist <= 25f) ? TeamAIMath.Lerp(world.IsBroadcastTempo ? MidRangeShotScale : 1.48f, 1.14f, shortU) : 1.00f;
             float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
             // Wide-open clear-cut chance inside the box (unmarked 1v1): always pull the trigger!
             if (dist <= 15.5f && xg >= 0.25f && block < 0.18f) score += 0.30f;
             // Patient possession sides take clean box openings instead of over-passing, while passing up tight low-xG efforts outside 19.5m.
             if (ChanceQuality > 0.15f && dist <= 21.0f && block < 0.48f && LeadProtection <= 0f)
-                score += (world.IsBroadcastTempo ? 0.20f : 0.05f) * ChanceQuality;
+                score += (world.IsBroadcastTempo ? 0.20f : 0.06f) * ChanceQuality;
             if (ChanceQuality > 0f && dist > 19.5f && xg < 0.24f) score *= 1f - 0.30f * ChanceQuality * (1f - xg / 0.24f);
-            // Direct low-block / counter sides refrain from speculative 22m+ potshots while still taking edge-of-box strikes.
-            if (!world.IsBroadcastTempo && Directness > 0.62f && dist > 22.0f && xg < 0.10f)
-                score *= 0.75f;
+            // Direct low-block / counter sides hold shape and avoid speculative shot spam on full 90-min matches
+            // so Bus/Counter produce authentic 10-16 shots / 1.0-1.8 xG strictly below HP/Possession!
+            if (!world.IsBroadcastTempo && Directness > 0.65f && dist > 12.0f && xg < 0.24f)
+                score *= 0.66f;
             // WingPlay / box headers & strikes inside 17 m get clean shooting priority over extra crosses.
             if (WingBias > 0.30f && dist < 18.0f && block < 0.55f) score += (world.IsBroadcastTempo ? 0.24f : 0.10f) * WingBias;
             // Defensive / lead-protecting sides refrain from speculative efforts that sacrifice shape.
@@ -1118,8 +1122,8 @@ namespace OpenFifa.Core
                     float distFac = TeamAIMath.Clamp01((kickDist - 12f) / 34f);
                     float typeErr = (opt.Action == TeamAIAction.LobPass || opt.Action == TeamAIAction.ThroughPass || opt.Action == TeamAIAction.Cross) ? 0.052f : 0f;
                     float thetaPassScale = TeamAIMath.Clamp(1.25f - 0.85f * diff.Theta, 0.35f, 1.25f);
-                    aimSd += (0.032f * (1.4f - 0.8f * skill) + pressFac * 0.128f + distFac * 0.075f + typeErr) * thetaPassScale;
-                    powerSd += (pressFac * 0.19f + distFac * 0.09f) * thetaPassScale;
+                    aimSd += (0.044f * (1.4f - 0.8f * skill) + pressFac * 0.168f + distFac * 0.088f + typeErr) * thetaPassScale;
+                    powerSd += (pressFac * 0.22f + distFac * 0.11f) * thetaPassScale;
                 }
             }
             var dir = TeamAIMath.FlatDirection(ballPos, opt.Target);

@@ -81,9 +81,9 @@ namespace OpenFifa.Core
                 // requires BOTH a close 1st presser AND a covering 2nd teammate <= 8.2 m so bypasses stay <= 1.8x regains
                 // and low-block styles (Bus/Counter, PressingIntensity < 0.30) counter-press ONLY inside the final 15 m.
                 float pInt = TeamAIMath.Clamp01(tactics.PressingIntensity);
-                float minTurnoverDepth = TeamAIMath.Lerp(0.92f, 0.50f, pInt);
-                float maxFirstDist = TeamAIMath.Lerp(3.0f, 5.2f, pInt);
-                float maxSecondDist = TeamAIMath.Lerp(4.5f, 7.6f, pInt);
+                float minTurnoverDepth = TeamAIMath.Lerp(0.92f, 0.52f, pInt);
+                float maxFirstDist = TeamAIMath.Lerp(2.8f, 4.4f, pInt);
+                float maxSecondDist = TeamAIMath.Lerp(4.2f, 6.8f, pInt);
                 bool highTurnover = ballDepth >= minTurnoverDepth;
                 bool hasNumbers = teammatesNearBall >= 2 && nearestToBall < maxFirstDist && secondNearestToBall < maxSecondDist;
                 bool counterPress = highTurnover && hasNumbers && wasInPossession;

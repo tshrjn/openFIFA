@@ -188,9 +188,9 @@ namespace OpenFifa.Core
                         }
                         else if (isBallSide && tactics.ForwardRuns >= 0.48f)
                         {
-                            // Ball-side fullback holds staggered launch platform (+8-9 m ahead of CBs) ready to trigger
-                            // overlaps/underlaps without stranding 16+ m ahead of CBs on routine turnovers!
-                            blockDepth = phase == TeamAIPhase.FinalThird ? 0.20f : 0.16f;
+                            // Ball-side fullback holds overlapping launch platform (+10-12 m ahead of CBs) so 4-back sides
+                            // complete 6-12 overlaps/90 while weak-side FB tucks inside for rest defense!
+                            blockDepth = phase == TeamAIPhase.FinalThird ? 0.27f : 0.22f;
                         }
                         else
                         {
@@ -206,7 +206,7 @@ namespace OpenFifa.Core
                         // Width-driven winger width (inside forward ~0.34 in Possession -> touchline ~0.95 in WingPlay);
                         // keeps 4-2-3-1 / 4-3-3 Possession operating through half-spaces (wide <=42%) while WingPlay hugs touchlines (>=58%)!
                         if (blockDepth > 0.84f) blockDepth = 0.84f;
-                        float baseWide = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(0.34f, 0.96f, wideFactor * wideFactor);
+                        float baseWide = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(0.28f, 0.96f, wideFactor * wideFactor);
                         if (isFarSide && phase == TeamAIPhase.FinalThird)
                             lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(baseWide), 0.34f, ballSideMag);
                         else
@@ -236,30 +236,30 @@ namespace OpenFifa.Core
                             else if (biasMatch < -0.05f) blockDepth -= 0.03f * TeamAIMath.Abs(flankBias);
                         }
                     }
-                    // Dual half-space occupation for CMs squarely inside the [9.2, 20.2] m half-space corridor (|lat| 0.44..0.48 = 14.5-16.5 m),
-                    // still >= 14 m inside WBs in 3-5-2 and staggered cleanly behind front line (blockDepth <= 0.50)!
+                    // Dual half-space occupation for CMs squarely inside the [9.2, 20.2] m half-space corridor (|lat| 0.46..0.52 = 15-17.5 m),
+                    // still >= 14 m inside WBs in 3-5-2 and staggered cleanly behind front line (blockDepth <= 0.44 in 4-4-2 / 3-5-2)!
                     if (slot.Role == TeamAIRole.CM)
                     {
-                        float hsLat = backThree ? TeamAIMath.Lerp(0.45f, 0.48f, wideFactor) : TeamAIMath.Lerp(0.45f, 0.49f, wideFactor);
+                        float hsLat = backThree ? 0.50f : TeamAIMath.Lerp(0.47f, 0.51f, wideFactor);
                         if (phase == TeamAIPhase.BuildUp)
                         {
                             lateral = (lateral < 0f ? -1f : 1f) * hsLat;
                         }
                         else
                         {
-                            float cmMaxBall = backThree ? (phase == TeamAIPhase.FinalThird ? 0.44f : 0.38f) : 0.50f;
-                            float cmMaxFar = backThree ? (phase == TeamAIPhase.FinalThird ? 0.40f : 0.35f) : 0.46f;
+                            float cmMaxBall = backThree ? (phase == TeamAIPhase.FinalThird ? 0.42f : 0.38f) : 0.46f;
+                            float cmMaxFar = backThree ? (phase == TeamAIPhase.FinalThird ? 0.38f : 0.34f) : 0.42f;
                             if (isBallSide)
                             {
                                 blockDepth = System.Math.Min(cmMaxBall, blockDepth + 0.04f * ballSideMag);
-                                float bBlend = backThree ? 0.96f : (ballSideMag > 0.50f ? ballSideMag : 0.88f);
+                                float bBlend = backThree ? 0.98f : (ballSideMag > 0.50f ? ballSideMag : 0.92f);
                                 lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), hsLat, bBlend);
                             }
                             else if (isFarSide)
                             {
                                 blockDepth = System.Math.Min(cmMaxFar, blockDepth - 0.03f * ballSideMag);
-                                float fBlend = backThree ? 0.96f : (ballSideMag > 0.50f ? ballSideMag : 0.88f);
-                                lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), backThree ? 0.44f : 0.45f, fBlend);
+                                float fBlend = backThree ? 0.98f : (ballSideMag > 0.50f ? ballSideMag : 0.92f);
+                                lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), backThree ? 0.48f : 0.47f, fBlend);
                             }
                             else
                             {
@@ -268,13 +268,14 @@ namespace OpenFifa.Core
                             }
                         }
                     }
-                    // 4-2-3-1 AM occupies ball-side half-space pocket strictly >= 12 m behind ST (0.50..0.54 vs ST 0.96)
-                    // so AM and ST NEVER fuse on pass networks or FinalThird snapshots!
-                    if (slot.Role == TeamAIRole.AM && phase != TeamAIPhase.BuildUp)
+                    // 4-2-3-1 AM occupies ball-side half-space pocket cleanly AHEAD of double-pivot LDM/RDM (0.56..0.68 vs 0.18..0.28)
+                    // and strictly behind ST (0.96) across BuildUp, Progression & FinalThird (eliminates DM-AM buildup & PassNet overlaps!).
+                    if (slot.Role == TeamAIRole.AM)
                     {
                         float amSide = ballLat >= 0f ? 1f : -1f;
                         lateral = TeamAIMath.Abs(ballLat) > 0.10f ? amSide * 0.48f : (flankBias >= 0f ? 0.46f : -0.46f);
-                        blockDepth = phase == TeamAIPhase.FinalThird ? 0.52f : 0.48f;
+                        blockDepth = phase == TeamAIPhase.BuildUp ? 0.56f
+                            : (phase == TeamAIPhase.FinalThird ? 0.68f : 0.62f);
                     }
                     // Double-pivot (4-2-3-1): compact centrally in BuildUp (~8-10 m), then hold staggered half-space base
                     // STRICTLY behind AM (0.24..0.28 vs AM 0.48..0.52 -> fixes LDM-ahead-of-AM inversion!).
