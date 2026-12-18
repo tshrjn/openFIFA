@@ -218,7 +218,7 @@ namespace OpenFifa.Core
                         float tp = TeamAIMath.TimeToIntercept(world.Players[i], latchPt, 0.08f);
                         if (tp < bestOpp) bestOpp = tp;
                     }
-                    if (bestOpp < gkEta + 0.14f || curBallDepth > maxSweepDepth + 0.05f || TeamAIMath.FlatDistance(latchPt, ownGoal) > maxSweepDist + 3f)
+                    if (bestOpp < gkEta + 0.24f || curBallDepth > maxSweepDepth + 0.05f || TeamAIMath.FlatDistance(latchPt, ownGoal) > maxSweepDist + 3f)
                     {
                         sweepLatched = false;
                     }

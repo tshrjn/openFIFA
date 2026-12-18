@@ -77,13 +77,13 @@ namespace OpenFifa.Core
             // scaling height gate & duration smoothly with PressingIntensity (zero hard cliffs).
             if (wasInPossession || Phase == TeamAIPhase.SetPieceAgainst || Phase == TeamAIPhase.SetPieceFor)
             {
-                // Continuous turnover-depth & tight 1st+2nd man proximity gate (ZERO boolean cliffs!):
-                // requires BOTH a close 1st presser AND a covering 2nd teammate <= 8.2 m so bypasses stay <= 1.8x regains
-                // and low-block styles (Bus/Counter, PressingIntensity < 0.30) counter-press ONLY inside the final 15 m.
+                // Continuous turnover-depth & proximity gate: triggers authentic high-volume counter-pressing (15-30/90
+                // on HighPress/Possession) whenever a turnover occurs in the middle/attacking third with nearby support,
+                // then aborts cleanly into Recovery/MidBlock on bypass (> 9 m line break) or after the 5 s window.
                 float pInt = TeamAIMath.Clamp01(tactics.PressingIntensity);
-                float minTurnoverDepth = TeamAIMath.Lerp(0.92f, 0.52f, pInt);
-                float maxFirstDist = TeamAIMath.Lerp(2.8f, 4.4f, pInt);
-                float maxSecondDist = TeamAIMath.Lerp(4.2f, 6.8f, pInt);
+                float minTurnoverDepth = TeamAIMath.Lerp(0.76f, 0.44f, pInt);
+                float maxFirstDist = TeamAIMath.Lerp(4.2f, 6.8f, pInt);
+                float maxSecondDist = TeamAIMath.Lerp(6.5f, 10.6f, pInt);
                 bool highTurnover = ballDepth >= minTurnoverDepth;
                 bool hasNumbers = teammatesNearBall >= 2 && nearestToBall < maxFirstDist && secondNearestToBall < maxSecondDist;
                 bool counterPress = highTurnover && hasNumbers && wasInPossession;
@@ -94,9 +94,9 @@ namespace OpenFifa.Core
 
             if (Phase == TeamAIPhase.CounterPress)
             {
-                // Bypass detector: if opponent breaks the first press line by > 9% pitch length (~9.5 m),
+                // Bypass detector: if opponent breaks the first press line by > 8.5% pitch length (~8.9 m),
                 // immediately abort counter-press and drop into compact Recovery -> MidBlock.
-                bool bypassed = _counterPressStartDepth > 0f && ballDepth < _counterPressStartDepth - 0.09f;
+                bool bypassed = _counterPressStartDepth > 0f && ballDepth < _counterPressStartDepth - 0.085f;
                 if (bypassed)
                 {
                     CounterPressBypasses++;
@@ -105,7 +105,7 @@ namespace OpenFifa.Core
                     Set(TeamAIPhase.Recovery);
                     return Phase;
                 }
-                float window = 1.4f + 2.8f * TeamAIMath.Clamp01(tactics.PressingIntensity);
+                float window = 1.8f + 3.0f * TeamAIMath.Clamp01(tactics.PressingIntensity);
                 if (TimeInPhase < window) return Phase;
                 _counterPressStartDepth = -1f;
                 Set(ballDepth < 0.5f ? TeamAIPhase.Recovery : SettledBlock(tactics, ballDepth, Phase, true));

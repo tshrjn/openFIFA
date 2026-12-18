@@ -31,9 +31,13 @@ namespace OpenFifa.Core
         public int Changes { get; private set; }
         /// <summary>Number of AI-planned substitutions executed so far.</summary>
         public int PlannedSubs { get; private set; }
+        /// <summary>Number of in-play substitution windows used (Laws of the Game cap: 3, half-time excluded).</summary>
+        public int SubWindowsUsed { get; private set; }
 
         private float _wantedSince = -1f;
         private float _lastSubProgress = -1f;
+        private float _lastWindowTime = -100f;
+        private int _subsInCurrentWindow;
 
         public void Reset()
         {
@@ -41,8 +45,11 @@ namespace OpenFifa.Core
             Wanted = TeamAIMentality.Balanced;
             _wantedSince = -1f;
             _lastSubProgress = -1f;
+            _lastWindowTime = -100f;
+            _subsInCurrentWindow = 0;
             Changes = 0;
             PlannedSubs = 0;
+            SubWindowsUsed = 0;
         }
 
         /// <summary>
@@ -90,11 +97,40 @@ namespace OpenFifa.Core
             StyleExecution = TeamAIMath.Lerp(0.25f, 1f, TeamAIMath.Clamp01(theta));
         }
 
+        /// <summary>Infer a bench player's natural tactical role from attribute profile (zero allocations).</summary>
+        public static TeamAIRole InferNaturalRole(SimPlayerAttributes a)
+        {
+            if (a == null) return TeamAIRole.CM;
+            if (a.IsGoalkeeper || a.GkDiving >= 70) return TeamAIRole.GK;
+            if (a.Finishing >= 80 && a.StandingTackle <= 66) return TeamAIRole.ST;
+            if (a.Pace >= 83 && a.Crossing >= 78 && a.StandingTackle <= 70) return TeamAIRole.W;
+            if (a.Strength >= 80 && a.StandingTackle >= 80 && a.Pace <= 78 && a.Crossing <= 76) return TeamAIRole.CB;
+            if (a.Crossing >= 77 && a.StandingTackle >= 75 && a.Pace >= 79) return TeamAIRole.FB;
+            if (a.StandingTackle >= 78 && a.ShortPassing >= 78) return TeamAIRole.DM;
+            if (a.Vision >= 82 && a.Dribbling >= 82 && a.StandingTackle <= 72) return TeamAIRole.AM;
+            return TeamAIRole.CM;
+        }
+
+        private static bool IsAdjacentRole(TeamAIRole benchRole, TeamAIRole targetRole)
+        {
+            if (benchRole == targetRole) return true;
+            switch (targetRole)
+            {
+                case TeamAIRole.FB: return benchRole == TeamAIRole.CB;
+                case TeamAIRole.CB: return benchRole == TeamAIRole.FB || benchRole == TeamAIRole.DM;
+                case TeamAIRole.DM: return benchRole == TeamAIRole.CM || benchRole == TeamAIRole.CB;
+                case TeamAIRole.CM: return benchRole == TeamAIRole.DM || benchRole == TeamAIRole.AM;
+                case TeamAIRole.AM: return benchRole == TeamAIRole.CM || benchRole == TeamAIRole.W;
+                case TeamAIRole.W: return benchRole == TeamAIRole.AM || benchRole == TeamAIRole.ST;
+                case TeamAIRole.ST: return benchRole == TeamAIRole.W || benchRole == TeamAIRole.AM;
+                default: return false;
+            }
+        }
+
         /// <summary>
-        /// Deterministic, zero-allocation Premier League substitution planner. Triggers 3-5 like-for-like or
-        /// score-driven tactical substitutions between minutes 55' and 87' (MatchProgress 0.60..0.96) at stoppages
-        /// (or urgent fatigue windows), prioritizing the most fatigued high-workrate outfielder and matching to the
-        /// best available outfield bench player (never subbing a GK onto outfield).
+        /// Deterministic, zero-allocation Premier League substitution planner respecting the Laws of the Game
+        /// 3 in-play substitution windows (+ half-time) by batching double/triple changes, strictly matching
+        /// natural bench roles (same role first, adjacent role second; skipping slots without a natural fit).
         /// </summary>
         public bool PlanSubstitution(TeamAIWorld world, int team, SimPlayerAttributes[] bench, int benchUsedMask,
             int subsUsed, long humanMask, out int outSlot, out int benchIndex)
@@ -105,11 +141,14 @@ namespace OpenFifa.Core
             float prog = world.MatchProgress;
             if (prog < 0.50f || prog > 0.97f) return false;
 
+            bool sameWindow = _lastWindowTime >= 0f && world.Time - _lastWindowTime <= 0.5f;
+            bool isHalfTime = world.MatchPhase == TeamAIMatchPhase.Stopped && prog >= 0.48f && prog <= 0.52f;
+            if (!sameWindow && !isHalfTime && SubWindowsUsed >= 3) return false;
+            if (sameWindow && _subsInCurrentWindow >= 3) return false;
+
             int goalDiff = world.Score[team] - world.Score[1 - team];
             int first = team * MatchSetup.PlayersPerTeam;
 
-            // Compute genuine team fatigue urgency from the most exhausted active outfielder (drives organic,
-            // non-synchronized substitution timing — high-tempo sides naturally sub earlier than low blocks!).
             float minOutfieldStam = 1f;
             for (int s = 1; s < MatchSetup.PlayersPerTeam; s++)
             {
@@ -118,35 +157,34 @@ namespace OpenFifa.Core
                     if (world.Players[id].Stamina < minOutfieldStam) minOutfieldStam = world.Players[id].Stamina;
             }
 
-            // Organic PL substitution window: 54'-88' (0.60..0.97) on full 90-min matches, allowing earlier crisis sub
-            // ONLY if an outfielder drops below 0.35 stamina (eliminates artificial 45'-50' halftime pileups!).
-            float minWindow = world.MatchLengthScale < 0.99f ? 0.54f : 0.60f;
-            if (prog < minWindow && minOutfieldStam >= 0.35f) return false;
+            // First window opens around 58'-66' (or earlier only if an outfielder drops below 0.34 stamina).
+            float minWindow = world.MatchLengthScale < 0.99f ? 0.54f : 0.63f;
+            if (prog < minWindow && minOutfieldStam >= 0.34f) return false;
 
-            // Dynamic spacing between subs driven by player fatigue & score state (never a shared fixed timer).
-            float fatigueUrgency = TeamAIMath.Clamp01((0.54f - minOutfieldStam) / 0.22f);
-            float baseGap = goalDiff < 0 ? 0.060f : (goalDiff > 0 ? 0.095f : 0.082f);
-            float minGap = TeamAIMath.Lerp(baseGap, 0.042f, fatigueUrgency) + (team == 1 ? 0.013f : 0f);
-            if (subsUsed < 3 && prog >= 0.72f && minGap > 0.055f) minGap = 0.055f;
-            if (world.MatchLengthScale < 0.99f && subsUsed < 3 && minGap > 0.035f) minGap = 0.035f;
-            if (_lastSubProgress >= 0f && prog - _lastSubProgress < minGap) return false;
+            // Space the 3 in-play windows naturally across 60'-88' (~10-14 min between windows), while allowing
+            // batched 2-3 player changes inside the SAME stoppage window!
+            if (!sameWindow && _lastSubProgress >= 0f)
+            {
+                float winGap = goalDiff < 0 ? 0.105f : (goalDiff > 0 ? 0.135f : 0.118f);
+                if (SubWindowsUsed == 2 && prog >= 0.85f) winGap = 0.075f;
+                if (world.MatchLengthScale < 0.99f && winGap > 0.06f) winGap = 0.06f;
+                if (prog - _lastSubProgress < winGap) return false;
+            }
 
-            // Natural 3-5 sub variance by game state and fatigue: comfortable/leading/low-tempo sides stop at 3-4,
-            // while trailing or high-intensity pressing sides use 4-5.
-            if (subsUsed >= 3 && goalDiff >= 1 && minOutfieldStam > 0.40f) return false;
-            if (subsUsed >= 3 && goalDiff == 0 && minOutfieldStam > 0.48f && prog < 0.88f) return false;
-            if (subsUsed >= 4 && goalDiff >= 0 && minOutfieldStam > 0.38f && prog < 0.92f) return false;
+            // Natural 3-5 total sub variance by game state and fatigue.
+            if (subsUsed >= 3 && goalDiff >= 2 && minOutfieldStam > 0.38f) return false;
+            if (subsUsed >= 4 && goalDiff >= 0 && minOutfieldStam > 0.36f && prog < 0.88f) return false;
 
-            // Genuine per-player fatigue threshold: early subs (< 68') ONLY fire when a player genuinely drops below
-            // 0.46 stamina (or crisis < 0.35 before 54').
-            float stamTrigger = prog < 0.72f ? (goalDiff < 0 ? 0.49f : 0.45f)
-                : (prog < 0.83f ? (goalDiff < 0 ? 0.58f : 0.54f) : 0.64f);
+            // Threshold slightly relaxed for the 2nd/3rd batched player in an already-open stoppage window.
+            float batchSlack = sameWindow ? 0.05f : 0f;
+            float stamTrigger = (prog < 0.72f ? (goalDiff < 0 ? 0.52f : 0.48f)
+                : (prog < 0.83f ? (goalDiff < 0 ? 0.60f : 0.56f) : 0.66f)) + batchSlack;
 
-            // 1. Pick the most genuinely fatigued outfielder relative to role workrate demand, with unconditional
-            // priority for anyone below 0.34 stamina (never leave an exhausted CB/FB/ST on the pitch!) and late
-            // tactical score-driven selection (chasing -> pull tired DM/FB for attacker; protecting -> pull tired W/ST for defender).
-            float bestScore = -999f;
-            int bestSimId = -1;
+            // Evaluate every eligible outfielder jointly with their best natural bench match so we NEVER force
+            // an incompatible role swap (e.g. winger at RB or CB at LM); instead we take the next tired player with a true fit!
+            float bestCombinedScore = -999f;
+            int chosenSlot = -1;
+            int chosenBench = -1;
             for (int s = 1; s < MatchSetup.PlayersPerTeam; s++)
             {
                 int id = first + s;
@@ -154,77 +192,100 @@ namespace OpenFifa.Core
                 ref readonly var p = ref world.Players[id];
                 if (!p.Active || p.Role == TeamAIRole.GK || (humanMask & (1L << id)) != 0) continue;
 
-                float roleDemand = (p.Role == TeamAIRole.W || p.Role == TeamAIRole.CM || p.Role == TeamAIRole.AM) ? 1.06f
-                    : (p.Role == TeamAIRole.FB || p.Role == TeamAIRole.DM ? 1.04f : (p.Role == TeamAIRole.ST ? 1.02f : 0.96f));
+                // Protect CBs from routine fatigue substitution unless genuinely exhausted (< 0.30 stamina).
+                if (p.Role == TeamAIRole.CB && p.Stamina >= 0.30f) continue;
+
+                // Wingers, midfielders, and strikers come off before fullbacks/CBs at equal fatigue.
+                float roleDemand = (p.Role == TeamAIRole.W || p.Role == TeamAIRole.AM) ? 1.12f
+                    : (p.Role == TeamAIRole.CM || p.Role == TeamAIRole.ST ? 1.08f
+                    : (p.Role == TeamAIRole.DM ? 1.02f : (p.Role == TeamAIRole.FB ? 0.94f : 0.78f)));
                 float fatigue = (1f - p.Stamina) * roleDemand;
-                float crisisBonus = p.Stamina < 0.34f ? 0.60f : 0f;
+                float crisisBonus = p.Stamina < 0.33f ? 0.55f : 0f;
                 float stateBias = 0f;
-                if (goalDiff < 0 && prog >= 0.75f && (p.Role == TeamAIRole.DM || p.Role == TeamAIRole.FB || p.Role == TeamAIRole.CM))
-                    stateBias = 0.08f; // chase the game: sacrifice a tired defensive/holding player for attacking thrust
+                if (goalDiff < 0 && prog >= 0.75f && (p.Role == TeamAIRole.DM || p.Role == TeamAIRole.CM))
+                    stateBias = 0.08f;
                 else if (goalDiff > 0 && prog >= 0.78f && (p.Role == TeamAIRole.W || p.Role == TeamAIRole.AM || p.Role == TeamAIRole.ST))
-                    stateBias = 0.08f; // lock down a lead: sacrifice a tired attacker for defensive legs
+                    stateBias = 0.08f;
 
-                float score = fatigue * 1.40f + crisisBonus + stateBias;
                 bool shortMatchSubFallback = world.MatchLengthScale < 0.99f && prog >= 0.56f && subsUsed < 3 && p.Stamina < 0.90f;
-                bool fullMatchSubFallback = prog >= 0.78f && subsUsed < 3 && p.Stamina < 0.58f;
-                bool eligible = p.Stamina < stamTrigger || p.Stamina < 0.35f || shortMatchSubFallback || fullMatchSubFallback;
-                if (eligible && score > bestScore)
+                bool fullMatchSubFallback = prog >= 0.76f && subsUsed < 3 && p.Stamina < 0.62f;
+                bool eligible = p.Stamina < stamTrigger || p.Stamina < 0.34f || shortMatchSubFallback || fullMatchSubFallback;
+                if (!eligible) continue;
+
+                // Like-for-like target role (when trailing by 2+, never replace a striker with a midfielder!).
+                var outRole = p.Role;
+                var targetRole = outRole;
+                if (goalDiff < 0 && prog >= 0.76f && outRole == TeamAIRole.DM)
+                    targetRole = TeamAIRole.CM;
+                else if (goalDiff > 0 && prog >= 0.80f && outRole == TeamAIRole.AM)
+                    targetRole = TeamAIRole.DM;
+
+                int localBench = -1;
+                float localBenchScore = -999f;
+                int localTier = 99;
+                for (int b = 0; b < bench.Length; b++)
                 {
-                    bestScore = score;
-                    bestSimId = id;
-                    outSlot = s;
+                    if (bench[b] == null || (benchUsedMask & (1 << b)) != 0 || bench[b].IsGoalkeeper) continue;
+                    var a = bench[b];
+                    var natRole = InferNaturalRole(a);
+                    // Hard safety: when trailing by >= 2, never bring on a CB/DM/CM for a striker!
+                    if (goalDiff <= -2 && outRole == TeamAIRole.ST && (natRole == TeamAIRole.CB || natRole == TeamAIRole.DM || natRole == TeamAIRole.CM))
+                        continue;
+                    // Hard safety: never put a winger/striker/AM into a defender slot (FB/CB) or a CB into an attacker slot!
+                    if ((outRole == TeamAIRole.FB || outRole == TeamAIRole.CB) && (natRole == TeamAIRole.W || natRole == TeamAIRole.ST || natRole == TeamAIRole.AM))
+                        continue;
+                    if ((outRole == TeamAIRole.W || outRole == TeamAIRole.ST || outRole == TeamAIRole.AM) && natRole == TeamAIRole.CB)
+                        continue;
+
+                    int tier;
+                    if (natRole == targetRole) tier = 0;
+                    else if (IsAdjacentRole(natRole, targetRole)) tier = 1;
+                    else continue; // strictly reject non-like-for-like fallback!
+
+                    float fit;
+                    switch (targetRole)
+                    {
+                        case TeamAIRole.ST: fit = 1.4f * a.Finishing + a.Pace + 0.8f * a.Strength; break;
+                        case TeamAIRole.W: fit = 1.4f * a.Pace + 1.1f * a.Dribbling + 0.8f * a.Crossing; break;
+                        case TeamAIRole.AM: fit = 1.2f * a.Vision + 1.1f * a.Dribbling + a.ShortPassing; break;
+                        case TeamAIRole.CB: fit = 1.4f * a.Strength + 1.3f * a.StandingTackle + 0.9f * a.Heading; break;
+                        case TeamAIRole.FB: fit = 1.3f * a.Pace + 1.1f * a.StandingTackle + 1.0f * a.Stamina + 0.8f * a.Crossing; break;
+                        case TeamAIRole.DM: fit = 1.2f * a.StandingTackle + 1.1f * a.ShortPassing + 1.0f * a.Stamina; break;
+                        default: fit = 1.2f * a.ShortPassing + 1.1f * a.Vision + 1.0f * a.Stamina + 0.9f * a.Dribbling; break;
+                    }
+                    float tieredFit = (tier == 0 ? 1000f : 400f) + fit;
+                    if (tieredFit > localBenchScore)
+                    {
+                        localBenchScore = tieredFit;
+                        localBench = b;
+                        localTier = tier;
+                    }
+                }
+                if (localBench < 0) continue;
+
+                // Prefer exact same-role matches (+0.28) over adjacent-role matches when choosing which tired player to sub!
+                float combined = fatigue * 1.40f + crisisBonus + stateBias + (localTier == 0 ? 0.28f : 0f);
+                if (combined > bestCombinedScore)
+                {
+                    bestCombinedScore = combined;
+                    chosenSlot = s;
+                    chosenBench = localBench;
                 }
             }
-            if (outSlot < 0 || bestSimId < 0) return false;
+            if (chosenSlot < 0 || chosenBench < 0) return false;
 
-            // 2. Match to best available outfield bench player: like-for-like by default, or genuine tactical
-            // attack/defence shift late when chasing/protecting a scoreline!
-            var outRole = world.Players[bestSimId].Role;
-            var targetRole = outRole;
-            if (goalDiff < 0 && prog >= 0.75f && (outRole == TeamAIRole.DM || outRole == TeamAIRole.FB || outRole == TeamAIRole.CM))
-                targetRole = outRole == TeamAIRole.FB ? TeamAIRole.W : TeamAIRole.ST;
-            else if (goalDiff > 0 && prog >= 0.78f && (outRole == TeamAIRole.W || outRole == TeamAIRole.AM || outRole == TeamAIRole.ST))
-                targetRole = outRole == TeamAIRole.ST ? TeamAIRole.DM : TeamAIRole.CB;
-
-            float bestBenchScore = -999f;
-            for (int b = 0; b < bench.Length; b++)
+            outSlot = chosenSlot;
+            benchIndex = chosenBench;
+            if (!sameWindow)
             {
-                if (bench[b] == null || (benchUsedMask & (1 << b)) != 0) continue;
-                if (bench[b].IsGoalkeeper) continue;
-                var a = bench[b];
-                float fit;
-                switch (targetRole)
-                {
-                    case TeamAIRole.ST:
-                        fit = 1.4f * a.Finishing + a.Pace + 0.8f * a.Strength + (goalDiff < 0 ? 15f : 0f);
-                        break;
-                    case TeamAIRole.W:
-                        fit = 1.4f * a.Pace + 1.1f * a.Dribbling + 0.8f * a.Crossing + (goalDiff < 0 ? 12f : 0f);
-                        break;
-                    case TeamAIRole.AM:
-                        fit = 1.2f * a.Vision + 1.1f * a.Dribbling + a.ShortPassing + (goalDiff < 0 ? 10f : 0f);
-                        break;
-                    case TeamAIRole.CB:
-                        fit = 1.4f * a.Strength + 1.3f * a.StandingTackle + 0.9f * a.Heading + (goalDiff > 0 ? 12f : 0f);
-                        break;
-                    case TeamAIRole.FB:
-                        fit = 1.3f * a.Pace + 1.1f * a.StandingTackle + 1.0f * a.Stamina + 0.8f * a.Crossing;
-                        break;
-                    case TeamAIRole.DM:
-                        fit = 1.2f * a.StandingTackle + 1.1f * a.ShortPassing + 1.0f * a.Stamina + (goalDiff > 0 ? 12f : 0f);
-                        break;
-                    default:
-                        fit = 1.2f * a.ShortPassing + 1.1f * a.Vision + 1.0f * a.Stamina + 0.9f * a.Dribbling;
-                        break;
-                }
-                if (fit > bestBenchScore)
-                {
-                    bestBenchScore = fit;
-                    benchIndex = b;
-                }
+                _lastWindowTime = world.Time;
+                _subsInCurrentWindow = 1;
+                if (!isHalfTime) SubWindowsUsed++;
             }
-            if (benchIndex < 0) { outSlot = -1; return false; }
-
+            else
+            {
+                _subsInCurrentWindow++;
+            }
             _lastSubProgress = prog;
             PlannedSubs++;
             return true;
@@ -285,11 +346,11 @@ namespace OpenFifa.Core
             if (m > 2) m = 2;
             output.Mentality = (TeamAIMentality)m;
             if (m == 0) return;
-            float depthStep = TeamAIMath.Lerp(0.06f, 0.11f, TeamAIMath.Clamp01(baseTactics.Depth / 0.40f));
+            float depthStep = m < 0 ? 0.075f : TeamAIMath.Lerp(0.06f, 0.11f, TeamAIMath.Clamp01(baseTactics.Depth / 0.40f));
             output.Depth = TeamAIMath.Clamp01(output.Depth + depthStep * m);
             output.PressingIntensity = TeamAIMath.Clamp01(output.PressingIntensity + 0.12f * m);
-            output.ForwardRuns = TeamAIMath.Clamp01(output.ForwardRuns + 0.15f * m);
-            output.Width = TeamAIMath.Clamp01(output.Width + (m < 0 ? 0.24f : 0.06f) * m);
+            output.ForwardRuns = TeamAIMath.Clamp01(output.ForwardRuns + (m < 0 ? 0.13f : 0.15f) * m);
+            output.Width = TeamAIMath.Clamp01(output.Width + (m < 0 ? 0.20f : 0.06f) * m);
             if (m >= 2) output.Directness = TeamAIMath.Clamp01(output.Directness + 0.25f);
             if (m <= -2) output.Directness = TeamAIMath.Clamp01(output.Directness + 0.2f);
         }

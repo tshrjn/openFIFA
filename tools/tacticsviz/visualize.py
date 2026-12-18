@@ -328,25 +328,28 @@ def make_compactness_and_line_figure(raw, out_path):
     ax.set_ylim(0, 62)
     ax.legend(fontsize=7.5, facecolor="#0E141B", edgecolor="#334155", labelcolor=TEXT_MAIN, loc="upper right")
 
-    # Panel C: Continuous GK Sweeper Positioning (DEFENDING SAMPLES ONLY!)
+    # Panel C: Continuous GK Sweeper Positioning (ALL 6 KEEPERS — DEFENDING SAMPLES ONLY!)
     ax = axes[1, 0]
     style_ax(ax)
     all_lh, all_gk = [], []
     for tl, lh_i, gk_i, opp_p, c, lbl in [
-        (mA["timeline"], 4, 6, 1, ACCENT_RED, f"4-3-3 High-Press GK (def med {mA['home']['gk_depth_def_m']['p50']:.1f}m)"),
-        (mB["timeline"], 4, 6, 1, ACCENT_AMBER, f"4-2-3-1 Poss GK (def med {mB['home']['gk_depth_def_m']['p50']:.1f}m)"),
-        (mC["timeline"], 9, 11, 0, ACCENT_CYAN, f"4-4-2 Park-The-Bus GK (def med {mC['away']['gk_depth_def_m']['p50']:.1f}m)"),
+        (mA["timeline"], 4, 6, 1, ACCENT_RED, f"4-3-3 HP GK (med {mA['home']['gk_depth_def_m']['p50']:.1f}m)"),
+        (mA["timeline"], 9, 11, 0, "#F97316", f"4-4-2 Counter GK (med {mA['away']['gk_depth_def_m']['p50']:.1f}m)"),
+        (mB["timeline"], 4, 6, 1, ACCENT_AMBER, f"4-2-3-1 Poss GK (med {mB['home']['gk_depth_def_m']['p50']:.1f}m)"),
+        (mB["timeline"], 9, 11, 0, ACCENT_PURPLE, f"3-5-2 Wing GK (med {mB['away']['gk_depth_def_m']['p50']:.1f}m)"),
+        (mC["timeline"], 4, 6, 1, ACCENT_GREEN, f"4-3-3 Poss GK (med {mC['home']['gk_depth_def_m']['p50']:.1f}m)"),
+        (mC["timeline"], 9, 11, 0, ACCENT_CYAN, f"4-4-2 Bus GK (med {mC['away']['gk_depth_def_m']['p50']:.1f}m)"),
     ]:
         lh = [t[lh_i] for t in tl if t[1] == opp_p]
         gk = [t[gk_i] for t in tl if t[1] == opp_p]
-        ax.scatter(lh, gk, s=12, alpha=0.45, color=c, label=lbl)
+        ax.scatter(lh, gk, s=10, alpha=0.38, color=c, label=lbl)
         all_lh.extend(lh); all_gk.extend(gk)
     if len(all_lh) > 5:
         coef = np.polyfit(all_lh, all_gk, 1)
         xr = np.linspace(min(all_lh), max(all_lh), 50)
         r_corr = np.corrcoef(all_lh, all_gk)[0, 1]
-        ax.plot(xr, np.polyval(coef, xr), color=ACCENT_GREEN, lw=2.0, ls="--", label=f"Defending-only linear fit (r = {r_corr:.2f})")
-    # Real StatsBomb Open Data keeper sweeper & box-command depths (from references/statsbomb_events_*.json)
+        ax.plot(xr, np.polyval(coef, xr), color="#FFFFFF", lw=1.8, ls="--", label=f"All-6 defending fit (r = {r_corr:.2f})")
+    # Real StatsBomb Open Data keeper sweeper-action envelope (event locations, not standing depth!)
     ref_dir = os.path.join(os.path.dirname(out_path), "references")
     sb_sweeps = []
     for fn in sorted(os.listdir(ref_dir)) if os.path.isdir(ref_dir) else []:
@@ -365,17 +368,15 @@ def make_compactness_and_line_figure(raw, out_path):
     if sb_sweeps:
         sw_only = [d for sub, d in sb_sweeps if "Keeper Sweeper" in sub]
         if sw_only:
-            ax.axhspan(np.percentile(sw_only, 25), np.percentile(sw_only, 75), color=ACCENT_PURPLE, alpha=0.14,
-                       label=f"Real StatsBomb GK Sweeper IQR ({np.percentile(sw_only,25):.1f}-{np.percentile(sw_only,75):.1f}m, n={len(sw_only)})")
-        ax.axhline(np.median([d for _, d in sb_sweeps]), color="#CBD5E1", lw=1.2, ls=":",
-                   label=f"Real StatsBomb GK action med ({np.median([d for _,d in sb_sweeps]):.1f}m)")
+            ax.axhspan(np.percentile(sw_only, 25), np.percentile(sw_only, 75), color=ACCENT_PURPLE, alpha=0.12,
+                       label=f"StatsBomb Sweeper-Action IQR ({np.percentile(sw_only,25):.1f}-{np.percentile(sw_only,75):.1f}m, event env.)")
     xr_ref = np.array([22.0, 52.0])
-    ax.fill_between(xr_ref, [4.0, 15.0], [8.5, 23.0], color="#94A3B8", alpha=0.10, label="Target GK sweeper envelope")
+    ax.fill_between(xr_ref, [4.0, 15.0], [8.5, 23.0], color="#94A3B8", alpha=0.10, label="Target GK standing envelope")
     ax.set_xlabel("Team Defensive Line Height from Own Goal (m) — Defending Samples Only", color=TEXT_MAIN, fontsize=8.8)
     ax.set_ylabel("Goalkeeper Depth from Own Goal (m)", color=TEXT_MAIN, fontsize=9)
-    ax.set_title("C. Continuous GK Sweeper Depth vs Defensive Line Height (R13)", color=TEXT_MAIN, fontsize=10, fontweight="bold")
+    ax.set_title("C. All-6 Continuous GK Depth vs Defensive Line Height (R13)", color=TEXT_MAIN, fontsize=10, fontweight="bold")
     ax.set_ylim(0, 29)
-    ax.legend(fontsize=7.5, facecolor="#0E141B", edgecolor="#334155", labelcolor=TEXT_MAIN, loc="upper left")
+    ax.legend(fontsize=6.8, facecolor="#0E141B", edgecolor="#334155", labelcolor=TEXT_MAIN, loc="upper left", ncol=2)
 
     # Panel D: All 4 Formations Same-Phase (MidBlock) Comparison — apples-to-apples structural comparison!
     ax = axes[1, 1]

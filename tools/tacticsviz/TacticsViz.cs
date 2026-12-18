@@ -192,6 +192,7 @@ public static class TacticsViz
         public int[,] PlayerOccGrid = new int[21, 14];
         public List<float[]> OnBallBoxPoints = new List<float[]>();
         public int BoxCrossDeliveries, BoxDeliveryHasNear, BoxDeliveryHasFar, BoxDeliveryHasCut;
+        public int SubWindowsUsed;
         public List<SubEvent> SubEvents = new List<SubEvent>();
     }
 
@@ -345,12 +346,13 @@ public static class TacticsViz
 
     private static SimPlayerAttributes[] BuildRoleBench()
     {
+        // Authentic modern 7-man matchday bench: GK + CB + 2 FBs (LB/RB cover) + CM + W + ST.
         return new[]
         {
             RoleAttributes(TeamAIRole.GK),
             RoleAttributes(TeamAIRole.CB),
             RoleAttributes(TeamAIRole.FB),
-            RoleAttributes(TeamAIRole.DM),
+            RoleAttributes(TeamAIRole.FB),
             RoleAttributes(TeamAIRole.CM),
             RoleAttributes(TeamAIRole.W),
             RoleAttributes(TeamAIRole.ST),
@@ -401,15 +403,9 @@ public static class TacticsViz
     private static SinglePlayerMatchSession CreateEqualAISession(TeamAITactics homeTac, TeamAITactics awayTac, ulong seed, float halfSec)
     {
         var setup = BuildSetup(homeTac.Formation, awayTac.Formation, seed);
-        // Authentic Premier League dead-ball stoppage pacing for 90-min and multi-seed Opta matches (~57-60 min ball-in-play)
-        bool full90 = halfSec >= 850f;
-        var cfg = new MatchSimConfig
-        {
-            HalfDurationSeconds = halfSec,
-            OutOfPlayDelay = full90 ? 8.5f : 1.0f,
-            GoalDelay = full90 ? 28.0f : 3.0f,
-            FoulDelay = full90 ? 12.0f : 1.2f,
-        };
+        // Shipped MatchSimConfig.CreateBroadcast path (exact same config entry point as SinglePlayerMatchController!):
+        // scales dead-ball timings cleanly to real Opta 90-min cadence (~59-61% ball-in-play) at halfSec=2700f.
+        var cfg = MatchSimConfig.CreateBroadcast(halfSec, holdAtHalfTime: false, enableStoppageTime: false);
         var opts = new SinglePlayerMatchOptions
         {
             Level = TeamAIDifficultyLevel.Professional, // 0 outfield delta
@@ -471,6 +467,7 @@ public static class TacticsViz
         var wideTrapArmTick = new[] { -99999, -99999 };
         var wideTrapArmDepth = new[] { 0f, 0f };
         var wideTrapCountedBack = new[] { true, true };
+        var wideTrapCountedP2 = new[] { true, true };
         var cpStartTick = new[] { -99999, -99999 };
         var cpRegainCounted = new[] { true, true };
         var prevInPoss = new[] { false, false };
@@ -966,6 +963,18 @@ public static class TacticsViz
                             }
                             bypass5sTick[t] = -1;
                         }
+                        if (wideTrapArmTick[t] > 0 && tick > wideTrapArmTick[t] && tick - wideTrapArmTick[t] <= 120 &&
+                            !wideTrapCountedP2[t] && br.SecondPresserIndex >= 0 && st.PossessionTeam != stTeam)
+                        {
+                            float bxSign = st.Ball.Position.X >= 0f ? 1f : -1f;
+                            var p2Pos = st.Players[br.SecondPresserIndex].Position;
+                            if (TeamAIMath.FlatDistance(p2Pos, st.Ball.Position) <= 10.5f &&
+                                p2Pos.X * bxSign < Math.Abs(st.Ball.Position.X) - 2.0f)
+                            {
+                                tt.WideTrapP2Inside++;
+                                wideTrapCountedP2[t] = true;
+                            }
+                        }
                         if (st.PossessionTeam != stTeam && st.Owner >= 0 && MatchSim.TeamOf(st.Owner) != stTeam &&
                             (br.Phase == TeamAIPhase.HighPress || br.Phase == TeamAIPhase.CounterPress) &&
                             Math.Abs(st.Ball.Position.X) > pitch.HalfWidth - 15f && tick - wideTrapArmTick[t] > 300)
@@ -973,11 +982,15 @@ public static class TacticsViz
                             tt.WideTrapEvents++;
                             wideTrapArmTick[t] = tick;
                             wideTrapCountedBack[t] = false;
+                            wideTrapCountedP2[t] = false;
                             if (br.SecondPresserIndex >= 0)
                             {
                                 float bxSign = st.Ball.Position.X >= 0f ? 1f : -1f;
-                                float p2x = st.Players[br.SecondPresserIndex].Position.X;
-                                if (p2x * bxSign < Math.Abs(st.Ball.Position.X) - 2.5f) tt.WideTrapP2Inside++;
+                                var p2Pos = st.Players[br.SecondPresserIndex].Position;
+                                float p2DistBall = TeamAIMath.FlatDistance(p2Pos, st.Ball.Position);
+                                // Strict non-tautological wide-trap P2 test: within 10.5 m of ball AND >= 2.0 m inside touchline lane.
+                                if (p2DistBall <= 10.5f && p2Pos.X * bxSign < Math.Abs(st.Ball.Position.X) - 2.0f)
+                                { tt.WideTrapP2Inside++; wideTrapCountedP2[t] = true; }
                             }
                             int f0 = t * 11;
                             float bSide = st.Ball.Position.X >= 0f ? 1f : -1f;
@@ -1019,7 +1032,7 @@ public static class TacticsViz
                                 bypassArmTick = -1; // wait for next clean bypass with opponent controlling ball!
                             }
                         }
-                        else if (tick > 3600 && tick - lastSnapTick > 9000)
+                        else if (tick > 24000 && tick - lastSnapTick > 18000)
                         {
                             for (int t = 0; t < 2; t++)
                             {
@@ -1089,7 +1102,7 @@ public static class TacticsViz
                                 }
                             }
                         }
-                        if (rep.BuildupSnapshot == null && tick > 5400)
+                        if (rep.BuildupSnapshot == null && tick > 18000)
                         {
                             for (int t = 0; t < 2; t++)
                             {
@@ -1173,6 +1186,8 @@ public static class TacticsViz
         rep.Away.ZonalHandoffs = session.Director.Brains[1].ZonalHandoffCount;
         rep.Home.CounterPressBypasses = session.Director.Brains[0].PhaseMachine.CounterPressBypasses;
         rep.Away.CounterPressBypasses = session.Director.Brains[1].PhaseMachine.CounterPressBypasses;
+        rep.Home.SubWindowsUsed = session.Director.Brains[0].Manager.SubWindowsUsed;
+        rep.Away.SubWindowsUsed = session.Director.Brains[1].Manager.SubWindowsUsed;
         FinalizeTeam(rep.Home, stats.Home, stats.Possession(SimTeam.Home), session, 0);
         FinalizeTeam(rep.Away, stats.Away, stats.Possession(SimTeam.Away), session, 1);
         rep.FinalHash = session.Sim.ComputeStateHash();
@@ -2029,30 +2044,42 @@ public static class TacticsViz
         rep.AiCpuMaxUs = aiCpuTimes[aiCpuTimes.Count - 1];
 
         // Single-call thread-CPU compute bound across ALL 4 formations (NO mutating 3x replay on the same brain!):
-        // Pre-warm set-pieces & GC clean BEFORE measuring so cold-branch JIT / GC never pollute steady-state p99.9!
+        // Fully warm s2 (14,000 ticks + set-pieces so CoreCLR Tier-1 JIT promotion completes BEFORE measurement!).
         var compTimes = new List<double>(8000);
         var s2 = CreateEqualAISession(
             TeamAITactics.FromStyle(TeamAIStyle.Possession, TeamAIFormation.F4231),
             TeamAITactics.FromStyle(TeamAIStyle.WingPlay, TeamAIFormation.F352),
             seed + 11UL, 360f);
-        for (int i = 0; i < 4000; i++)
+        for (int i = 0; i < 14000 && !s2.IsFinished; i++)
         {
             s2.StepOnce(null);
-            if (i % 4 == 0) { s2.AI.Fill(0); s2.Director.DecideNow(s2.AI.World, 0.1f); }
+            if (i % 2 == 0) { s2.AI.Fill(0); s2.Director.DecideNow(s2.AI.World, 0.1f); }
         }
+        var s2Measure = CreateEqualAISession(
+            TeamAITactics.FromStyle(TeamAIStyle.Possession, TeamAIFormation.F4231),
+            TeamAITactics.FromStyle(TeamAIStyle.WingPlay, TeamAIFormation.F352),
+            seed + 29UL, 360f);
+        for (int i = 0; i < 3000 && !s2Measure.IsFinished; i++) s2Measure.StepOnce(null);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
+        int slowSpikes = 0;
         for (int idx = 0; idx < 2; idx++)
         {
-            var cur = idx == 0 ? session : s2;
+            var cur = idx == 0 ? session : s2Measure;
             for (int k = 0; k < 4000 && !cur.IsFinished; k++)
             {
                 cur.StepOnce(null);
                 cur.AI.Fill(0);
                 double c0 = ThreadCpuUs();
                 cur.Director.DecideNow(cur.AI.World, 0.1f);
-                compTimes.Add(Math.Max(0.0, ThreadCpuUs() - c0));
+                double dtUs = Math.Max(0.0, ThreadCpuUs() - c0);
+                if (dtUs > 1000.0 && slowSpikes < 5)
+                {
+                    slowSpikes++;
+                    Console.WriteLine($"  [PerfDiag] >1ms spike: idx={idx} k={k} dt={dtUs:F1}us phase={cur.AI.World.MatchPhase} hPhase={cur.Director.Brains[0].Phase} aPhase={cur.Director.Brains[1].Phase} owner={cur.AI.World.OwnerIndex}");
+                }
+                compTimes.Add(dtUs);
             }
         }
         compTimes.Sort();
@@ -2177,7 +2204,7 @@ public static class TacticsViz
         sb.Append($"\"counter_attack_ticks\":{t.CounterAttackBursts},\"transition_break_ticks\":{t.TransitionBursts},\"counter_sprint_ticks\":{t.CounterAttackSprintTicks},");
         sb.Append($"\"counterpress_ticks\":{t.CounterPressTicks},\"counterpress_regains\":{t.CounterPressRegains},\"counterpress_bypasses\":{t.CounterPressBypasses},\"midblock_drop_ticks\":{t.MidBlockDropTicks},");
         sb.Append($"\"box_samples\":{t.BoxAttackSamples},\"box_near_post\":{t.BoxNearPost},\"box_cutback\":{t.BoxCutback},\"box_far_post\":{t.BoxFarPost},\"box_edge\":{t.BoxEdge},\"box_stack_rate\":{F(boxStackPct)},");
-        sb.Append($"\"zonal_handoffs\":{t.ZonalHandoffs},\"marking_active_ticks\":{t.MarkingActiveTicks},\"early_press_rate\":{F(t.EarlyPressRate)},\"late_press_rate\":{F(t.LatePressRate)},\"early_ppda\":{F(t.EarlyPpda)},\"late_ppda\":{F(t.LatePpda)},");
+        sb.Append($"\"zonal_handoffs\":{t.ZonalHandoffs},\"sub_windows_used\":{t.SubWindowsUsed},\"marking_active_ticks\":{t.MarkingActiveTicks},\"early_press_rate\":{F(t.EarlyPressRate)},\"late_press_rate\":{F(t.LatePressRate)},\"early_ppda\":{F(t.EarlyPpda)},\"late_ppda\":{F(t.LatePpda)},");
 
         sb.Append("\"slots\":[");
         for (int s = 0; s < 11; s++)
