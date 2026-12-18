@@ -77,15 +77,14 @@ namespace OpenFifa.Core
             // scaling height gate & duration smoothly with PressingIntensity (zero hard cliffs).
             if (wasInPossession || Phase == TeamAIPhase.SetPieceAgainst || Phase == TeamAIPhase.SetPieceFor)
             {
-                // Continuous turnover-depth & proximity gate: triggers authentic high-volume counter-pressing (15-30/90
-                // on HighPress/Possession) whenever a turnover occurs in the middle/attacking third with nearby support,
-                // then aborts cleanly into Recovery/MidBlock on bypass (> 9 m line break) or after the 5 s window.
+                // Continuous turnover-depth & proximity gate: high-press & possession sides counter-press actively
+                // (12-30/90) on high turnovers with local support, while low-block/ParkTheBus sides (PressingIntensity
+                // <= 0.32) drop straight into compact Recovery/LowBlock instead of counter-pressing like HighPress!
                 float pInt = TeamAIMath.Clamp01(tactics.PressingIntensity);
-                float pSq = pInt * pInt;
-                float minTurnoverDepth = TeamAIMath.Lerp(0.86f, 0.45f, pSq);
-                float maxFirstDist = TeamAIMath.Lerp(4.0f, 6.8f, pInt);
-                float maxSecondDist = TeamAIMath.Lerp(6.2f, 10.6f, pInt);
-                bool highTurnover = ballDepth >= minTurnoverDepth;
+                float minTurnoverDepth = TeamAIMath.Lerp(0.88f, 0.43f, pInt);
+                float maxFirstDist = TeamAIMath.Lerp(3.2f, 6.8f, pInt);
+                float maxSecondDist = TeamAIMath.Lerp(5.0f, 10.8f, pInt);
+                bool highTurnover = pInt > 0.34f && ballDepth >= minTurnoverDepth;
                 bool hasNumbers = teammatesNearBall >= 2 && nearestToBall < maxFirstDist && secondNearestToBall < maxSecondDist;
                 bool counterPress = highTurnover && hasNumbers && wasInPossession;
                 if (counterPress) _counterPressStartDepth = ballDepth;

@@ -75,15 +75,15 @@ namespace OpenFifa.Core
             float line = TeamAIMath.Clamp(target, lo, hi);
             if (InPossession(phase))
             {
-                // Squeeze the back line up behind the ball: high-depth Possession/HighPress CBs push to 34-44 m
+                // Squeeze the back line up behind the ball: high-depth Possession/HighPress CBs push to 35-44 m
                 // once the first line is beaten (matching City/Liverpool average CB heights), while BuildUp stays >= 18 m.
-                float depthPush = 0.13f * TeamAIMath.Clamp01((tactics.Depth - 0.28f) / 0.50f);
-                float minSqueeze = phase == TeamAIPhase.FinalThird ? (0.48f + depthPush)
-                    : (phase == TeamAIPhase.Progression ? (0.38f + depthPush) : (0.17f + 0.08f * tactics.Depth));
+                float depthPush = 0.14f * TeamAIMath.Clamp01((tactics.Depth - 0.28f) / 0.50f);
+                float minSqueeze = phase == TeamAIPhase.FinalThird ? (0.49f + depthPush)
+                    : (phase == TeamAIPhase.Progression ? (0.395f + depthPush) : (0.175f + 0.08f * tactics.Depth));
                 if (phase != TeamAIPhase.BuildUp)
                 {
-                    float squeezeCap = TeamAIMath.Lerp(0.44f, 0.59f, tactics.Depth);
-                    minSqueeze = System.Math.Max(minSqueeze, System.Math.Min(squeezeCap, ballDepth - 0.28f));
+                    float squeezeCap = TeamAIMath.Lerp(0.45f, 0.60f, tactics.Depth);
+                    minSqueeze = System.Math.Max(minSqueeze, System.Math.Min(squeezeCap, ballDepth - 0.27f));
                 }
                 if (line < minSqueeze) line = minSqueeze;
             }

@@ -190,6 +190,8 @@ public static class TacticsViz
         public int CounterPressEvents, CounterPressRegain5s;
         public List<float> Bypass5sVertComp = new List<float>();
         public List<float> Bypass5sLineHeight = new List<float>();
+        public int Bypass5s6GoalSideCount, Bypass5s6GoalSideTotal;
+        public int OffsideTrapStepUps;
         public int OppBoxReceptions, OppBoxReceptionsMarked;
         public int GkSweepsAttempted, GkSweepsWon;
         public List<float> MinSpacingM = new List<float>();
@@ -513,6 +515,10 @@ public static class TacticsViz
         var overlapFbId = new[] { -1, -1 };
         var gkSweepEpisodeTick = new[] { -99999, -99999 };
         var gkSweepWonThisEp = new[] { true, true };
+        var prevDefBackZ = new float[2, 4];
+        var prevDefBackInit = new[] { false, false };
+        var prevDefBallDepth = new[] { 0f, 0f };
+        var lastOffsideStepTick = new[] { -99999, -99999 };
 
         int maxTicks = (int)(halfSec * 2f * 60f) + 25000;
         int tick = 0;
@@ -607,8 +613,15 @@ public static class TacticsViz
                         cpLossDepthM[tIdx] >= 35f && tick - cpStartTick[tIdx] <= 300 && !cpRegainCounted[tIdx] &&
                         SimMath.FlatDistance(ev.Position, cpLossPos[tIdx]) <= 35f)
                     {
-                        tt.CounterPressRegain5s++;
-                        cpRegainCounted[tIdx] = true;
+                        var brCpEv = session.Director.Brains[tIdx];
+                        bool nearPresser = brCpEv.Phase == TeamAIPhase.CounterPress ||
+                                           (brCpEv.PresserIndex >= 0 && SimMath.FlatDistance(st.Players[brCpEv.PresserIndex].Position, ev.Position) <= 3.5f) ||
+                                           (brCpEv.SecondPresserIndex >= 0 && SimMath.FlatDistance(st.Players[brCpEv.SecondPresserIndex].Position, ev.Position) <= 3.5f);
+                        if (nearPresser)
+                        {
+                            tt.CounterPressRegain5s++;
+                            cpRegainCounted[tIdx] = true;
+                        }
                     }
                     if (ev.Type != MatchEventType.Foul && st.Phase == SimMatchPhase.InPlay && !wideTrapHadRestart[tIdx] &&
                         tick - wideTrapArmTick[tIdx] <= 300)
@@ -859,16 +872,24 @@ public static class TacticsViz
                     if (hasP)
                     {
                         recoveryRecorded[t] = true;
-                        // Strict open-play zone-filtered Opta regain accounting (zero dead-ball restarts; turnover >= 35 m
-                        // from own goal and regain within <= 35 m of loss within 0.3-5.0 s in continuous open play).
+                        // Strict counter-press regain accounting (1:1 parity with active pressing):
+                        // credit ONLY open-play regains >= 35 m from own goal within 0.3-5.0 s where the regaining
+                        // player is an active presser or within <= 3.5 m of P1/P2 (zero credit for unforced opponent passes!).
                         if (!prevInPoss[t] && st.Owner >= f0m && st.Owner < f0m + 11)
                         {
                             if (!cpHadRestart[t] && cpLossDepthM[t] >= 35f &&
                                 tick - cpStartTick[t] >= 18 && tick - cpStartTick[t] <= 300 && !cpRegainCounted[t] &&
                                 SimMath.FlatDistance(st.Ball.Position, cpLossPos[t]) <= 35f)
                             {
-                                tt.CounterPressRegain5s++;
-                                cpRegainCounted[t] = true;
+                                bool presserDriven = br.Phase == TeamAIPhase.CounterPress &&
+                                    (st.Owner == br.PresserIndex || st.Owner == br.SecondPresserIndex ||
+                                     (br.PresserIndex >= 0 && SimMath.FlatDistance(st.Players[br.PresserIndex].Position, st.Ball.Position) <= 3.5f) ||
+                                     (br.SecondPresserIndex >= 0 && SimMath.FlatDistance(st.Players[br.SecondPresserIndex].Position, st.Ball.Position) <= 3.5f));
+                                if (presserDriven)
+                                {
+                                    tt.CounterPressRegain5s++;
+                                    cpRegainCounted[t] = true;
+                                }
                             }
                             if (!wideTrapHadRestart[t] && tick - wideTrapArmTick[t] >= 18 && tick - wideTrapArmTick[t] <= 300)
                             {
@@ -1049,6 +1070,45 @@ public static class TacticsViz
                     primedPos = true;
                 }
 
+                // Coordinated offside-trap step-up detection at 2 Hz (every 30 ticks = 0.5 s):
+                // all 4 back-line defenders advance >= 2.0 m in 0.5 s while defending on a backward/sideways ball movement!
+                if (tick % 30 == 0)
+                {
+                    for (int t = 0; t < 2; t++)
+                    {
+                        var stTeam = t == 0 ? SimTeam.Home : SimTeam.Away;
+                        var tt = t == 0 ? rep.Home : rep.Away;
+                        int signT = MatchTacticsStats.AttackSign(stTeam, st.Half);
+                        int f0 = t * 11;
+                        float curBallD = st.Ball.Position.Z * signT + pitch.HalfLength;
+                        bool defending = st.PossessionTeam != stTeam;
+                        int backCnt = 0;
+                        float minAdv = 999f;
+                        for (int s = 1; s < 11 && backCnt < 4; s++)
+                        {
+                            int pid = f0 + s;
+                            var r = session.AI.RoleOfPlayer[pid];
+                            if (r != TeamAIRole.CB && r != TeamAIRole.FB) continue;
+                            float pzM = st.Players[pid].Position.Z * signT + pitch.HalfLength;
+                            if (prevDefBackInit[t])
+                            {
+                                float adv = pzM - prevDefBackZ[t, backCnt];
+                                if (adv < minAdv) minAdv = adv;
+                            }
+                            prevDefBackZ[t, backCnt] = pzM;
+                            backCnt++;
+                        }
+                        if (defending && prevDefBackInit[t] && backCnt == 4 && minAdv >= 1.8f &&
+                            curBallD >= prevDefBallDepth[t] - 0.5f && tick - lastOffsideStepTick[t] >= 120)
+                        {
+                            tt.OffsideTrapStepUps++;
+                            lastOffsideStepTick[t] = tick;
+                        }
+                        prevDefBackInit[t] = defending && backCnt == 4;
+                        prevDefBallDepth[t] = curBallD;
+                    }
+                }
+
                 // Sample tactical state at 1 Hz (every 60 ticks = 1.0s; 5400 samples over a true 90-min match!)
                 if (tick % 60 == 0)
                 {
@@ -1082,6 +1142,14 @@ public static class TacticsViz
                             {
                                 tt.Bypass5sVertComp.Add(t == 0 ? hv : av);
                                 tt.Bypass5sLineHeight.Add(t == 0 ? hl : al);
+                                int signBp = MatchTacticsStats.AttackSign(stTeam, st.Half);
+                                float bzBp = st.Ball.Position.Z * signBp;
+                                int f0Bp = t * 11;
+                                int gsBp = 0;
+                                for (int s = 1; s < 11; s++)
+                                    if (!st.Players[f0Bp + s].SentOff && st.Players[f0Bp + s].Position.Z * signBp <= bzBp + 2.0f) gsBp++;
+                                tt.Bypass5s6GoalSideTotal++;
+                                if (gsBp >= 6) tt.Bypass5s6GoalSideCount++;
                             }
                             bypass5sTick[t] = -1;
                         }
@@ -1160,7 +1228,7 @@ public static class TacticsViz
                                 bypassArmTick = -1;
                             }
                         }
-                        else if (tick > 18000 && tick - lastSnapTick > 24000)
+                        else if (tick > 18000 && tick - lastSnapTick > 24000 && (rep.PressSnapshots.Count < 2 || tick > 165000))
                         {
                             for (int t = 0; t < 2; t++)
                             {
@@ -2422,6 +2490,7 @@ public static class TacticsViz
         sb.Append($"\"transition_xg_conceded\":{F(t.TransitionXgConceded)},\"counterpress_events\":{t.CounterPressEvents},\"counterpress_regain_5s\":{t.CounterPressRegain5s},\"counterpress_regain_5s_pct\":{F(t.CounterPressEvents > 0 ? 100.0 * t.CounterPressRegain5s / t.CounterPressEvents : 0)},");
         sb.Append("\"bypass_5s_vert_comp_m\":"); WriteFloatStats(sb, t.Bypass5sVertComp); sb.Append(",");
         sb.Append("\"bypass_5s_line_height_m\":"); WriteFloatStats(sb, t.Bypass5sLineHeight); sb.Append(",");
+        sb.Append($"\"bypass_5s_6goal_side_pct\":{F(t.Bypass5s6GoalSideTotal > 0 ? 100.0 * t.Bypass5s6GoalSideCount / t.Bypass5s6GoalSideTotal : 0)},\"bypass_5s_n\":{t.Bypass5s6GoalSideTotal},\"offside_trap_stepups\":{t.OffsideTrapStepUps},");
         sb.Append($"\"box_cross_deliveries\":{t.BoxCrossDeliveries},\"box_delivery_near_pct\":{F(t.BoxCrossDeliveries > 0 ? 100.0 * t.BoxDeliveryHasNear / t.BoxCrossDeliveries : 0)},\"box_delivery_far_pct\":{F(t.BoxCrossDeliveries > 0 ? 100.0 * t.BoxDeliveryHasFar / t.BoxCrossDeliveries : 0)},\"box_delivery_cut_pct\":{F(t.BoxCrossDeliveries > 0 ? 100.0 * t.BoxDeliveryHasCut / t.BoxCrossDeliveries : 0)},");
         sb.Append($"\"opp_box_receptions\":{t.OppBoxReceptions},\"opp_box_receptions_marked_pct\":{F(t.OppBoxReceptions > 0 ? 100.0 * t.OppBoxReceptionsMarked / t.OppBoxReceptions : 0)},");
         sb.Append($"\"gk_sweeps_attempted\":{t.GkSweepsAttempted},\"gk_sweeps_won\":{t.GkSweepsWon},");
@@ -2541,9 +2610,9 @@ public static class TacticsViz
             double ldL = ms.LiveLeadDefN > 0 ? ms.LiveLeadLineSum / ms.LiveLeadDefN : 0;
             double trB = ms.LiveTrailAttN > 0 ? ms.LiveTrailBoxSum / ms.LiveTrailAttN : 0;
             double ldB = ms.LiveLeadAttN > 0 ? ms.LiveLeadBoxSum / ms.LiveLeadAttN : 0;
-            double lePpda = ms.LevelEarlyDefActs > 0 ? (double)ms.LevelEarlyOppPasses / ms.LevelEarlyDefActs : 0;
-            double llPpda = ms.LevelLateDefActs > 0 ? (double)ms.LevelLateOppPasses / ms.LevelLateDefActs : 0;
-            sb.Append($"{{\"label\":{Esc(ms.Label)},\"seeds\":{ms.Seeds},\"true_90min\":true,\"shots_mean\":{F(ms.ShotsMean)},\"xg_mean\":{F(ms.XgMean)},\"pass_completion_pct_mean\":{F(ms.PassCompMean)},\"ppda_mean\":{F(ms.PpdaMean)},\"offsides_mean\":{F(ms.OffsidesMean)},\"offsides_std\":{F(ms.OffsidesStd)},\"offsides_min\":{F(ms.OffsidesMin)},\"offsides_max\":{F(ms.OffsidesMax)},\"offsides_per_seed\":[{F(ms.OffsidesPerSeed[0])},{F(ms.OffsidesPerSeed[1])},{F(ms.OffsidesPerSeed[2])},{F(ms.OffsidesPerSeed[3])},{F(ms.OffsidesPerSeed[4])}],\"shots_per_seed\":[{F(ms.ShotsPerSeed[0])},{F(ms.ShotsPerSeed[1])},{F(ms.ShotsPerSeed[2])},{F(ms.ShotsPerSeed[3])},{F(ms.ShotsPerSeed[4])}],\"ppda_per_seed\":[{F(ms.PpdaPerSeed[0])},{F(ms.PpdaPerSeed[1])},{F(ms.PpdaPerSeed[2])},{F(ms.PpdaPerSeed[3])},{F(ms.PpdaPerSeed[4])}],\"fouls_mean\":{F(ms.FoulsMean)},\"yellow_cards_mean\":{F(ms.YellowsMean)},\"red_cards_mean\":{F(ms.RedCardsMean)},\"gk_sweeps_attempted\":{ms.GkSweepsAttempted},\"gk_sweeps_won\":{ms.GkSweepsWon},\"live_trailing_line_m\":{F(trL)},\"live_leading_line_m\":{F(ldL)},\"live_trailing_box_att\":{F(trB)},\"live_leading_box_att\":{F(ldB)},\"live_trailing_def_n\":{ms.LiveTrailDefN},\"live_leading_def_n\":{ms.LiveLeadDefN},\"level_0_30_ppda\":{F(lePpda)},\"level_60_90_ppda\":{F(llPpda)},\"bypass_5s_vert_comp_m\":");
+            string lePpdaStr = ms.LevelEarlyDefActs > 0 ? F((double)ms.LevelEarlyOppPasses / ms.LevelEarlyDefActs) : "null";
+            string llPpdaStr = ms.LevelLateDefActs > 0 ? F((double)ms.LevelLateOppPasses / ms.LevelLateDefActs) : "null";
+            sb.Append($"{{\"label\":{Esc(ms.Label)},\"seeds\":{ms.Seeds},\"true_90min\":true,\"shots_mean\":{F(ms.ShotsMean)},\"xg_mean\":{F(ms.XgMean)},\"pass_completion_pct_mean\":{F(ms.PassCompMean)},\"ppda_mean\":{F(ms.PpdaMean)},\"offsides_mean\":{F(ms.OffsidesMean)},\"offsides_std\":{F(ms.OffsidesStd)},\"offsides_min\":{F(ms.OffsidesMin)},\"offsides_max\":{F(ms.OffsidesMax)},\"offsides_per_seed\":[{F(ms.OffsidesPerSeed[0])},{F(ms.OffsidesPerSeed[1])},{F(ms.OffsidesPerSeed[2])},{F(ms.OffsidesPerSeed[3])},{F(ms.OffsidesPerSeed[4])}],\"shots_per_seed\":[{F(ms.ShotsPerSeed[0])},{F(ms.ShotsPerSeed[1])},{F(ms.ShotsPerSeed[2])},{F(ms.ShotsPerSeed[3])},{F(ms.ShotsPerSeed[4])}],\"ppda_per_seed\":[{F(ms.PpdaPerSeed[0])},{F(ms.PpdaPerSeed[1])},{F(ms.PpdaPerSeed[2])},{F(ms.PpdaPerSeed[3])},{F(ms.PpdaPerSeed[4])}],\"fouls_mean\":{F(ms.FoulsMean)},\"yellow_cards_mean\":{F(ms.YellowsMean)},\"red_cards_mean\":{F(ms.RedCardsMean)},\"gk_sweeps_attempted\":{ms.GkSweepsAttempted},\"gk_sweeps_won\":{ms.GkSweepsWon},\"live_trailing_line_m\":{F(trL)},\"live_leading_line_m\":{F(ldL)},\"live_trailing_box_att\":{F(trB)},\"live_leading_box_att\":{F(ldB)},\"live_trailing_def_n\":{ms.LiveTrailDefN},\"live_leading_def_n\":{ms.LiveLeadDefN},\"level_0_30_ppda\":{lePpdaStr},\"level_60_90_ppda\":{llPpdaStr},\"bypass_5s_vert_comp_m\":");
             WriteFloatStats(sb, ms.Bypass5sVertCompAll);
             sb.Append("}");
         }

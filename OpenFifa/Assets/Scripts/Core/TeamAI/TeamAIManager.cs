@@ -224,25 +224,30 @@ namespace OpenFifa.Core
 
             if (prog < 0.50f) return false;
 
+            float drainScale = TeamAIMath.Lerp(4.8f, 1.0f, world.MatchLengthScale);
             float minOutfieldStam = 1f;
             for (int s = 1; s < MatchSetup.PlayersPerTeam; s++)
             {
                 int id = first + s;
                 if (id < world.PlayerCount && world.Players[id].Active && world.Players[id].Role != TeamAIRole.GK)
-                    if (world.Players[id].Stamina < minOutfieldStam) minOutfieldStam = world.Players[id].Stamina;
+                {
+                    float eSt = TeamAIMath.Clamp01(1f - (1f - world.Players[id].Stamina) * drainScale);
+                    if (eSt < minOutfieldStam) minOutfieldStam = eSt;
+                }
             }
 
-            // First window opens around 58'-66' (or earlier only if an outfielder drops below 0.34 stamina).
-            float minWindow = world.MatchLengthScale < 0.99f ? 0.54f : 0.63f;
+            // First window opens smoothly from 55'-63' by match length (or earlier only if an outfielder drops < 0.34).
+            float minWindow = TeamAIMath.Lerp(0.55f, 0.63f, world.MatchLengthScale);
             if (prog < minWindow && minOutfieldStam >= 0.34f) return false;
 
-            // Space the 3 in-play windows naturally across 60'-88' (~10-14 min between windows), while allowing
-            // batched 2-3 player changes inside the SAME stoppage window!
+            // Space the 3 in-play windows naturally across 60'-88' (~10-14 min between windows), scaling smoothly
+            // with MatchLengthScale so short halves still fit 3 stoppage windows without any < 0.99 step fork!
             if (!sameWindow && _lastSubProgress >= 0f)
             {
                 float winGap = goalDiff < 0 ? 0.105f : (goalDiff > 0 ? 0.135f : 0.118f);
                 if (SubWindowsUsed == 2 && prog >= 0.85f) winGap = 0.075f;
-                if (world.MatchLengthScale < 0.99f && winGap > 0.06f) winGap = 0.06f;
+                float maxGap = TeamAIMath.Lerp(0.06f, 0.14f, world.MatchLengthScale);
+                if (winGap > maxGap) winGap = maxGap;
                 if (prog - _lastSubProgress < winGap) return false;
             }
 
@@ -276,17 +281,19 @@ namespace OpenFifa.Core
                 float roleDemand = (p.Role == TeamAIRole.W || p.Role == TeamAIRole.AM) ? 1.14f
                     : (p.Role == TeamAIRole.CM || p.Role == TeamAIRole.ST ? 1.10f
                     : (p.Role == TeamAIRole.DM ? 1.02f : (p.Role == TeamAIRole.FB ? 0.90f : 0.78f)));
-                float fatigue = (1f - p.Stamina) * roleDemand;
-                float crisisBonus = p.Stamina < 0.33f ? 0.55f : 0f;
+                // Continuous match-length-scaled effective stamina: in shorter halves players accumulate less raw
+                // drain over fewer real seconds, so fatigue-driven substitution scales smoothly by MatchLengthScale.
+                float effStam = TeamAIMath.Clamp01(1f - (1f - p.Stamina) * drainScale);
+                float fatigue = (1f - effStam) * roleDemand;
+                float crisisBonus = effStam < 0.33f ? 0.55f : 0f;
                 float stateBias = 0f;
                 if (goalDiff < 0 && prog >= 0.72f && (p.Role == TeamAIRole.DM || p.Role == TeamAIRole.CM))
                     stateBias = 0.12f;
                 else if (goalDiff > 0 && prog >= 0.75f && (p.Role == TeamAIRole.W || p.Role == TeamAIRole.AM || p.Role == TeamAIRole.ST))
                     stateBias = 0.12f;
 
-                bool shortMatchSub = world.MatchLengthScale < 0.99f && prog >= 0.58f && subsUsed < 3 && p.Stamina < 0.92f;
-                bool lateStaminaSub = prog >= 0.76f && subsUsed < 4 && p.Stamina < 0.72f;
-                bool eligible = p.Stamina < stamTrigger || p.Stamina < 0.34f || shortMatchSub || lateStaminaSub;
+                bool lateStaminaSub = prog >= 0.76f && subsUsed < 4 && effStam < 0.72f;
+                bool eligible = effStam < stamTrigger || effStam < 0.34f || lateStaminaSub;
                 if (!eligible) continue;
 
                 // Like-for-like target role (when trailing by 2+, never replace a striker with a midfielder!).
@@ -308,25 +315,29 @@ namespace OpenFifa.Core
                     // Hard safety: when trailing by >= 2, never bring on a CB/DM/CM for a striker!
                     if (goalDiff <= -2 && outRole == TeamAIRole.ST && (natRole == TeamAIRole.CB || natRole == TeamAIRole.DM || natRole == TeamAIRole.CM))
                         continue;
-                    // Hard safety: never put a winger/striker/AM into a defender slot (FB/CB) or a CB into an attacker slot!
+                    // Hard safety: never put a winger/striker/AM into a defender slot (FB/CB), never put a CB into
+                    // an attacker/CM slot, and NEVER put a CM into a CB slot (prevents LCB->CM bench spillovers!).
                     if ((outRole == TeamAIRole.FB || outRole == TeamAIRole.CB) && (natRole == TeamAIRole.W || natRole == TeamAIRole.ST || natRole == TeamAIRole.AM))
                         continue;
-                    if ((outRole == TeamAIRole.W || outRole == TeamAIRole.ST || outRole == TeamAIRole.AM) && natRole == TeamAIRole.CB)
+                    if (outRole == TeamAIRole.CB && natRole == TeamAIRole.CM) continue;
+                    if ((outRole == TeamAIRole.W || outRole == TeamAIRole.ST || outRole == TeamAIRole.AM || outRole == TeamAIRole.CM) && natRole == TeamAIRole.CB)
                         continue;
+                    // Protect the squad's sole bench CB from being consumed by an FB/WB substitution!
+                    if (outRole == TeamAIRole.FB && natRole == TeamAIRole.CB) continue;
 
                     int tier;
                     bool genericUtilityBench = System.Math.Abs(a.Finishing - a.StandingTackle) <= 4 && System.Math.Abs(a.Pace - a.ShortPassing) <= 4;
                     if (natRole == targetRole) tier = 0;
                     else if (IsAdjacentRole(natRole, targetRole))
                     {
-                        // Reserve adjacent-role swaps for genuinely exhausted players (< 0.34 stamina), tactical
-                        // chasing DM->CM swaps, or late emergency cover when < 3 subs have been used (>= 90% exact role match!).
+                        // Reserve adjacent-role swaps for genuinely exhausted players (< 0.34 effective stamina), tactical
+                        // chasing DM->CM swaps, or late emergency cover when < 3 subs have been used (>= 95% exact role match!).
                         bool tacticalChaseMid = goalDiff < 0 && prog >= 0.76f && outRole == TeamAIRole.DM && natRole == TeamAIRole.CM;
-                        bool lateFewSubs = subsUsed < 3 && prog >= 0.86f && p.Stamina < 0.56f;
-                        if (!tacticalChaseMid && !lateFewSubs && p.Stamina >= 0.34f) continue;
+                        bool lateFewSubs = subsUsed < 3 && prog >= 0.86f && effStam < 0.56f;
+                        if (!tacticalChaseMid && !lateFewSubs && effStam >= 0.34f) continue;
                         tier = 1;
                     }
-                    else if (genericUtilityBench && p.Stamina < 0.92f) tier = 2; // generic DefaultBench fallback only
+                    else if (genericUtilityBench && effStam < 0.85f) tier = 2; // generic DefaultBench fallback only
                     else continue; // strictly reject non-like-for-like fallback on role-differentiated squads!
 
                     float fit;
