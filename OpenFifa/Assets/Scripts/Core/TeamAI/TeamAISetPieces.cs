@@ -174,7 +174,27 @@ namespace OpenFifa.Core
 
         private void SeparateCornerDefenders(TeamAIWorld world, float minDist)
         {
-            for (int pass = 0; pass < 6; pass++)
+            // Live physical-convergence nudge for defenders already inside the box so they separate >= 2.35 m
+            // BEFORE the multi-pass target separation guarantees every pair of Targets stays >= minDist apart.
+            for (int a = 0; a < world.PlayerCount; a++)
+            {
+                if (Roles[a] == TeamAISetPieceRole.None || Roles[a] == TeamAISetPieceRole.Goalkeeper || Roles[a] == TeamAISetPieceRole.Taker) continue;
+                if (Dz(world.Players[a].Position) > 22f) continue;
+                for (int b = a + 1; b < world.PlayerCount; b++)
+                {
+                    if (Roles[b] == TeamAISetPieceRole.None || Roles[b] == TeamAISetPieceRole.Goalkeeper || Roles[b] == TeamAISetPieceRole.Taker) continue;
+                    if (Dz(world.Players[b].Position) > 22f) continue;
+                    float dLive = TeamAIMath.FlatDistance(world.Players[a].Position, world.Players[b].Position);
+                    if (dLive < 2.35f)
+                    {
+                        var awayLive = dLive > 0.1f ? TeamAIMath.FlatDirection(world.Players[a].Position, world.Players[b].Position) : new SimVec3(1f, 0f, 0f);
+                        var mid = (world.Players[a].Position + world.Players[b].Position) * 0.5f;
+                        Targets[a] = TeamAIMath.ClampToPitch(mid - awayLive * 1.65f, _pitch, 0.8f);
+                        Targets[b] = TeamAIMath.ClampToPitch(mid + awayLive * 1.65f, _pitch, 0.8f);
+                    }
+                }
+            }
+            for (int pass = 0; pass < 8; pass++)
             {
                 for (int a = 0; a < world.PlayerCount; a++)
                 {
@@ -190,18 +210,6 @@ namespace OpenFifa.Core
                             Targets[a] = TeamAIMath.ClampToPitch(Targets[a] - away * push, _pitch, 0.8f);
                             Targets[b] = TeamAIMath.ClampToPitch(Targets[b] + away * push, _pitch, 0.8f);
                         }
-                        // Also actively separate live physical pairs that converged while walking into corner zones.
-                        if (pass == 0)
-                        {
-                            float dLive = TeamAIMath.FlatDistance(world.Players[a].Position, world.Players[b].Position);
-                            if (dLive < 2.25f)
-                            {
-                                var awayLive = dLive > 0.1f ? TeamAIMath.FlatDirection(world.Players[a].Position, world.Players[b].Position) : new SimVec3(1f, 0f, 0f);
-                                float nudge = (2.35f - dLive) * 0.55f;
-                                Targets[a] = TeamAIMath.ClampToPitch(Targets[a] - awayLive * nudge, _pitch, 0.8f);
-                                Targets[b] = TeamAIMath.ClampToPitch(Targets[b] + awayLive * nudge, _pitch, 0.8f);
-                            }
-                        }
                     }
                 }
             }
@@ -210,6 +218,7 @@ namespace OpenFifa.Core
         /// <summary>True when the routine is set and the taker should play the ball.</summary>
         public bool ReadyToTake(TeamAIWorld world)
         {
+            if (Kind == TeamAISetPieceKind.None) return false;
             float t = world.Time - StartTime;
             if (Kind == TeamAISetPieceKind.PenaltyFor) return t >= PenaltySettle;
             if (t < MinSettle) return false;
@@ -227,7 +236,7 @@ namespace OpenFifa.Core
                 {
                     // Wait for defending box players to settle below 1.8 m/s AND separate >= 2.05 m before delivery.
                     float dz = Dz(world.Players[i].Position);
-                    if (dz >= 0f && dz <= 20f && TeamAIMath.Abs(world.Players[i].Position.X) <= 22f)
+                    if (dz >= 0f && dz <= 20f)
                     {
                         if (world.Players[i].Velocity.Flat.Magnitude > 1.8f) return false;
                         if (t < 6.8f)
@@ -236,7 +245,7 @@ namespace OpenFifa.Core
                             {
                                 if (!world.Players[j].Active || world.Players[j].Team != world.Players[i].Team || world.Players[j].Role == TeamAIRole.GK) continue;
                                 float dzJ = Dz(world.Players[j].Position);
-                                if (dzJ >= 0f && dzJ <= 20f && TeamAIMath.Abs(world.Players[j].Position.X) <= 22f &&
+                                if (dzJ >= 0f && dzJ <= 20f &&
                                     TeamAIMath.FlatDistance(world.Players[i].Position, world.Players[j].Position) < 2.05f)
                                     return false;
                             }

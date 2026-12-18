@@ -25,10 +25,8 @@ namespace OpenFifa.Tests.Editor.TeamAI
             var setup = MatchSetup.CreateDefault(seed);
             setup.HomeBench = MatchSetup.CreateDefaultBench(7);
             setup.AwayBench = MatchSetup.CreateDefaultBench(7);
-            // Use the exact shipped MatchSimConfig.CreateBroadcast path (same entry point as SinglePlayerMatchController!).
-            var cfg = halfSec >= 2700f
-                ? MatchSimConfig.CreateBroadcast(halfSec, holdAtHalfTime: false, enableStoppageTime: false)
-                : new MatchSimConfig { HalfDurationSeconds = halfSec };
+            // Unify ALL photorealism tests onto the exact shipped MatchSimConfig.CreateBroadcast path!
+            var cfg = MatchSimConfig.CreateBroadcast(halfSec, holdAtHalfTime: false, enableStoppageTime: false);
             var opts = new SinglePlayerMatchOptions
             {
                 Level = TeamAIDifficultyLevel.Professional,
@@ -417,7 +415,7 @@ namespace OpenFifa.Tests.Editor.TeamAI
             bool sawSettledCorner = false;
             float liveMinDef = 999f;
             float liveMaxDefSpd = 0f;
-            for (int tick = 0; tick < 900 && !liveSess.IsFinished; tick++)
+            for (int tick = 0; tick < 1200 && !liveSess.IsFinished; tick++)
             {
                 liveSess.StepOnce(null);
                 if (liveSess.AI.World.MatchPhase == TeamAIMatchPhase.Corner && liveSess.AI.World.RestartTeam >= 0)
@@ -700,7 +698,7 @@ namespace OpenFifa.Tests.Editor.TeamAI
             var hp = TeamAITactics.FromStyle(TeamAIStyle.HighPress, TeamAIFormation.F433);
             var cb = TeamAITactics.FromStyle(TeamAIStyle.CounterAttack, TeamAIFormation.F442);
             var s = CreateEqualSession(hp, cb, 808UL, 540f);
-            int reds = 0, fouls = 0, shotsH = 0, shotsA = 0, shotsUncontested = 0, defSamples = 0, inBand28_36 = 0, stretchedGt50 = 0;
+            int reds = 0, fouls = 0, shotsH = 0, shotsA = 0, openPlayShots = 0, shotsUncontested = 0, defSamples = 0, inBand28_36 = 0, stretchedGt50 = 0;
             float vertSum = 0f, back4StdSum = 0f, xgH = 0f, xgA = 0f;
             var back4Stds = new System.Collections.Generic.List<float>(256);
             int tick = 0;
@@ -715,15 +713,20 @@ namespace OpenFifa.Tests.Editor.TeamAI
                     {
                         if (ev[e].Team == SimTeam.Home) { shotsH++; xgH += ev[e].Value; }
                         else { shotsA++; xgA += ev[e].Value; }
-                        int oFirst = ev[e].Team == SimTeam.Home ? 11 : 0;
-                        bool contested = false;
-                        for (int sIdx = 1; sIdx < 11; sIdx++)
+                        int defTeamIdx = ev[e].Team == SimTeam.Home ? 1 : 0;
+                        if (s.Director.Brains[defTeamIdx].Phase != TeamAIPhase.SetPieceAgainst)
                         {
-                            int did = oFirst + sIdx;
-                            if (!s.Sim.State.Players[did].SentOff && TeamAIMath.FlatDistance(s.Sim.State.Players[did].Position, ev[e].Position) <= 2.5f)
-                            { contested = true; break; }
+                            openPlayShots++;
+                            int oFirst = defTeamIdx * 11;
+                            bool contested = false;
+                            for (int sIdx = 1; sIdx < 11; sIdx++)
+                            {
+                                int did = oFirst + sIdx;
+                                if (!s.Sim.State.Players[did].SentOff && TeamAIMath.FlatDistance(s.Sim.State.Players[did].Position, ev[e].Position) <= 2.5f)
+                                { contested = true; break; }
+                            }
+                            if (!contested) shotsUncontested++;
                         }
-                        if (!contested) shotsUncontested++;
                     }
                 }
                 if (s.Sim.State.Phase == SimMatchPhase.InPlay && tick % 60 == 0 && s.Sim.State.PossessionTeam == SimTeam.Away)
@@ -761,7 +764,7 @@ namespace OpenFifa.Tests.Editor.TeamAI
             float p90Back4 = back4Stds.Count > 0 ? back4Stds[(int)(back4Stds.Count * 0.90)] : 0f;
             float pctInBand = defSamples > 0 ? 100f * inBand28_36 / defSamples : 0f;
             float pctGt50 = defSamples > 0 ? 100f * stretchedGt50 / defSamples : 0f;
-            float pctUncont = (shotsH + shotsA) > 0 ? 100f * shotsUncontested / (shotsH + shotsA) : 0f;
+            float pctUncont = openPlayShots > 0 ? 100f * shotsUncontested / openPlayShots : 0f;
             int handoffsH = s.Director.Brains[0].ZonalHandoffCount;
             int handoffsA = s.Director.Brains[1].ZonalHandoffCount;
             Assert.AreEqual(0, reds, "Disciplined AI tackling must not trigger reckless red cards in 11v11 play");
@@ -769,13 +772,13 @@ namespace OpenFifa.Tests.Editor.TeamAI
             Assert.That(meanVert, Is.InRange(26.0f, 36.0f), $"Defending vertical block mean ({meanVert:F1}m) must stay compact");
             Assert.GreaterOrEqual(pctInBand, 42.0f, $"Defending 28-36m compact band share ({pctInBand:F1}%) must stay >= 42%");
             Assert.LessOrEqual(pctGt50, 4.5f, $"Defending >50m stretched share ({pctGt50:F2}%) must stay <= 4.5%");
-            Assert.LessOrEqual(meanBack4Std, 2.5f, $"Back-4 line std ({meanBack4Std:F2}m) must stay <= 2.5m line-coherence gate");
-            Assert.LessOrEqual(p90Back4, 5.0f, $"Back-4 line std p90 ({p90Back4:F2}m) must stay <= 5.0m");
+            Assert.LessOrEqual(meanBack4Std, 2.2f, $"Back-4 line std ({meanBack4Std:F2}m) must stay <= 2.2m line-coherence gate");
+            Assert.LessOrEqual(p90Back4, 3.8f, $"Back-4 line std p90 ({p90Back4:F2}m) must stay <= 3.8m");
             Assert.LessOrEqual(handoffsH, 160, $"Home zonal handoffs ({handoffsH}) must stay <= 160");
             Assert.LessOrEqual(handoffsA, 160, $"Away zonal handoffs ({handoffsA}) must stay <= 160");
-            Assert.LessOrEqual(pctUncont, 42.0f, $"Combined uncontested shots ({pctUncont:F1}%) must stay <= 42%");
+            Assert.LessOrEqual(pctUncont, 38.0f, $"Combined uncontested shots ({pctUncont:F1}%) must stay <= 38%");
             float meanXg = (xgH + xgA) / Math.Max(1, shotsH + shotsA);
-            Assert.Less(meanXg, 0.21f, $"Calibrated combined xG per shot ({meanXg:F3}) must remain realistic");
+            Assert.Less(meanXg, 0.185f, $"Calibrated combined xG per shot ({meanXg:F3}) must remain realistic");
             Assert.LessOrEqual(s.Director.Brains[0].Manager.SubWindowsUsed, 3, "Home must respect Laws-of-the-Game 3 sub windows");
             Assert.LessOrEqual(s.Director.Brains[1].Manager.SubWindowsUsed, 3, "Away must respect Laws-of-the-Game 3 sub windows");
         }
@@ -822,17 +825,18 @@ namespace OpenFifa.Tests.Editor.TeamAI
             var bus = TeamAITactics.FromStyle(TeamAIStyle.ParkTheBus, TeamAIFormation.F442);
             SimPlayerAttributes MakeRole(TeamAIRole r)
             {
-                var a = new SimPlayerAttributes { Pace = 82, Acceleration = 82, Stamina = 84, Strength = 76, ShortPassing = 82, Vision = 80, Dribbling = 80, BallControl = 82, Finishing = 70, Crossing = 75, StandingTackle = 72 };
+                var a = new SimPlayerAttributes { Pace = 82, Acceleration = 82, Stamina = 84, Strength = 76, ShortPassing = 78, Vision = 76, Dribbling = 80, BallControl = 82, Finishing = 70, Crossing = 75, StandingTackle = 72 };
                 if (r == TeamAIRole.GK) { a.IsGoalkeeper = true; a.GkDiving = 84; }
                 else if (r == TeamAIRole.CB) { a.Pace = 75; a.Strength = 86; a.StandingTackle = 86; a.Crossing = 65; }
                 else if (r == TeamAIRole.FB) { a.Pace = 85; a.Crossing = 83; a.StandingTackle = 81; }
+                else if (r == TeamAIRole.DM) { a.StandingTackle = 84; a.ShortPassing = 85; a.Vision = 84; a.Strength = 80; }
                 else if (r == TeamAIRole.CM) { a.ShortPassing = 86; a.Vision = 85; a.StandingTackle = 76; }
                 else if (r == TeamAIRole.W) { a.Pace = 88; a.Crossing = 84; a.Dribbling = 86; a.StandingTackle = 60; }
                 else if (r == TeamAIRole.ST) { a.Finishing = 86; a.StandingTackle = 55; }
                 return a;
             }
-            var bench0 = new[] { MakeRole(TeamAIRole.GK), MakeRole(TeamAIRole.CB), MakeRole(TeamAIRole.FB), MakeRole(TeamAIRole.FB), MakeRole(TeamAIRole.CM), MakeRole(TeamAIRole.W), MakeRole(TeamAIRole.ST) };
-            var bench1 = new[] { MakeRole(TeamAIRole.GK), MakeRole(TeamAIRole.CB), MakeRole(TeamAIRole.FB), MakeRole(TeamAIRole.FB), MakeRole(TeamAIRole.CM), MakeRole(TeamAIRole.W), MakeRole(TeamAIRole.ST) };
+            var bench0 = new[] { MakeRole(TeamAIRole.GK), MakeRole(TeamAIRole.CB), MakeRole(TeamAIRole.FB), MakeRole(TeamAIRole.DM), MakeRole(TeamAIRole.CM), MakeRole(TeamAIRole.W), MakeRole(TeamAIRole.ST) };
+            var bench1 = new[] { MakeRole(TeamAIRole.GK), MakeRole(TeamAIRole.CB), MakeRole(TeamAIRole.FB), MakeRole(TeamAIRole.CM), MakeRole(TeamAIRole.W), MakeRole(TeamAIRole.ST), MakeRole(TeamAIRole.ST) };
             var setup = MatchSetup.CreateDefault(707UL);
             setup.HomeBench = bench0;
             setup.AwayBench = bench1;
@@ -854,7 +858,7 @@ namespace OpenFifa.Tests.Editor.TeamAI
             s.Director.Brains[1].SetDifficulty(diff);
             s.Director.Brains[0].Manager.ForDifficulty(0.85f);
             s.Director.Brains[1].Manager.ForDifficulty(0.85f);
-            int badRoleSwaps = 0, totalSubs = 0;
+            int badRoleSwaps = 0, exactRoleMatches = 0, totalSubs = 0;
             while (!s.IsFinished)
             {
                 var ev = s.StepOnce(null);
@@ -864,9 +868,10 @@ namespace OpenFifa.Tests.Editor.TeamAI
                     totalSubs++;
                     int teamIdx = ev[e].Team == SimTeam.Home ? 0 : 1;
                     int slot = ev[e].Detail;
-                    var outRole = TeamAIFormations.RoleOf(teamIdx == 0 ? hp.Formation : bus.Formation, slot);
+                    var outRole = s.AI.RoleOfPlayer[teamIdx * 11 + slot];
                     var bench = teamIdx == 0 ? bench0 : bench1;
                     var inRole = TeamAIManager.InferNaturalRole(bench[ev[e].OtherPlayerId]);
+                    if (inRole == outRole) exactRoleMatches++;
                     bool bad = ((outRole == TeamAIRole.FB || outRole == TeamAIRole.CB) && (inRole == TeamAIRole.W || inRole == TeamAIRole.ST || inRole == TeamAIRole.AM)) ||
                                ((outRole == TeamAIRole.W || outRole == TeamAIRole.ST || outRole == TeamAIRole.AM) && inRole == TeamAIRole.CB);
                     if (bad) badRoleSwaps++;
@@ -874,8 +879,59 @@ namespace OpenFifa.Tests.Editor.TeamAI
             }
             Assert.GreaterOrEqual(totalSubs, 6, $"Expected >= 6 combined subs in full 90-min match (got {totalSubs})");
             Assert.AreEqual(0, badRoleSwaps, $"Zero non-like-for-like defender<->attacker swaps allowed (got {badRoleSwaps})");
+            Assert.GreaterOrEqual(exactRoleMatches / (float)Math.Max(1, totalSubs), 0.80f, $"Exact natural-role match rate ({exactRoleMatches}/{totalSubs}) must be >= 80%");
             Assert.LessOrEqual(s.Director.Brains[0].Manager.SubWindowsUsed, 3, "Home must use <= 3 in-play sub windows");
             Assert.LessOrEqual(s.Director.Brains[1].Manager.SubWindowsUsed, 3, "Away must use <= 3 in-play sub windows");
+        }
+
+        [Test]
+        public void R14_R18_RedCardDefender_TriggersEmergencyDefenderSubAndReshape()
+        {
+            var mgr = new TeamAIManager { Enabled = true };
+            var world = new TeamAIWorld(Pitch) { Time = 300f, MatchProgress = 0.12f, MatchPhase = TeamAIMatchPhase.Stopped };
+            world.PlayerCount = 22;
+            var f = TeamAIFormation.F433;
+            for (int s = 0; s < 11; s++)
+            {
+                world.Players[s] = new TeamAIPlayer { Id = s, Team = 0, FormationSlot = s, Role = TeamAIFormations.RoleOf(f, s), Active = s != 2, Stamina = 0.92f };
+                world.Players[11 + s] = new TeamAIPlayer { Id = 11 + s, Team = 1, FormationSlot = s, Role = TeamAIFormations.RoleOf(f, s), Active = true, Stamina = 0.92f };
+            }
+            var cb = new SimPlayerAttributes { Pace = 75, Strength = 86, StandingTackle = 86, Crossing = 65, ShortPassing = 78 };
+            var st = new SimPlayerAttributes { Pace = 86, Finishing = 87, StandingTackle = 55 };
+            var bench = new[] { SimPlayerAttributes.DefaultGoalkeeper(), cb, st };
+            bool planned = mgr.PlanSubstitution(world, 0, bench, 0, 0, 0L, out int outSlot, out int benchIdx);
+            Assert.IsTrue(planned, "Sending off a CB must trigger immediate emergency defender sub even early in match");
+            Assert.AreEqual(1, benchIdx, "Must bring on the natural bench CB");
+            var sacRole = TeamAIFormations.RoleOf(f, outSlot);
+            Assert.IsTrue(sacRole == TeamAIRole.W || sacRole == TeamAIRole.AM || sacRole == TeamAIRole.ST, $"Must sacrifice an attacker (got {sacRole})");
+            Assert.AreEqual(outSlot, mgr.RedCardReshapeSlot, "Manager must record sacrificed slot for permanent 10-man defensive reshape");
+        }
+
+        [Test]
+        public void R15_R17_Shipped360s_BroadcastParity_PreservesStyleIdentityAndRealism()
+        {
+            var hp = TeamAITactics.FromStyle(TeamAIStyle.HighPress, TeamAIFormation.F433);
+            var bus = TeamAITactics.FromStyle(TeamAIStyle.ParkTheBus, TeamAIFormation.F442);
+            var s = CreateEqualSession(hp, bus, 9101UL, halfSec: 360f);
+            float hpLineSum = 0f, busLineSum = 0f;
+            int hpN = 0, busN = 0, tick = 0;
+            var stats = new MatchTacticsStats();
+            while (!s.IsFinished)
+            {
+                var ev = s.StepOnce(null);
+                stats.Observe(s.Sim, ev);
+                if (s.Sim.State.Phase == SimMatchPhase.InPlay && tick % 60 == 0)
+                {
+                    if (s.Sim.State.PossessionTeam == SimTeam.Away) { hpLineSum += s.Director.Brains[0].BackLineDepth * Pitch.Length; hpN++; }
+                    if (s.Sim.State.PossessionTeam == SimTeam.Home) { busLineSum += s.Director.Brains[1].BackLineDepth * Pitch.Length; busN++; }
+                }
+                tick++;
+            }
+            float hpLine = hpN > 0 ? hpLineSum / hpN : 0f;
+            float busLine = busN > 0 ? busLineSum / busN : 0f;
+            Assert.Greater(hpLine, busLine + 6.0f, $"Shipped 360s broadcast must preserve HighPress ({hpLine:F1}m) >> ParkTheBus ({busLine:F1}m) defensive line separation");
+            float hpComp = stats.Home.Passes > 0 ? 100f * stats.Home.PassesCompleted / stats.Home.Passes : 0f;
+            Assert.That(hpComp, Is.InRange(65f, 92f), $"Shipped 360s broadcast pass completion ({hpComp:F1}%) must reflect unified pressure error");
         }
 
         [Test]

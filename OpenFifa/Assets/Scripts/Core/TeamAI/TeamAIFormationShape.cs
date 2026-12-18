@@ -30,14 +30,14 @@ namespace OpenFifa.Core
         {
             switch (phase)
             {
-                case TeamAIPhase.BuildUp: return new TeamAIBlockParams(0.16f, 0.36f, 0.12f, 0.46f, 0.90f, 0.20f);
-                case TeamAIPhase.Progression: return new TeamAIBlockParams(0.32f, 0.54f, 0.21f, 0.40f, 0.90f, 0.22f);
-                case TeamAIPhase.FinalThird: return new TeamAIBlockParams(0.45f, 0.66f, 0.27f, 0.35f, 0.92f, 0.20f);
-                case TeamAIPhase.HighPress: return new TeamAIBlockParams(0.42f, 0.58f, 0.20f, 0.335f, 0.52f, 0.62f);
-                case TeamAIPhase.MidBlock: return new TeamAIBlockParams(0.20f, 0.42f, 0.22f, 0.292f, 0.54f, 0.58f);
-                case TeamAIPhase.LowBlock: return new TeamAIBlockParams(0.09f, 0.29f, 0.16f, 0.268f, 0.50f, 0.54f);
-                case TeamAIPhase.CounterPress: return new TeamAIBlockParams(0.32f, 0.58f, 0.20f, 0.320f, 0.50f, 0.58f);
-                case TeamAIPhase.Recovery: return new TeamAIBlockParams(0.12f, 0.34f, 0.22f, 0.302f, 0.53f, 0.50f);
+                case TeamAIPhase.BuildUp: return new TeamAIBlockParams(0.16f, 0.38f, 0.12f, 0.46f, 0.90f, 0.20f);
+                case TeamAIPhase.Progression: return new TeamAIBlockParams(0.35f, 0.56f, 0.20f, 0.40f, 0.90f, 0.22f);
+                case TeamAIPhase.FinalThird: return new TeamAIBlockParams(0.48f, 0.68f, 0.25f, 0.34f, 0.92f, 0.20f);
+                case TeamAIPhase.HighPress: return new TeamAIBlockParams(0.36f, 0.50f, 0.21f, 0.336f, 0.52f, 0.62f);
+                case TeamAIPhase.MidBlock: return new TeamAIBlockParams(0.19f, 0.40f, 0.22f, 0.285f, 0.54f, 0.58f);
+                case TeamAIPhase.LowBlock: return new TeamAIBlockParams(0.09f, 0.27f, 0.16f, 0.268f, 0.49f, 0.54f);
+                case TeamAIPhase.CounterPress: return new TeamAIBlockParams(0.30f, 0.52f, 0.21f, 0.320f, 0.50f, 0.58f);
+                case TeamAIPhase.Recovery: return new TeamAIBlockParams(0.12f, 0.34f, 0.22f, 0.296f, 0.52f, 0.50f);
                 case TeamAIPhase.SetPieceFor: return new TeamAIBlockParams(0.20f, 0.55f, 0.28f, 0.42f, 0.90f, 0.20f);
                 default: return new TeamAIBlockParams(0.07f, 0.30f, 0.20f, 0.28f, 0.54f, 0.48f); // SetPieceAgainst
             }
@@ -75,15 +75,15 @@ namespace OpenFifa.Core
             float line = TeamAIMath.Clamp(target, lo, hi);
             if (InPossession(phase))
             {
-                // Squeeze the back line up behind the ball: high-depth Possession/HighPress CBs push to 32-42 m
+                // Squeeze the back line up behind the ball: high-depth Possession/HighPress CBs push to 34-44 m
                 // once the first line is beaten (matching City/Liverpool average CB heights), while BuildUp stays >= 18 m.
-                float depthPush = 0.11f * TeamAIMath.Clamp01((tactics.Depth - 0.30f) / 0.50f);
-                float minSqueeze = phase == TeamAIPhase.FinalThird ? (0.45f + depthPush)
-                    : (phase == TeamAIPhase.Progression ? (0.35f + depthPush) : (0.16f + 0.06f * tactics.Depth));
+                float depthPush = 0.13f * TeamAIMath.Clamp01((tactics.Depth - 0.28f) / 0.50f);
+                float minSqueeze = phase == TeamAIPhase.FinalThird ? (0.48f + depthPush)
+                    : (phase == TeamAIPhase.Progression ? (0.38f + depthPush) : (0.17f + 0.08f * tactics.Depth));
                 if (phase != TeamAIPhase.BuildUp)
                 {
-                    float squeezeCap = TeamAIMath.Lerp(0.42f, 0.56f, tactics.Depth);
-                    minSqueeze = System.Math.Max(minSqueeze, System.Math.Min(squeezeCap, ballDepth - 0.30f));
+                    float squeezeCap = TeamAIMath.Lerp(0.44f, 0.59f, tactics.Depth);
+                    minSqueeze = System.Math.Max(minSqueeze, System.Math.Min(squeezeCap, ballDepth - 0.28f));
                 }
                 if (line < minSqueeze) line = minSqueeze;
             }
@@ -113,21 +113,21 @@ namespace OpenFifa.Core
             float ballDepth = TeamAIMath.Depth(ball.Z, attackSign, pitch);
             float line = BackLineDepth(phase, tactics, ballDepth);
 
-            // Out of possession: style- and phase-driven vertical compactness (LowBlock ~24-27 m, MidBlock ~28-31 m,
-            // HighPress ~33-36 m) so ParkTheBus genuinely compresses >= 6 m tighter than HighPress!
+            // Out of possession: anchor-driven style- and phase-specific vertical compactness so LowBlock/Bus compresses
+            // cleanly tighter than HighPress as a unit rather than relying on a presser tether.
             float compact;
             if (inPossession) compact = 1f;
             else
             {
-                float depthComp = 0.85f + 0.18f * tactics.Depth;
+                float depthComp = TeamAIMath.Lerp(0.84f, 1.04f, tactics.Depth);
                 float mentComp = (int)tactics.Mentality < 0 ? 1f + (int)tactics.Mentality * 0.025f : 1f;
-                compact = TeamAIMath.Clamp(depthComp * mentComp, 0.84f, 1.05f);
+                compact = TeamAIMath.Clamp(depthComp * mentComp, 0.83f, 1.04f);
             }
             float blockLen = bp.BlockLength * compact;
-            float widthScale = inPossession ? (0.82f + 0.36f * tactics.Width) : (0.84f + 0.26f * tactics.Width);
+            float widthScale = inPossession ? (0.82f + 0.36f * tactics.Width) : (0.84f + 0.24f * tactics.Width);
             if (!inPossession && (int)tactics.Mentality < 0) widthScale *= 1f + (int)tactics.Mentality * 0.12f;
             float widthFrac = bp.Width * widthScale;
-            if (!inPossession && TeamAIFormations.CentreBacks(tactics.Formation) >= 3 && widthFrac > 0.54f) widthFrac = 0.54f;
+            if (!inPossession && TeamAIFormations.CentreBacks(tactics.Formation) >= 3 && widthFrac > 0.49f) widthFrac = 0.49f;
             float minDefWidth = (int)tactics.Mentality < 0 ? 0.56f : 0.58f;
             if (!inPossession && widthFrac < minDefWidth) widthFrac = minDefWidth;
             if (widthFrac > 0.97f) widthFrac = 0.97f;
@@ -178,27 +178,27 @@ namespace OpenFifa.Core
                         }
                         else if (phase == TeamAIPhase.BuildUp)
                         {
-                            // Hold fullbacks wide & staggered (+10 m ahead of CBs, outside penalty area) so RCB/RB never overlap
-                            // without stranding FBs 18 m ahead of CBs on BuildUp turnovers!
-                            blockDepth = System.Math.Max(blockDepth + 0.26f, 0.28f);
+                            // Hold fullbacks wide & staggered (+8.5 m ahead of CBs, outside penalty area) so RCB/RB never overlap
+                            // without stranding FBs 17 m ahead of CBs on BuildUp turnovers!
+                            blockDepth = System.Math.Max(blockDepth + 0.13f, 0.14f);
                             lateral = (lateral < 0f ? -1f : 1f) * System.Math.Max(TeamAIMath.Abs(lateral), 0.92f);
                         }
                         else if (isFarSide && ballSideMag > 0.14f)
                         {
                             // Weak-side fullback tucks inside beside the CBs/pivot to form a 3+1 rest defense (2-3-5 / 3-2-5).
-                            blockDepth = TeamAIMath.Lerp(blockDepth + 0.12f, 0.04f, ballSideMag);
+                            blockDepth = TeamAIMath.Lerp(blockDepth + 0.08f, 0.02f, ballSideMag);
                             lateral *= TeamAIMath.Lerp(1f, 0.40f, ballSideMag);
                         }
                         else if (isBallSide && tactics.ForwardRuns >= 0.45f)
                         {
-                            // Ball-side fullback holds a balanced attacking platform ahead of CBs so 4-3-3/4-2-3-1
-                            // overlaps & underlaps complete cleanly while keeping Back-4 recovery crisp (p90 <= 3.8 m)!
-                            blockDepth = phase == TeamAIPhase.FinalThird ? 0.24f : 0.20f;
+                            // Keep ball-side fullback staggered modestly ahead of CBs (+6-8 m) so turnovers recover
+                            // back-4 line coherence cleanly while latched Overlap runs surge high on the wing.
+                            blockDepth = phase == TeamAIPhase.FinalThird ? 0.16f : 0.12f;
                         }
                         else
                         {
                             bool offFlankCentral = !isBallSide && lateral * flankBias < -0.02f;
-                            blockDepth += offFlankCentral ? 0.0f : (phase == TeamAIPhase.FinalThird ? 0.16f : 0.10f);
+                            blockDepth += offFlankCentral ? 0.0f : (phase == TeamAIPhase.FinalThird ? 0.10f : 0.06f);
                         }
                     }
                     // Single pivot (4-3-3 DM): anchor central rest defense ahead of CBs in Progression/FinalThird.
@@ -206,18 +206,18 @@ namespace OpenFifa.Core
                         blockDepth = 0.20f;
                     if (slot.Role == TeamAIRole.W)
                     {
-                        // Width-driven winger width (inside forward ~0.34 in Possession -> touchline ~0.95 in WingPlay);
-                        // keeps 4-2-3-1 / 4-3-3 Possession operating through half-spaces (wide <=42%) while WingPlay hugs touchlines (>=58%)!
-                        if (blockDepth > 0.84f) blockDepth = 0.84f;
-                        float baseWide = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(0.28f, 0.96f, wideFactor * wideFactor);
+                        // Width-driven winger width with clean separation from interior half-space CMs (>= 7 m).
+                        if (blockDepth > 0.88f) blockDepth = 0.88f;
+                        if (phase == TeamAIPhase.FinalThird && blockDepth < 0.80f) blockDepth = 0.80f;
+                        float baseWide = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(0.62f, 0.96f, wideFactor);
                         if (isFarSide && phase == TeamAIPhase.FinalThird)
-                            lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(baseWide), 0.34f, ballSideMag);
+                            lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(baseWide), 0.52f, ballSideMag);
                         else
                             lateral = baseWide;
                     }
                     if (slot.Role == TeamAIRole.ST && phase != TeamAIPhase.BuildUp)
                     {
-                        blockDepth = 0.96f;
+                        blockDepth = phase == TeamAIPhase.FinalThird ? 0.98f : 0.96f;
                     }
                     // Subtle per-team tactical flank asymmetry (bounded so 4-3-3 left/right wingers stay organically balanced).
                     if (phase != TeamAIPhase.BuildUp && TeamAIMath.Abs(flankBias) > 0.01f)
@@ -240,31 +240,31 @@ namespace OpenFifa.Core
                             else if (biasMatch < -0.05f) blockDepth -= 0.02f * fbMag;
                         }
                     }
-                    // Dual half-space occupation for CMs strictly interior inside [10.5, 16.5] m (keeping 3-5-2 CMs >= 11 m
-                    // inside touchline WBs so CM and WB nodes NEVER overlap in pass networks or live play!).
+                    // Dynamic half-space occupation for CMs: interior half-spaces by default, while the ball-side 8
+                    // vacates slightly centrally or toward the wide triangle when the ball shifts wide (organic overloads!).
                     if (slot.Role == TeamAIRole.CM)
                     {
-                        float hsLat = backThree ? 0.44f : TeamAIMath.Lerp(0.45f, 0.49f, wideFactor);
+                        float hsLat = backThree ? 0.42f : TeamAIMath.Lerp(0.38f, 0.45f, wideFactor);
                         if (phase == TeamAIPhase.BuildUp)
                         {
                             lateral = (lateral < 0f ? -1f : 1f) * hsLat;
-                            if (backThree) blockDepth = 0.62f;
+                            if (backThree) blockDepth = 0.58f;
                         }
                         else
                         {
-                            float cmMaxBall = backThree ? (phase == TeamAIPhase.FinalThird ? 0.66f : 0.62f) : 0.56f;
-                            float cmMaxFar = backThree ? (phase == TeamAIPhase.FinalThird ? 0.60f : 0.56f) : 0.52f;
+                            float cmMaxBall = backThree ? (phase == TeamAIPhase.FinalThird ? 0.64f : 0.58f) : 0.56f;
+                            float cmMaxFar = backThree ? (phase == TeamAIPhase.FinalThird ? 0.56f : 0.52f) : 0.50f;
                             if (isBallSide)
                             {
-                                blockDepth = System.Math.Min(cmMaxBall, System.Math.Max(blockDepth + 0.06f * ballSideMag, backThree ? 0.58f : blockDepth));
-                                float bBlend = backThree ? 0.98f : (ballSideMag > 0.50f ? ballSideMag : 0.92f);
-                                lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), hsLat, bBlend);
+                                blockDepth = System.Math.Min(cmMaxBall, System.Math.Max(blockDepth + 0.08f * ballSideMag, backThree ? 0.55f : blockDepth));
+                                // Ball-side 8 overloads toward the ball corridor (central when ball central, wide-half-space when ball wide).
+                                float overloadLat = TeamAIMath.Lerp(hsLat * 0.78f, hsLat * 1.12f, ballSideMag);
+                                lateral = (lateral < 0f ? -1f : 1f) * overloadLat;
                             }
                             else if (isFarSide)
                             {
-                                blockDepth = System.Math.Min(cmMaxFar, System.Math.Max(blockDepth - 0.02f * ballSideMag, backThree ? 0.54f : blockDepth));
-                                float fBlend = backThree ? 0.98f : (ballSideMag > 0.50f ? ballSideMag : 0.92f);
-                                lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), backThree ? 0.43f : 0.45f, fBlend);
+                                blockDepth = System.Math.Min(cmMaxFar, System.Math.Max(blockDepth - 0.02f * ballSideMag, backThree ? 0.50f : blockDepth));
+                                lateral = (lateral < 0f ? -1f : 1f) * TeamAIMath.Lerp(TeamAIMath.Abs(lateral), backThree ? 0.36f : 0.38f, 0.80f);
                             }
                             else
                             {
@@ -296,9 +296,9 @@ namespace OpenFifa.Core
                         }
                         else
                         {
-                            if (isBallSide) blockDepth = 0.30f;
-                            else if (isFarSide) blockDepth = 0.22f;
-                            else blockDepth = 0.26f;
+                            if (isBallSide) blockDepth = 0.34f;
+                            else if (isFarSide) blockDepth = 0.26f;
+                            else blockDepth = 0.30f;
                         }
                     }
                     // 3-5-2 central CB: stay level on the back-3 platform (0.02) without breaking 5-3-2 WB push margin!
@@ -362,17 +362,11 @@ namespace OpenFifa.Core
                     float wbMinAbsX = phase == TeamAIPhase.BuildUp ? 27.0f : 28.2f;
                     if (TeamAIMath.Abs(x) < wbMinAbsX) x = (lateral * attackSign >= 0f ? 1f : -1f) * wbMinAbsX;
                 }
-                else if (inPossession &&
-                         (slot.Role == TeamAIRole.CM || (doublePivot && slot.Role == TeamAIRole.DM) || slot.Role == TeamAIRole.AM))
+                else if (inPossession && backThree && slot.Role == TeamAIRole.CM)
                 {
-                    // Anchor CMs, double-pivot DMs, and AM cleanly inside the [10.4, 15.6] m half-space corridors
-                    // across BuildUp, Progression & FinalThird (keeps 4-2-3-1 inside <16 m wide channel & 3-5-2 CMs >=11 m inside WBs!).
+                    // Keep 3-5-2 CMs interior (|x| <= 16.5 m) so they never drift onto the touchline wing-backs (~28 m).
                     float hsSide = (lateral * attackSign) >= 0f ? 1f : -1f;
-                    float ax = TeamAIMath.Abs(x);
-                    float maxHs = (backThree || doublePivot || slot.Role == TeamAIRole.AM) ? 14.6f : 16.0f;
-                    float minHs = 10.6f;
-                    if (ax < minHs) x = hsSide * (minHs + 0.5f);
-                    else if (ax > maxHs) x = hsSide * (maxHs - 0.3f);
+                    if (TeamAIMath.Abs(x) > 16.5f) x = hsSide * 16.5f;
                 }
                 var p = new SimVec3(x, 0f, TeamAIMath.DepthToZ(depth, attackSign, pitch));
                 anchors[s] = TeamAIMath.ClampToPitch(p, pitch, margin);

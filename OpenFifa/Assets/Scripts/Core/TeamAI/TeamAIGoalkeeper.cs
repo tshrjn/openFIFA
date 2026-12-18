@@ -283,6 +283,31 @@ namespace OpenFifa.Core
                 }
             }
 
+            // 3b) Slow/stationary loose ball inside our own penalty box: GK steps directly onto it and collects
+            // (uses GKPosition, not GKSweep, preventing 6-yard-box loose-ball stalls between GK and CBs).
+            if (ball.OwnerId < 0 && ball.Position.Y < 1.5f && ball.Velocity.Flat.Magnitude < 4.5f)
+            {
+                float bDepthBox = TeamAIMath.Depth(flatBall.Z, sign, pitch);
+                float distGoalBox = TeamAIMath.FlatDistance(flatBall, ownGoal);
+                if (bDepthBox < 0.145f && TeamAIMath.Abs(flatBall.X) < pitch.PenaltyAreaWidth * 0.5f - 1.0f && distGoalBox < 14.5f)
+                {
+                    float gkDist = TeamAIMath.FlatDistance(gk.Position, flatBall);
+                    float bestOppD = 999f, bestMateD = 999f;
+                    for (int i = 0; i < world.PlayerCount; i++)
+                    {
+                        if (i == gkIndex || !world.Players[i].Active) continue;
+                        float dp = TeamAIMath.FlatDistance(world.Players[i].Position, flatBall);
+                        if (world.Players[i].Team != gk.Team) { if (dp < bestOppD) bestOppD = dp; }
+                        else { if (dp < bestMateD) bestMateD = dp; }
+                    }
+                    if (gkDist + 0.8f < bestOppD && (distGoalBox < 8.5f || gkDist < bestMateD + 0.5f))
+                    {
+                        SetMove(ref cmd, gk, flatBall, true, TeamAIIntent.GKPosition, 0.15f);
+                        return;
+                    }
+                }
+            }
+
             // 4) Position on the angle bisector with smooth continuous deadband ramp; sprint back immediately if GK
             // is within 4.5 m of the back line OR caught > 3.2 m off goal line when the opponent enters shooting range!
             var pos = PositionTarget(flatBall, sign, pitch, backLineDepth, lineScale);

@@ -81,9 +81,10 @@ namespace OpenFifa.Core
                 // on HighPress/Possession) whenever a turnover occurs in the middle/attacking third with nearby support,
                 // then aborts cleanly into Recovery/MidBlock on bypass (> 9 m line break) or after the 5 s window.
                 float pInt = TeamAIMath.Clamp01(tactics.PressingIntensity);
-                float minTurnoverDepth = TeamAIMath.Lerp(0.76f, 0.44f, pInt);
-                float maxFirstDist = TeamAIMath.Lerp(4.2f, 6.8f, pInt);
-                float maxSecondDist = TeamAIMath.Lerp(6.5f, 10.6f, pInt);
+                float pSq = pInt * pInt;
+                float minTurnoverDepth = TeamAIMath.Lerp(0.86f, 0.45f, pSq);
+                float maxFirstDist = TeamAIMath.Lerp(4.0f, 6.8f, pInt);
+                float maxSecondDist = TeamAIMath.Lerp(6.2f, 10.6f, pInt);
                 bool highTurnover = ballDepth >= minTurnoverDepth;
                 bool hasNumbers = teammatesNearBall >= 2 && nearestToBall < maxFirstDist && secondNearestToBall < maxSecondDist;
                 bool counterPress = highTurnover && hasNumbers && wasInPossession;

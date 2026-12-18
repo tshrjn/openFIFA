@@ -371,7 +371,7 @@ def make_compactness_and_line_figure(raw, out_path):
             ax.axhspan(np.percentile(sw_only, 25), np.percentile(sw_only, 75), color=ACCENT_PURPLE, alpha=0.12,
                        label=f"StatsBomb Sweeper-Action IQR ({np.percentile(sw_only,25):.1f}-{np.percentile(sw_only,75):.1f}m, event env.)")
     xr_ref = np.array([22.0, 52.0])
-    ax.fill_between(xr_ref, [4.0, 15.0], [8.5, 23.0], color="#94A3B8", alpha=0.10, label="Target GK standing envelope")
+    ax.fill_between(xr_ref, [4.0, 15.0], [8.5, 23.0], color="#94A3B8", alpha=0.10, label="Internal GK design band (no public tracking ref)")
     ax.set_xlabel("Team Defensive Line Height from Own Goal (m) — Defending Samples Only", color=TEXT_MAIN, fontsize=8.8)
     ax.set_ylabel("Goalkeeper Depth from Own Goal (m)", color=TEXT_MAIN, fontsize=9)
     ax.set_title("C. All-6 Continuous GK Depth vs Defensive Line Height (R13)", color=TEXT_MAIN, fontsize=10, fontweight="bold")
@@ -664,6 +664,7 @@ def write_metrics_vs_opta(raw, real_stats, out_path):
         "perf": raw["perf"],
         "game_state_adaptation": raw["game_state"],
         "multi_seed_opta": raw.get("multi_seed_opta", []),
+        "shipped_360s_broadcast": raw.get("shipped_360s_broadcast", []),
         "simulated_matches": {},
     }
 
@@ -775,6 +776,8 @@ def write_metrics_vs_opta(raw, real_stats, out_path):
                 "box_edge": t["box_edge"],
                 "box_stack_rate": round(t["box_stack_rate"], 2),
                 "zonal_handoffs": t["zonal_handoffs"],
+                "zonal_handoffs_all": t.get("zonal_handoffs_all", t["zonal_handoffs"]),
+                "between_lines_receptions": t.get("between_lines_receptions", 0),
                 "marking_active_ticks": t["marking_active_ticks"],
                 "early_press_rate": round(t["early_press_rate"], 3),
                 "late_press_rate": round(t["late_press_rate"], 3),

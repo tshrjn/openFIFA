@@ -356,7 +356,7 @@ namespace OpenFifa.Core
                 float launchDelay = TeamAIMath.Lerp(0.16f, 0.11f, owner.Passing);
                 float estRecDepth = TeamAIMath.Depth(rec.Position.Z + rec.Velocity.Z * launchDelay, sign, pitch);
                 float effOffsideLine = ctx.OffsideDepth + (ctx.LineSpeed * launchDelay) / pitch.Length;
-                bool offside = estRecDepth > effOffsideLine + 0.0045f && curRecDepth > 0.5f && !ctx.SetPiece;
+                bool offside = estRecDepth > effOffsideLine + 0.0022f && curRecDepth > 0.5f && !ctx.SetPiece;
                 if (rec.Role == TeamAIRole.GK && ownerDepth > 0.45f) continue;
 
                 // Passes are judged where the sim will send them: it leads the receiver along his run by the ball's real
@@ -379,7 +379,7 @@ namespace OpenFifa.Core
                 bool forwardRole = rec.Role == TeamAIRole.ST || rec.Role == TeamAIRole.W || rec.Role == TeamAIRole.AM ||
                                    (rec.Role == TeamAIRole.FB && phase != TeamAIPhase.BuildUp) ||
                                    (j == _calledReceiver && _calledThrough);
-                bool throughSafe = !offside && estRecDepth < effOffsideLine + 0.0050f;
+                bool throughSafe = !offside && estRecDepth < effOffsideLine + 0.0025f;
                 if (throughSafe && forwardRole && curRecDepth > ownerDepth - 0.02f && !ctx.IsGoalkeeper && curRecDepth < 0.93f)
                 {
                     var through = LeadPoint(rec, ballPos, TeamAIAction.ThroughPass, attackDir, pitch);
@@ -691,27 +691,37 @@ namespace OpenFifa.Core
                     score += ShortHalfBoxEntryPassBonus * shortBroadcastU * threat;
             }
             // Final-third penetration & balanced circulation: gently discourage sterile sideways recycling without
-            // forcing reckless 8-second vertical box-spam (produces authentic PL 400-580 passes, 11-17 shots, 1.1-2.4 xG!).
-            if (ownerDepth > 0.52f && progression <= 0.02f && ownerPressNow > 2.0f && action != TeamAIAction.Cross && recIndex != _overlapRunnerIndex && recIndex != _calledReceiver)
-                score -= 0.14f + 0.08f * patience;
+            // forcing reckless vertical box-spam; patient possession sides recycle in midfield while direct low-block
+            // sides prioritize wide outlets over hitting central strikers to feet in their own half.
+            if (ownerDepth > 0.54f && progression <= 0.02f && ownerPressNow > 2.0f && action != TeamAIAction.Cross && recIndex != _overlapRunnerIndex && recIndex != _calledReceiver)
+                score -= 0.12f - 0.04f * patience;
             if (!lofted && dist < 13.5f && progression < 0.05f && ownerPressNow > 2.6f && !highPressedInBuildup && action != TeamAIAction.Cross && recIndex != _overlapRunnerIndex && recIndex != _calledReceiver)
-                score -= 0.06f + 0.05f * patience;
+                score -= 0.05f - 0.03f * patience;
             if (ownerDepth > 0.34f && progression > 0.10f && control > 0.38f && risk < 0.46f && _calledReceiver < 0)
-                score += 0.12f + 0.10f * patience;
+                score += 0.12f + 0.06f * patience;
             if (ownerDepth > 0.44f && targetDepth > 0.72f && control > 0.38f && risk < 0.48f)
-                score += 0.16f + 0.14f * patience;
+                score += 0.16f + 0.12f * patience;
             if (patience > 0.01f && ownerDepth < FinalThirdDepth && !lofted && control > 0.50f && risk < 0.42f)
             {
-                if (progression >= 0.08f) score += 0.24f * patience;
-                else if (highPressedInBuildup) score += 0.05f * patience;
+                if (progression >= 0.05f) score += 0.20f * patience;
+                else if (progression >= -0.04f && dist >= 7.5f && dist <= 22f) score += 0.10f * patience;
+                else if (highPressedInBuildup) score += 0.06f * patience;
             }
             // Unpressured own-half line-breaking progression: break out of BuildUp forward without overpowering human pass calls.
             if (!highPressedInBuildup && ownerDepth < 0.46f && progression > 0.10f && control > 0.48f && risk < 0.40f && _calledReceiver < 0)
                 score += 0.24f;
-            // Space-weighted overlap / underlap release: reward releasing EITHER latched _overlapRunnerIndex OR any
-            // same-side FB geometrically sprinting forward ahead of a wide carrier (lifts overlap receptions >= 40%!).
             var recPlayer = world.Players[recIndex];
             var recRole = recPlayer.Role;
+            // Direct / low-block regains in own half: route the first outlet pass wide (W/FB) before hammering central ST feet.
+            if (directPush > 0.30f && ownerDepth < 0.48f && progression > 0.02f && control > 0.38f && risk < 0.48f)
+            {
+                if ((recRole == TeamAIRole.W || recRole == TeamAIRole.FB) && TeamAIMath.Abs(target.X) > 15f)
+                    score += 0.20f * directPush;
+                else if (recRole == TeamAIRole.ST && targetDepth < 0.58f && TeamAIMath.Abs(target.X) < 10f && action != TeamAIAction.ThroughPass)
+                    score -= 0.14f * directPush;
+            }
+            // Space-weighted overlap / underlap release: reward releasing EITHER latched _overlapRunnerIndex OR any
+            // same-side FB geometrically sprinting forward ahead of a wide carrier (lifts overlap receptions >= 40%!).
             bool geomOverlapNow = recRole == TeamAIRole.FB && TeamAIMath.Abs(from.X) > 6.0f &&
                                   recPlayer.Position.X * from.X > 0f && dist < 21f &&
                                   recPlayer.Velocity.Z * sign > 1.5f && targetDepth >= ownerDepth - 0.03f;
@@ -871,7 +881,7 @@ namespace OpenFifa.Core
             float xg = ExpectedGoals(from, sign, pitch);
             if (xg < 0.042f && dist > 21.5f) return;
 
-            // Blockers in the shooting cone, and the keeper's position to pick the aim side.
+            // Blockers in the shooting cone, plus tight goal-side pressure inside 2.8 m on close-range efforts.
             float block = 0f;
             int bodiesInCone = 0;
             float gkX = goal.X;
@@ -883,51 +893,58 @@ namespace OpenFifa.Core
                 float s = TeamAIMath.SegmentParam(from, goal, players[i].Position);
                 if (s <= 0.015f || s >= 0.98f) continue;
                 float lateral = TeamAIMath.DistanceToLine(from, goal, players[i].Position);
-                float coneHalf = 0.78f + s * pitch.GoalWidth * 0.54f;
-                // A defender near the shooter covers the whole cone; multiple packed low-block bodies strongly deter shots.
+                float coneHalf = 0.85f + s * pitch.GoalWidth * 0.56f;
                 if (lateral < coneHalf)
                 {
                     bodiesInCone++;
-                    block += (0.46f * (1f - lateral / coneHalf) + 0.11f) * (s < 0.35f ? 1f : 0.85f);
+                    block += (0.50f * (1f - lateral / coneHalf) + 0.14f) * (s < 0.35f ? 1f : 0.85f);
+                }
+                else if (dist <= 15.5f && s < 0.35f && TeamAIMath.FlatDistance(from, players[i].Position) < 2.8f)
+                {
+                    block += 0.24f;
                 }
             }
-            if (bodiesInCone >= 2) block += 0.14f * (bodiesInCone - 1);
+            if (bodiesInCone >= 2) block += 0.15f * (bodiesInCone - 1);
             if (block > 0.96f) block = 0.96f;
-            // Unified full-90 vs short-broadcast calibration (scaled ONLY by MatchLengthScale; zero !IsBroadcastTempo split!).
-            float shotDelay = isShortBroadcast ? ShotLaunchDelay : 0.18f;
+            // Continuous MatchLengthScale tempo interpolation (0 at 2700s -> 1 at 360s); shot contestation and
+            // style selectivity stay active at every shipped half length (no step discontinuity at 0.99).
+            float shotDelay = TeamAIMath.Lerp(0.18f, ShotLaunchDelay, shortU);
             float atFoot = BlockRisk(world, owner.Team, from, TeamAIMath.FlatDirection(from, goal), shotDelay);
-            float effAtFoot = isShortBroadcast ? atFoot : atFoot * 0.54f;
+            float effAtFoot = atFoot * TeamAIMath.Lerp(0.62f, 0.92f, shortU);
             if (effAtFoot > block) block = effAtFoot;
 
             float composure = ShotComposure(diff.Theta);
             float xgUtil = SimMath.PowDeterministic(Math.Max(1e-5f, xg), 0.72f);
-            float realScale = isShortBroadcast ? RealLengthShotScale : 0.076f;
-            float lengthShotScale = TeamAIMath.Lerp(realScale, 1.00f, shortU);
+            float lengthShotScale = TeamAIMath.Lerp(0.088f, 0.78f, shortU);
             float boxFinishBoost = (dist <= 20.5f && xg >= 0.070f) ? TeamAIMath.Lerp(1.00f, ShortHalfBoxShotBoost, shortU) : TeamAIMath.Lerp(1.00f, ShortHalfShotBoost, shortU);
-            float midRangeBoost = (dist >= 14.5f && dist <= 22.5f) ? TeamAIMath.Lerp(isShortBroadcast ? MidRangeShotScale : 1.68f, 1.14f, shortU) : 1.00f;
+            // Realistic PL edge-of-box & penalty-arc shot readiness (13.5-20.5 m) so attackers strike open 0.07-0.14 xG
+            // looks in the contested D/box zone while smoothly attenuating speculative 21-28 m long-range pot-shots!
+            float midRangeBoost = (dist >= 13.5f && dist <= 20.5f && block < 0.48f) ? TeamAIMath.Lerp(3.35f, 1.45f, shortU) : 1.00f;
+            if (LeadProtection > 0f) midRangeBoost = TeamAIMath.Lerp(midRangeBoost, 1.00f, TeamAIMath.Clamp01(LeadProtection));
             float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
-            // Clear-cut open 1v1 chance inside the box: pull the trigger; strongly attenuate contested close-range efforts
-            // so packed defenses push attackers into realistic PL 16-25 m edge shots (0.10-0.16 xG/shot, 1.0-2.4 xG/90).
-            if (dist <= 15.5f && xg >= 0.25f && block < 0.12f) score += (isShortBroadcast || block < 0.06f) ? 0.34f : 0.22f;
-            if (!isShortBroadcast && dist <= 15.5f && block >= 0.15f) score *= TeamAIMath.Clamp(1.0f - 0.88f * block, 0.28f, 0.86f);
+            if (dist > 20.5f) score *= 0.24f;
+            // Open 1v1 inside the box: pull the trigger; strongly attenuate contested close-range efforts across all half
+            // lengths so active shot-blockers force realistic PL shot quality (0.10-0.16 xG/shot across all 6 styles).
+            if (dist <= 15.5f && xg >= 0.25f && block < 0.03f) score += 0.26f;
+            if (dist <= 15.5f && block >= 0.06f) score *= TeamAIMath.Clamp(1.0f - 1.15f * block, 0.08f, 0.72f);
+            if (dist <= 13.5f && block >= 0.04f) score *= 0.44f;
             // Patient possession sides take clean openings and value low-xG long shots slightly less than direct sides.
-            if (ChanceQuality > 0.15f && dist <= 24.0f && block < 0.48f && LeadProtection <= 0f)
-                score += (isShortBroadcast ? 0.20f : 0.03f) * ChanceQuality;
+            if (ChanceQuality > 0.15f && dist <= 24.0f && block < 0.42f && LeadProtection <= 0f)
+                score += TeamAIMath.Lerp(0.03f, 0.10f, shortU) * ChanceQuality;
             if (ChanceQuality > 0f && dist > 19.5f && xg < 0.24f)
-                score *= 1f - (isShortBroadcast ? 0.30f : 0.14f) * ChanceQuality * (1f - xg / 0.24f);
-            // Direct low-block / counter sides stay selective uniformly across distances (never selectively banning mid-range!).
-            if (!isShortBroadcast && Directness > 0.65f && dist > 4.5f)
-                score *= Directness > 0.74f ? 0.44f : 0.72f;
-            // WingPlay box finishes inside 17 m get clean priority over recycling another cross.
-            if (WingBias > 0.30f && dist < 18.0f && block < 0.55f) score += (isShortBroadcast ? 0.24f : 0.08f) * WingBias;
-            // Defensive / lead-protecting sides refrain from speculative efforts that sacrifice shape.
-            if (LeadProtection > 0f && dist > 13.0f) score *= 1f - 0.75f * LeadProtection;
+                score *= 1f - TeamAIMath.Lerp(0.14f, 0.22f, shortU) * ChanceQuality * (1f - xg / 0.24f);
+            // Smooth continuous selectivity ramp for direct low-block / counter sides (active at every half length).
+            if (Directness > 0.60f && dist > 4.5f)
+                score *= TeamAIMath.Lerp(1.0f, 0.44f, TeamAIMath.Clamp01((Directness - 0.60f) / 0.18f));
+            // WingPlay box finishes inside 17 m get clean priority when unblocked, without inflating tap-in xG/shot.
+            if (WingBias > 0.30f && dist < 18.0f && block < 0.38f) score += TeamAIMath.Lerp(0.05f, 0.12f, shortU) * WingBias;
+            // Defensive / lead-protecting sides refrain from speculative efforts that sacrifice shape (strong restraint).
+            if (LeadProtection > 0f) score *= dist > 8.5f ? (1f - 0.84f * LeadProtection) : (1f - 0.48f * LeadProtection);
             score += rng.NextSigned() * diff.DecisionNoise;
 
-            // Aim at the side with the bigger gap to the keeper; unified MatchLengthScale post-inset interpolation.
+            // Aim at the side with the bigger gap to the keeper; smooth MatchLengthScale post-inset interpolation.
             float cornerFrac = TeamAIMath.Clamp01((composure - 0.50f) / 0.65f);
-            float realInset = isShortBroadcast ? 1.78f : 1.70f;
-            float postInset = TeamAIMath.Lerp(realInset, ShortHalfPostInsetMetres, shortU);
+            float postInset = TeamAIMath.Lerp(1.70f, ShortHalfPostInsetMetres, shortU);
             float hw = (pitch.GoalWidth * 0.5f - postInset) * TeamAIMath.Lerp(0.45f, 1f, cornerFrac);
             float side = (gkX - goal.X) > 0f ? -1f : 1f;
             if (TeamAIMath.Abs(gkX - goal.X) < 0.2f) side = from.X >= goal.X ? -1f : 1f; // far post
@@ -1119,54 +1136,46 @@ namespace OpenFifa.Core
             float pressFac = TeamAIMath.Clamp01((5.4f - oppDist) / 4.0f) + 0.32f * TeamAIMath.Clamp01(closingSpeed / 6.5f) * TeamAIMath.Clamp01((6.8f - oppDist) / 4.5f);
             float aimSd = diff.AimError * (1.4f - 0.8f * skill);
             float powerSd = diff.PowerError * (1.3f - 0.6f * skill);
-            bool isShortBroadcast = world.IsBroadcastTempo && world.MatchLengthScale < 0.99f;
-            if (shot && isShortBroadcast)
-            {
-                // Preserve full shot-accuracy separation across Beginner/Amateur/Semi-Pro (Theta <= 0.50);
-                // smoothly tighten composure only for Professional+ (Theta >= 0.67) on short broadcast halves.
-                float thetaGate = TeamAIMath.Clamp01((diff.Theta - 0.50f) / 0.17f);
-                aimSd *= TeamAIMath.Lerp(1.0f, TeamAIMath.Lerp(0.42f, 1.0f, world.MatchLengthScale), thetaGate);
-            }
-            else if (!ctx.SetPiece && !isShortBroadcast)
+            float shortU = (world.IsBroadcastTempo && world.MatchLengthScale < 0.99f) ? (1f - world.MatchLengthScale) : 0f;
+            if (!ctx.SetPiece)
             {
                 if (shot)
                 {
-                    aimSd += 0.052f + pressFac * 0.118f + TeamAIMath.Clamp01((kickDist - 9f) / 20f) * 0.056f;
-                    powerSd += 0.065f + pressFac * 0.13f;
+                    // Continuous pressure + distance shot execution variance active at every half length;
+                    // preserves Beginner..Ultimate accuracy ladder while gently tightening short-half composure.
+                    float thetaGate = TeamAIMath.Clamp01((diff.Theta - 0.50f) / 0.17f);
+                    float shortShotScale = TeamAIMath.Lerp(1.0f, TeamAIMath.Lerp(0.58f, 1.0f, world.MatchLengthScale), thetaGate * shortU);
+                    aimSd = (aimSd + 0.048f + pressFac * 0.115f + TeamAIMath.Clamp01((kickDist - 9f) / 20f) * 0.052f) * shortShotScale;
+                    powerSd += (0.060f + pressFac * 0.125f) * TeamAIMath.Lerp(1.0f, 0.78f, shortU);
                 }
                 else
                 {
                     float distFac = TeamAIMath.Clamp01((kickDist - 10f) / 30f);
-                    float typeErr = (opt.Action == TeamAIAction.LobPass || opt.Action == TeamAIAction.ThroughPass || opt.Action == TeamAIAction.Cross) ? 0.088f : 0f;
-                    // Smooth difficulty scaling: preserves Ultimate < 0.3x Beginner accuracy ladder while keeping WorldClass (0.85) in PL 75-85% band!
+                    float typeErr = (opt.Action == TeamAIAction.LobPass || opt.Action == TeamAIAction.ThroughPass || opt.Action == TeamAIAction.Cross) ? 0.072f : 0f;
+                    // Continuous difficulty-scaled pressure & distance pass variance active at all shipped match lengths.
                     float thetaPassScale = diff.Theta >= 0.96f
                         ? TeamAIMath.Lerp(0.76f, 0.14f, (diff.Theta - 0.96f) / 0.04f)
                         : TeamAIMath.Clamp(1.30f - 0.55f * diff.Theta, 0.74f, 1.30f);
-                    aimSd += (0.058f * (1.4f - 0.8f * skill) + pressFac * 0.235f + distFac * 0.115f + typeErr) * thetaPassScale;
-                    powerSd += (pressFac * 0.28f + distFac * 0.14f) * thetaPassScale;
+                    aimSd += (0.048f * (1.4f - 0.8f * skill) + pressFac * 0.185f + distFac * 0.095f + typeErr) * thetaPassScale;
+                    powerSd += (pressFac * 0.22f + distFac * 0.12f) * thetaPassScale;
                 }
             }
             var dir = TeamAIMath.FlatDirection(ballPos, opt.Target);
             float aimErr = rng.NextGaussian() * aimSd;
             dir = TeamAIMath.RotateFlat(dir, aimErr);
-            // Genuine pressure/distance pass execution variance on full 90-min play: when tight pressing or a risky
-            // long/through/cross pass induces a real aim miss, release TargetPlayerId so MatchSim kicks along the
-            // perturbed aim vector instead of laser-locking onto the receiver's feet!
-            if (!shot && !ctx.SetPiece && !isShortBroadcast && cmd.TargetPlayerId >= 0)
+            // Continuous physical reception-corridor check active at all match lengths: if the perturbed kick direction
+            // misses the receiver's reception envelope at kickDist, release TargetPlayerId so the sim kicks along the
+            // true perturbed vector (no artificial angle step jump).
+            if (!shot && !ctx.SetPiece && cmd.TargetPlayerId >= 0)
             {
-                bool riskyType = opt.Action == TeamAIAction.LobPass || opt.Action == TeamAIAction.ThroughPass || opt.Action == TeamAIAction.Cross;
-                // Pressing pressure drives pass mishits anywhere (including high-pressed build-up & counter-press traps);
-                // deep low-block own-third clearances stay composed so ParkTheBus clears its own box cleanly.
-                float missThresh = pressFac > 0.35f ? 0.088f
-                    : (pressFac > 0.25f ? 0.098f
-                    : (riskyType ? 0.128f : (kickDist > 20f ? 0.135f : 0.148f)));
                 int ownerSign = world.AttackSign(owner.Team);
                 float passOwnerDepth = TeamAIMath.Depth(ballPos.Z, ownerSign, world.Pitch);
-                bool deepBoxExit = opt.Intent == TeamAIIntent.Clear || (passOwnerDepth < 0.24f && opt.Action == TeamAIAction.LobPass);
-                if (!deepBoxExit && Math.Abs(aimErr) > missThresh)
+                bool deepBoxExit = opt.Intent == TeamAIIntent.Clear || (passOwnerDepth < 0.22f && opt.Action == TeamAIAction.LobPass);
+                float envRadius = TeamAIMath.Lerp(1.55f, 1.15f, TeamAIMath.Clamp01(pressFac));
+                float corridorRad = TeamAIMath.Clamp(envRadius / Math.Max(6.0f, kickDist), 0.055f, 0.155f);
+                if (!deepBoxExit && Math.Abs(aimErr) > corridorRad)
                 {
                     cmd.TargetPlayerId = -1;
-                    dir = TeamAIMath.RotateFlat(dir, Math.Sign(aimErr) * 0.090f);
                 }
             }
             float power = opt.Power * (1f + rng.NextGaussian() * powerSd);
