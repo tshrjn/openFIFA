@@ -940,7 +940,7 @@ namespace OpenFifa.Core
             float score = xgUtil * (0.6f + 0.6f * owner.Shooting) * (1f - block) * (ShotWeight * lengthShotScale * boxFinishBoost * midRangeBoost) * composure;
             if (dist > 20.5f) score *= 0.24f;
             // Balanced contested/open box finishing: deter heavily-blocked efforts without filtering out normal contested shots.
-            if (dist <= 15.5f && xg >= 0.25f && block < 0.05f) score += 0.24f * fwdShootDrive;
+            if (dist <= 15.5f && xg >= 0.25f && block < 0.05f) score += 0.26f * fwdShootDrive;
             if (dist <= 15.5f && block >= 0.08f) score *= TeamAIMath.Clamp(1.0f - 1.10f * block, 0.10f, 0.74f);
             if (dist <= 13.5f && block >= 0.06f) score *= 0.46f;
             // Patient possession sides take clean openings and value low-xG long shots slightly less than direct sides.
@@ -1169,7 +1169,7 @@ namespace OpenFifa.Core
                 {
                     float distFac = TeamAIMath.Clamp01((kickDist - 10f) / 30f);
                     float recOppDist = NearestOpponentDistance(world, owner.Team, opt.Target);
-                    float recPress = TeamAIMath.Clamp01((3.2f - recOppDist) / 2.6f) * TeamAIMath.Lerp(0.35f, 1.0f, world.MatchLengthScale);
+                    float recPress = TeamAIMath.Clamp01((3.2f - recOppDist) / 2.6f) * world.MatchLengthScale;
                     float typeErr = (opt.Action == TeamAIAction.LobPass || opt.Action == TeamAIAction.ThroughPass || opt.Action == TeamAIAction.Cross) ? 0.072f : 0f;
                     // Continuous difficulty-scaled carrier + receiver pressure & distance pass variance at all match lengths.
                     float thetaPassScale = diff.Theta >= 0.96f
