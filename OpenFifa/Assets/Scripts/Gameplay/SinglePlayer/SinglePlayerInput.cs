@@ -58,7 +58,29 @@ namespace OpenFifa.Gameplay.SinglePlayer
             Settings = new ControlSettings { AssistLevel = assistLevel };
             Gamepad = new GamepadControlResolver(ControlPreset.Classic(), Settings);
             ReloadPresetFromPrefs();
-            Touch = new TouchControlScheme(TouchLayout.ForAspect(Screen.height > 0 ? Screen.width / (float)Screen.height : 4f / 3f), Settings);
+            Touch = new TouchControlScheme(LayoutForScreen(false), Settings);
+        }
+
+        /// <summary>The touch layout for the current screen and its safe area (notch / Dynamic Island, home indicator).</summary>
+        public static TouchLayout LayoutForScreen(bool leftHanded)
+        {
+            var safe = Screen.safeArea;
+            return TouchLayout.ForScreen(Screen.width, Screen.height, safe.x, safe.y, safe.width, safe.height, leftHanded);
+        }
+
+        private int _layoutW, _layoutH;
+        private Rect _layoutSafe;
+
+        /// <summary>Rebuilds the touch layout only when the screen size or safe area changed, keeping handedness.</summary>
+        private void RefreshTouchLayout()
+        {
+            if (Screen.height <= 0) return;
+            var safe = Screen.safeArea;
+            if (Touch.Layout != null && _layoutW == Screen.width && _layoutH == Screen.height && _layoutSafe == safe) return;
+            _layoutW = Screen.width;
+            _layoutH = Screen.height;
+            _layoutSafe = safe;
+            Touch.Layout = LayoutForScreen(Touch.Layout != null && Touch.Layout.LeftHanded);
         }
 
         /// <summary>Switches between Classic and Alternate presets and persists to PlayerPrefs ("controls.preset").</summary>
@@ -149,7 +171,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             else if (TouchPath)
             {
                 UsingTouch = true;
-                if (Screen.height > 0) Touch.Layout = TouchLayout.ForAspect(Screen.width / (float)Screen.height);
+                RefreshTouchLayout();
                 _touchQueue.Drain(_touches); // every edge since the last tick, exactly once
                 intent = Touch.Tick(_touches, ctx);
             }

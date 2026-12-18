@@ -27,6 +27,7 @@ namespace OpenFifa.Editor
     ///   -appleTeamId ABCDE12345       [APPLE_TEAM_ID]      written as DEVELOPMENT_TEAM; may also be passed to xcodebuild
     ///   -ipadRosterPacks include      [IPAD_ROSTER_PACKS]  "exclude" removes StreamingAssets/Rosters/Packs from the export,
     ///                                                      so the app ships only the fictional league (opd) and defaults to it
+    ///   -iosDevices ipad              [IOS_DEVICES]        "universal" targets iPhone and iPad (UIDeviceFamily 1,2); default iPad only
     /// An option given with an empty value (e.g. an unquoted empty CI variable) falls back to its env var / default
     /// and never consumes the option after it.
     /// Device exports go to &lt;outDir&gt;/device, simulator exports to &lt;outDir&gt;/simulator.
@@ -47,6 +48,21 @@ namespace OpenFifa.Editor
 
         /// <summary>True when this run strips the league packs from each export (-ipadRosterPacks exclude).</summary>
         private static bool s_excludeRosterPacks;
+
+        /// <summary>True when this run targets iPhone and iPad (-iosDevices universal); default is iPad only.</summary>
+        private static bool s_universal;
+
+        /// <summary>Parses the <c>-iosDevices</c> value: "ipad" (or empty) for iPad only, "universal" for iPhone and iPad.</summary>
+        public static bool TryParseUniversal(string value, out bool universal)
+        {
+            switch ((value ?? "").Trim().ToLowerInvariant())
+            {
+                case "":
+                case "ipad": universal = false; return true;
+                case "universal": universal = true; return true;
+                default: universal = false; return false;
+            }
+        }
 
         [MenuItem("OpenFootball/Build/iPad (Device Xcode project)")]
         public static void ExportDevice() => Run(new[] { IosExportKind.Device });
@@ -101,6 +117,11 @@ namespace OpenFifa.Editor
             {
                 Fail($"-ipadRosterPacks '{rosterPacks}' must be include or exclude");
             }
+            var devices = Option("iosDevices", "IOS_DEVICES", "ipad");
+            if (!TryParseUniversal(devices, out s_universal))
+            {
+                Fail($"-iosDevices '{devices}' must be ipad or universal");
+            }
 
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS &&
                 !EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS))
@@ -146,8 +167,9 @@ namespace OpenFifa.Editor
             }
             PlayerSettings.iOS.buildNumber = ctx.BuildNumber;
 
-            // iPad only, landscape only, no multitasking (a landscape-only iPad app must opt out of it).
-            PlayerSettings.iOS.targetDevice = iOSTargetDevice.iPadOnly;
+            // iPad only by default (-iosDevices universal adds iPhone), landscape only, no multitasking
+            // (a landscape-only iPad app must opt out of it).
+            PlayerSettings.iOS.targetDevice = s_universal ? iOSTargetDevice.iPhoneAndiPad : iOSTargetDevice.iPadOnly;
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;

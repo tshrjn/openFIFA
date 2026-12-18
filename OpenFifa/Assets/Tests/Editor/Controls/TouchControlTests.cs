@@ -308,5 +308,78 @@ namespace OpenFifa.Tests.Editor
             Assert.AreEqual((1f - a.Center.X) * (4f / 3f), (1f - b.Center.X) * 1.5f, 1e-5f);
             Assert.AreEqual(a.Radius, b.Radius, 1e-6f);
         }
+
+        // iPhone 15 Pro in landscape: 2556x1179 px at 3x; safe area clears the Dynamic Island (left or right) and the home indicator.
+        private static TouchLayout IPhone15Pro(bool left) => TouchLayout.ForScreen(2556f, 1179f, 177f, 63f, 2202f, 1116f, left);
+
+        [Test]
+        public void ForScreen_FullSafeArea_MatchesForAspect()
+        {
+            foreach (bool left in new[] { false, true })
+            {
+                var a = TouchLayout.ForAspect(1.5f, left);
+                var b = TouchLayout.ForScreen(1500f, 1000f, 0f, 0f, 1500f, 1000f, left);
+                for (int i = 0; i < a.Buttons.Length; i++)
+                {
+                    Assert.AreEqual(a.Buttons[i].Center.X, b.Buttons[i].Center.X, 1e-5f);
+                    Assert.AreEqual(a.Buttons[i].Center.Y, b.Buttons[i].Center.Y, 1e-5f);
+                }
+                Assert.AreEqual(a.StickZone.XMin, b.StickZone.XMin, 1e-5f);
+                Assert.AreEqual(a.StickZone.XMax, b.StickZone.XMax, 1e-5f);
+            }
+        }
+
+        [Test]
+        public void ForScreen_IPhone_ButtonsInsideSafeAreaNotOverlappingAndClearOfStick()
+        {
+            foreach (bool left in new[] { false, true })
+            {
+                var l = IPhone15Pro(left);
+                var safe = left ? l.SafeArea.MirroredX() : l.SafeArea;
+                // The safe area is symmetric on this device, so mirroring must not move it.
+                Assert.AreEqual(l.SafeArea.XMin, safe.XMin, 1e-5f);
+                for (int i = 0; i < l.Buttons.Length; i++)
+                {
+                    var b = l.Buttons[i];
+                    float rx = b.Radius / l.Aspect;
+                    Assert.GreaterOrEqual(b.Center.X - rx, l.SafeArea.XMin, $"{b.Slot} left edge");
+                    Assert.LessOrEqual(b.Center.X + rx, l.SafeArea.XMax, $"{b.Slot} right edge");
+                    Assert.GreaterOrEqual(b.Center.Y - b.Radius, l.SafeArea.YMin, $"{b.Slot} bottom edge");
+                    Assert.IsFalse(l.StickZone.Contains(b.Center));
+                    Assert.AreEqual(b.Slot, l.HitTest(b.Center));
+                    for (int j = i + 1; j < l.Buttons.Length; j++)
+                    {
+                        var o = l.Buttons[j];
+                        Assert.Greater(l.Distance(b.Center, o.Center), (b.Radius + o.Radius) * l.HitSlop);
+                    }
+                }
+                Assert.GreaterOrEqual(l.StickZone.XMin, l.SafeArea.XMin - 1e-5f);
+                Assert.LessOrEqual(l.StickZone.XMax, l.SafeArea.XMax + 1e-5f);
+                Assert.GreaterOrEqual(l.StickZone.YMin, l.SafeArea.YMin - 1e-5f);
+            }
+        }
+
+        [Test]
+        public void ForScreen_IPhone_SmallestButtonMeetsAppleMinimumTarget()
+        {
+            // Apple HIG: 44 pt minimum hit target. Landscape heights in points: iPhone 15 Pro 393, iPhone SE (3rd gen) 375.
+            foreach (float heightPt in new[] { 393f, 375f })
+            {
+                var l = TouchLayout.ForAspect(2.17f);
+                foreach (var b in l.Buttons)
+                {
+                    Assert.GreaterOrEqual(2f * b.Radius * heightPt, 44f, $"{b.Slot} at {heightPt} pt");
+                }
+            }
+        }
+
+        [Test]
+        public void ForScreen_InvalidSafeArea_FallsBackToFullScreen()
+        {
+            var l = TouchLayout.ForScreen(2556f, 1179f, 0f, 0f, 0f, 0f);
+            Assert.AreEqual(0f, l.SafeArea.XMin);
+            Assert.AreEqual(1f, l.SafeArea.XMax);
+            Assert.AreEqual(1f, l.SafeArea.YMax);
+        }
     }
 }
