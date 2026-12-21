@@ -9,36 +9,26 @@
 <h1 align="center">OpenFootball</h1>
 
 <p align="center">
-  <strong>Open-source next-gen football — built for hyperrealism inspired by GTA VI.</strong><br/>
-  Full 11v11 broadcast matches &bull; Hyper-realistic ball physics &bull; Real-time 3D NeDO cloth &amp; 2K faces &bull; 2026–27 kits &amp; crests.<br/>
-  Runs today on <strong>Mac, iPad &amp; Linux</strong> when you build it from source (no prebuilt download yet) — with <strong>Live Multiplayer on iPad, Mac &amp; Web</strong> coming soon.
+  <strong>11 against 11. Your iPad is the pitch.</strong><br/>
+  Play by touch or pair a controller. On Mac, use a gamepad or keyboard.<br/>
+  Build the open-source game for iPad, Mac or Linux.
 </p>
 
 <p align="center">
-  <a href="#official-gameplay-trailer">Trailer</a> &bull;
-  <a href="#play-it-on-your-devices">Devices</a> &bull;
-  <a href="#features">Features</a> &bull;
-  <a href="#roadmap--gta-vi-inspired-hyperrealism">Roadmap</a> &bull;
-  <a href="#getting-started">Getting Started</a> &bull;
+  <a href="#play-it-on-your-devices">Play on iPad or Mac</a> &bull;
   <a href="#controls">Controls</a> &bull;
+  <a href="#roadmap">Roadmap</a> &bull;
   <a href="#license">License</a>
 </p>
 
----
-
-## Official Gameplay Trailer
-
 <p align="center">
-  <a href="docs/media/openfootball_trailer.mp4">
-    <img src="docs/media/openfootball_trailer.gif" alt="OpenFootball Official Gameplay Trailer" width="760"/>
-  </a>
-  <br/>
-  <strong><a href="docs/media/openfootball_trailer.mp4">&#9654; Watch the Full 720p HD Trailer with British TV Commentary, 120 BPM Score &amp; Stadium Crowd Audio (MP4)</a></strong>
-  <br/>
-  <em>100% live in-engine footage across Daylight, Golden-Hour Dusk &amp; Night Heavy Rain — zero pre-rendered cutscenes.</em>
+  <a href="docs/media/kickoff.mp4?raw=true">
+    <img src="docs/media/kickoff.gif" alt="OpenFootball gameplay in a simulated tablet display. Watch the 16-second trailer." width="560"/>
+  </a><br/>
+  <strong><a href="docs/media/kickoff.mp4?raw=true">Watch the 16-second trailer with sound</a></strong> &bull;
+  <a href="docs/media/openfootball_trailer.mp4">Watch the widescreen trailer</a><br/>
+  <sub>In-engine gameplay captured on Linux. Device displays are mockups.</sub>
 </p>
-
----
 
 ## What is OpenFootball?
 
@@ -56,13 +46,12 @@ Every layer of the match is engineered from first principles in pure, determinis
 
 | Platform | Status | Input &amp; Display |
 |----------|--------|-------------------|
-| **macOS** (Apple Silicon &amp; Intel, macOS 14+) | **Build from source** | Keyboard/Mouse, Xbox / PlayStation / MFi Bluetooth &amp; USB gamepads, 60 fps |
-| **iPadOS** (iPad / iPad Pro) | **Build from source** | Native touch controls, Bluetooth gamepad, **External TV / HDMI Display** support |
-| **Linux** (x86_64) | **Build from source** | Keyboard/Mouse &amp; gamepad; headless capture &amp; benchmark runner |
-| **Web** (Browser / WebGPU) | **Coming Soon** | Instant play in browser + cross-platform live multiplayer |
+| **iPadOS** | [Build with Unity and Xcode](#play-on-ipad) | Touch controls, Bluetooth gamepad, external display |
+| **macOS** | [Build with Unity](#build-on-mac) | Keyboard, Xbox or PlayStation controller |
+| **Linux** | Build from source | Keyboard or gamepad |
+| **Web** | Coming soon | Online multiplayer is planned exclusively for browsers |
 
-There is no prebuilt download yet. An iPad TestFlight build is the first one planned. Until then, follow
-[Getting Started](#getting-started) to build and play it in Unity 6.
+The native builds include local multiplayer. For now, you need to build from source. There is no public TestFlight invite or browser match link yet.
 
 ---
 
@@ -80,14 +69,11 @@ There is no prebuilt download yet. An iPad TestFlight build is the first one pla
 
 ---
 
-## Roadmap — GTA VI–Inspired Hyperrealism
+## Roadmap
 
-Our roadmap is focused on two flagship frontiers: **cross-platform live multiplayer** and **GTA VI–caliber real-time hyperrealism**.
-
-- [ ] **Live Multiplayer — iPad, Mac &amp; Web (Coming Soon)**
-  - Real-time online 1v1 and co-op matches across **iPad, Mac, and Web browsers**
-  - Rollback / deterministic lockstep networking built directly on our pure C# `OpenFifa.Core` simulation
-  - Lobby matchmaking, friend invites, and cross-device spectator mode
+- [ ] **Browser-only online multiplayer** (coming soon)
+  - Join a match from a link and play against a friend in the browser.
+  - Keep local multiplayer available in the native builds.
 - [ ] **GTA VI–Inspired Hyperrealism**
   - Next-gen photogrammetry-grade facial skin shading, expressive eye wetness, micro-sweat beads, and muscle/tendon deformation
   - Volumetric stadium god-rays, dynamic cloud shadows, atmospheric haze, and rain-soaked kit darkening
@@ -121,20 +107,26 @@ cd openFIFA
 2. Open `Assets/Scenes/SinglePlayerMatch.unity` and press **Play**.
 3. Pick your clubs, kits, time of day, weather, and difficulty in the Kick Off hub, then hit **PLAY KICK OFF**.
 
-### 3. Build for Mac, iPad, or Linux
+### Play on iPad
+
+1. On a Mac, install Xcode and add **iOS Build Support** for the project’s editor version in Unity Hub.
+2. In Unity, go to **File → Build Profiles**. Select iOS, switch platforms, then use **OpenFootball → Build → iOS** to export the project.
+3. Open `OpenFifa/build/iOS/Unity-iPhone.xcodeproj` in Xcode. Select the **Unity-iPhone** app target and choose your team under **Signing & Capabilities**. Enable automatic signing and use a unique bundle identifier.
+4. Connect your iPad, choose it as the run destination and press **Run**. Use touch controls or connect a controller over Bluetooth before kick-off.
+
+### Build on Mac
+
+Run from the root of the checkout with Unity closed.
 
 ```bash
-# macOS (Apple Silicon / Intel)
 UNITY=/Applications/Unity/Hub/Editor/6000.3.10f1/Unity.app/Contents/MacOS/Unity
-"$UNITY" -batchmode -nographics -quit \
-  -projectPath ./OpenFifa \
+"$UNITY" -batchmode -quit -buildTarget OSXUniversal \
+  -projectPath "$PWD/OpenFifa" \
   -executeMethod OpenFifa.Editor.BuildScript.BuildMacOSDev
-open OpenFifa/build/macOS/OpenFifa.app
-
-# Fast zero-Unity C# verification (compiles all 11 assemblies & runs pure C# tests)
-bash tools/csbuild/compile_all.sh
-bash tools/csbuild/run_pure_tests.sh
+open OpenFifa/build/macOS/OpenFootball.app
 ```
+
+Choose your teams and hit **PLAY KICK OFF**. To help test the game, [open an issue](https://github.com/tshrjn/openFIFA/issues/new) with your device model, control scheme and the moment you noticed a problem.
 
 See [`docs/ROSTER_FORMAT.md`](docs/ROSTER_FORMAT.md) for custom roster packs on Mac &amp; iPad, and [`docs/CONTROLS.md`](docs/CONTROLS.md) for full control details.
 
@@ -142,17 +134,17 @@ See [`docs/ROSTER_FORMAT.md`](docs/ROSTER_FORMAT.md) for custom roster packs on 
 
 ## Controls
 
-| Action | Keyboard / Mouse | Gamepad (Xbox / DualSense) |
+| Action | Keyboard | Gamepad (Xbox / DualSense) |
 |--------|------------------|----------------------------|
-| Move | `WASD` / Arrow keys | Left Stick |
+| Move | `WASD` | Left Stick |
 | Sprint | `Left Shift` (hold) | `RT` / `R2` |
 | Pass / Switch Player | `Space` / `Q` | `A` / `Cross` &bull; `LB` / `L1` |
-| Through Ball | `W` | `Y` / `Triangle` |
-| Shoot / Timed Finish | `D` / Left Click | `B` / `Circle` |
+| Through Ball | `R` | `Y` / `Triangle` |
+| Shoot / Timed Finish | `F` | `B` / `Circle` |
 | Lob / Cross | `E` | `X` / `Square` |
-| Skill Moves | Right-stick / flick | Right Stick |
-| Jockey / Sprint Jockey | `Ctrl` | `LT` / `L2` (+ `RT` / `R2`) |
-| Tackle / Slide Tackle | `S` | `B` / `X` |
+| Skill Moves | `I` `J` `K` `L` | Right Stick |
+| Jockey / Sprint Jockey | `C` (+ `Left Shift`) | `LT` / `L2` (+ `RT` / `R2`) |
+| Tackle / Slide Tackle | `F` / `E` | `B` / `X` |
 | Pause | `Escape` | `Start` / `Options` |
 
 ---
@@ -179,6 +171,13 @@ openFIFA/
 ---
 
 ## Contributing
+
+Run the fast C# checks from the repository root before opening a change.
+
+```bash
+bash tools/csbuild/compile_all.sh
+bash tools/csbuild/run_pure_tests.sh
+```
 
 Contributions are welcome! Check [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/), [`CONTRIBUTING.md`](CONTRIBUTING.md), and [`docs/TESTING.md`](docs/TESTING.md). All contributions are accepted under the [CLA](CLA.md).
 
