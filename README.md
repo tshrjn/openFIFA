@@ -111,8 +111,9 @@ cd openFIFA
 
 1. On a Mac, install Xcode and add **iOS Build Support** for the project’s editor version in Unity Hub.
 2. In Unity, go to **File → Build Profiles**. Select iOS, switch platforms, then use **OpenFootball → Build → iOS** to export the project.
-3. Open `OpenFifa/build/iOS/Unity-iPhone.xcodeproj` in Xcode. Select the **Unity-iPhone** app target and choose your team under **Signing & Capabilities**. Enable automatic signing and use a unique bundle identifier.
-4. Connect your iPad, choose it as the run destination and press **Run**. Use touch controls or connect a controller over Bluetooth before kick-off.
+3. If the export contains a Podfile, install [CocoaPods](https://guides.cocoapods.org/using/getting-started.html), run `cd OpenFifa/build/iOS && pod install` from the repository root, and open `Unity-iPhone.xcworkspace`. Without a Podfile, open `OpenFifa/build/iOS/Unity-iPhone.xcodeproj`.
+4. Select the **Unity-iPhone** app target and choose your team under **Signing & Capabilities**. Enable automatic signing and use a unique bundle identifier.
+5. Connect your iPad, choose it as the run destination and press **Run**. Use touch controls or connect a controller over Bluetooth before kick-off.
 
 ### Build on Mac
 
