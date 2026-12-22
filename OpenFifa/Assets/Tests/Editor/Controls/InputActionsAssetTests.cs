@@ -15,6 +15,20 @@ namespace OpenFifa.Tests.Editor
     {
         private const string AssetPath = "Assets/Settings/Input/OpenFifaControls.inputactions";
 
+        [Test]
+        public void ProjectSettings_EnableInputSystem()
+        {
+            // Unity ignores the obsolete m_ActiveInputHandler key. A match can then
+            // render normally while the menu and human player receive no input.
+            var lines = File.ReadAllLines("ProjectSettings/ProjectSettings.asset");
+            Assert.IsTrue(System.Array.Exists(lines, line =>
+                line.Trim() == "activeInputHandler: 1" || line.Trim() == "activeInputHandler: 2"),
+                "Enable the Input System in Player Settings.");
+#if UNITY_EDITOR && !ENABLE_INPUT_SYSTEM
+            Assert.Fail("Unity has not enabled the Input System. Restart the editor after changing input handling.");
+#endif
+        }
+
         private struct Binding
         {
             public string Action;

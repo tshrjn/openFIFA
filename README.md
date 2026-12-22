@@ -94,10 +94,10 @@ The native builds include local multiplayer. For now, you need to build from sou
 ### 1. Clone &amp; Fetch Voiced Commentary Clips
 
 ```bash
-git clone https://github.com/tshrjn/openFIFA.git
+git clone --branch media/apple-kickoff https://github.com/tshrjn/openFIFA.git
 cd openFIFA
 
-# Download the 4,255 voiced commentary & stadium PA clips (commentary-audio-v3, 34.6 MB)
+# Optional commentary download. Requires tar and zstd on PATH.
 ./tools/commentary/fetch_clips.sh
 ```
 
