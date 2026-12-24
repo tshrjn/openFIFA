@@ -264,6 +264,10 @@ namespace OpenFifa.Gameplay
         public Vector3 CurrentWarpOffset => _plan != null ? _plan.Warp.TranslationAt(_simTime).ToUnity() : Vector3.zero;
         /// <summary>Current warp yaw (deg) of the visual relative to the sim facing.</summary>
         public float CurrentWarpYaw => _plan != null ? _plan.Warp.YawAt(_simTime) : 0f;
+        /// <summary>Current procedural horizontal dive roll (deg, signed by dive side) applied to visualRoot during GK dives.</summary>
+        public float CurrentDiveRollDeg { get; private set; }
+        /// <summary>Current procedural airborne lift (m) applied to visualRoot during GK dives to prevent turf clipping.</summary>
+        public float CurrentDiveLiftY { get; private set; }
 
         private void Awake()
         {
@@ -808,9 +812,105 @@ namespace OpenFifa.Gameplay
                 return;
             }
 
-            visualRoot.localPosition = transform.InverseTransformVector(_shownWarp);
+            float diveRollDeg = 0f;
+            float diveLiftY = 0f;
+            float diveLatShiftX = 0f;
+            if (_plan != null && _actionStarted && IsGoalkeeperDiveKind(_plan.Request.Kind))
+            {
+                ComputeDivePose(_plan.Request, _plan.Timing, _simTime, _shownYaw, out diveRollDeg, out diveLiftY, out diveLatShiftX);
+            }
+            CurrentDiveRollDeg = diveRollDeg;
+            CurrentDiveLiftY = diveLiftY;
+
             float yawOffset = AnimMath.DeltaAngle(_simYaw, _shownYaw);
-            visualRoot.localRotation = Quaternion.Euler(0f, yawOffset, 0f) * Quaternion.Euler(_shownLeanFwd, 0f, -_shownLeanRight);
+            Vector3 diveLocalOffset = Quaternion.Euler(0f, yawOffset, 0f) * new Vector3(diveLatShiftX, diveLiftY, 0f);
+            visualRoot.localPosition = transform.InverseTransformVector(_shownWarp) + diveLocalOffset;
+            visualRoot.localRotation = Quaternion.Euler(0f, yawOffset, 0f)
+                * Quaternion.Euler(_shownLeanFwd, 0f, -_shownLeanRight + diveRollDeg);
+        }
+
+        private void LateUpdate()
+        {
+            // Full-body bone-floor clearance guard: during full-body dives, post-dive drops, or ground slides, prevent
+            // Animator RootT.y drops from burying feet, toes, knees, hips, torso, arms, or hands below pitch turf.
+            if (animator == null || !animator.isHuman || visualRoot == null || visualRoot == transform) return;
+            bool checkFloor = (_plan != null && !_plan.Profile.LayeredOnLocomotion && _actionStarted)
+                || CurrentDiveLiftY > 0.01f
+                || animator.GetCurrentAnimatorStateInfo(actionLayer).shortNameHash != LocomotionHash;
+            if (!checkFloor) return;
+            float minY = float.MaxValue;
+            HumanBodyBones[] floorBones = s_floorBones;
+            for (int i = 0; i < floorBones.Length; i++)
+            {
+                Transform b = animator.GetBoneTransform(floorBones[i]);
+                if (b != null && b.position.y < minY) minY = b.position.y;
+            }
+            float lift = ComputeFloorLiftY(minY, transform.position.y, 0.07f);
+            if (lift > 0f) visualRoot.position += Vector3.up * lift;
+        }
+
+        /// <summary>Pure testable floor-clearance lift (m) keeping the lowest tracked skeleton bone above turf.</summary>
+        public static float ComputeFloorLiftY(float minBoneY, float rootGroundY, float clearance = 0.07f)
+        {
+            float targetY = rootGroundY + clearance;
+            if (minBoneY < targetY && minBoneY > targetY - 1.5f) return targetY - minBoneY;
+            return 0f;
+        }
+
+        private static readonly HumanBodyBones[] s_floorBones =
+        {
+            HumanBodyBones.Hips, HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.Head,
+            HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg,
+            HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg,
+            HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot,
+            HumanBodyBones.LeftToes, HumanBodyBones.RightToes,
+            HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm,
+            HumanBodyBones.LeftHand, HumanBodyBones.RightHand,
+        };
+
+        private static bool IsGoalkeeperDiveKind(AnimActionKind kind) =>
+            kind == AnimActionKind.GoalkeeperDive || kind == AnimActionKind.GkDiveHigh || kind == AnimActionKind.GkDiveLow;
+
+        /// <summary>
+        /// Computes physically grounded lateral dive roll, airborne pelvis lift, and reach-scaled lateral launch shift
+        /// derived directly from the ball's signed local-X offset in the keeper's visual facing frame so head and
+        /// outstretched gloves always launch TOWARD the ball rather than rolling away.
+        /// </summary>
+        public static void ComputeDivePose(in ActionSyncRequest req, in ActionTimingPlan timing, float simTime,
+            float shownYawDeg, out float rollDeg, out float liftY, out float latShiftX)
+        {
+            rollDeg = 0f;
+            liftY = 0f;
+            latShiftX = 0f;
+            float dx = req.BallAtContact.X - req.RootAtContact.X;
+            float dz = req.BallAtContact.Z - req.RootAtContact.Z;
+            float horizReach = Mathf.Sqrt(dx * dx + dz * dz);
+            if (horizReach <= 0.85f && req.Kind != AnimActionKind.GkDiveHigh && req.Kind != AnimActionKind.GkDiveLow)
+                return;
+
+            float launchDur = Mathf.Max(0.14f, req.ContactTime - timing.StartTime);
+            float tSinceStart = simTime - timing.StartTime;
+            float uLaunch = Mathf.Clamp01(tSinceStart / launchDur);
+            float launchArc = Mathf.Sin(uLaunch * Mathf.PI * 0.5f);
+            float post = Mathf.Max(0f, simTime - req.ContactTime);
+            float holdFade = post <= 0.22f ? 1f : Mathf.Clamp01(1f - (post - 0.22f) / 0.48f);
+            float env = launchArc * holdFade;
+            if (env <= 0.001f) return;
+
+            bool highDive = req.Kind == AnimActionKind.GkDiveHigh || req.BallAtContact.Y >= 1.00f;
+            // Unity left-handed yaw around +Y: right = (cos(yaw), 0, -sin(yaw)).
+            float yawRad = shownYawDeg * Mathf.Deg2Rad;
+            float ballLocalX = dx * Mathf.Cos(yawRad) - dz * Mathf.Sin(yawRad);
+            float sideSign = Mathf.Abs(ballLocalX) > 0.05f
+                ? (ballLocalX >= 0f ? 1f : -1f)
+                : (req.Side == ActionSide.Right ? 1f : -1f);
+            // Negative Z euler rolls local +Y (head & outstretched gloves) toward local +X (keeper's right).
+            float peakRoll = highDive ? 74f : 66f;
+            rollDeg = -sideSign * peakRoll * env;
+            liftY = (highDive ? 0.56f : 0.30f) * env;
+            float absLat = Mathf.Abs(ballLocalX);
+            float reachShift = Mathf.Clamp(absLat - 0.55f, highDive ? 0.35f : 0.25f, 1.35f);
+            latShiftX = sideSign * reachShift * env;
         }
 
         /// <summary>Called by <see cref="PlayerAnimatorHooks"/> on the clip's contact frame.</summary>

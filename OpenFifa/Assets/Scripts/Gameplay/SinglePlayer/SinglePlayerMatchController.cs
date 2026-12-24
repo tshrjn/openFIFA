@@ -30,28 +30,41 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         [Header("Visuals")]
         [Tooltip("Player model (e.g. Assets/Animations/Quaternius/UAL2/UAL2_Standard.fbx). Empty = Resources/OpenFootball/PlayerModel, else capsules.")]
-        public GameObject PlayerModelPrefab;
+        [SerializeField] private GameObject _playerModelPrefab;
         [Tooltip("Footballer.controller built by OpenFootball > Animation > Build Footballer Animator.")]
-        public RuntimeAnimatorController AnimatorController;
+        [SerializeField] private RuntimeAnimatorController _animatorController;
 
         [Header("Match")]
-        public TeamAIDifficultyLevel Level = TeamAIDifficultyLevel.Professional;
-        public ulong Seed = 1;
+        [SerializeField] private TeamAIDifficultyLevel _level = TeamAIDifficultyLevel.Professional;
+        [SerializeField] private ulong _seed = 1;
         [Tooltip("Sim seconds per half (360 = a 12-minute match).")]
-        public float HalfSeconds = 360f;
+        [SerializeField] private float _halfSeconds = 360f;
         [Tooltip("Match weather; sets the pitch condition for ball roll and bounce (rain = wet, snow = heavy).")]
-        public WeatherType Weather = WeatherType.Clear;
+        [SerializeField] private WeatherType _weather = WeatherType.Clear;
         [Tooltip("Force a pitch condition instead of the weather's (Normal = use the weather's).")]
-        public PitchSurface SurfaceOverride = PitchSurface.Normal;
+        [SerializeField] private PitchSurface _surfaceOverride = PitchSurface.Normal;
         [Tooltip("Stadium lighting preset (Daylight, Dusk, Night); overridable via -spTimeOfDay.")]
-        public StadiumTimeOfDay TimeOfDay = StadiumTimeOfDay.Daylight;
+        [SerializeField] private StadiumTimeOfDay _timeOfDay = StadiumTimeOfDay.Daylight;
         [Tooltip("Skip the difficulty picker.")]
-        public bool AutoStart;
+        [SerializeField] private bool _autoStart;
         [Tooltip("Attract mode: the team AI also controls the user's player.")]
-        public bool AiVsAi;
-        public SimTeam HumanTeam = SimTeam.Home;
+        [SerializeField] private bool _aiVsAi;
+        [SerializeField] private SimTeam _humanTeam = SimTeam.Home;
         [Tooltip("Drive the user's player with the deterministic ScriptedGamepadBot (soak runs, captures).")]
-        public bool ScriptedHuman;
+        [SerializeField] private bool _scriptedHuman;
+
+        public GameObject PlayerModelPrefab { get => _playerModelPrefab; set => _playerModelPrefab = value; }
+        public RuntimeAnimatorController AnimatorController { get => _animatorController; set => _animatorController = value; }
+        public TeamAIDifficultyLevel Level { get => _level; set => _level = value; }
+        public ulong Seed { get => _seed; set => _seed = value; }
+        public float HalfSeconds { get => _halfSeconds; set => _halfSeconds = value; }
+        public WeatherType Weather { get => _weather; set => _weather = value; }
+        public PitchSurface SurfaceOverride { get => _surfaceOverride; set => _surfaceOverride = value; }
+        public StadiumTimeOfDay TimeOfDay { get => _timeOfDay; set => _timeOfDay = value; }
+        public bool AutoStart { get => _autoStart; set => _autoStart = value; }
+        public bool AiVsAi { get => _aiVsAi; set => _aiVsAi = value; }
+        public SimTeam HumanTeam { get => _humanTeam; set => _humanTeam = value; }
+        public bool ScriptedHuman { get => _scriptedHuman; set => _scriptedHuman = value; }
 
         public SinglePlayerMatchSession Session { get; private set; }
         public SinglePlayerInput Input { get; private set; }
@@ -118,6 +131,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public CommentaryAudioPlayer CommentaryAudio => _commentaryAudio;
         private Transform _playersRoot;
         private float _ballRadius = 0.11f;
+        private float _ballMeshNativeRadius = 0.5f;
+        private Material _ballMat;
+        private Texture2D _ballDryDetailTex, _ballWetDetailTex;
         private TeamAIDifficultyLevel _defaultLevel;
         /// <summary>Capture: keep Session.CameraYaw at the value the session was built with (matches the headless probe).</summary>
         public bool PinCameraYaw { get; set; }
@@ -437,12 +453,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 culler.Rig = BroadcastCamera;
             }
 
-            _ball = GameObject.CreatePrimitive(PrimitiveType.Sphere).transform;
+            _ball = CreateMatchBallVisual();
             _ball.name = "Ball";
             SetBallRadius(new BallSimConfig().Radius);
-            Destroy(_ball.GetComponent<Collider>());
-            Tint(_ball.gameObject, Color.white);
-            ApplyBallPattern(_ball.gameObject);
             BroadcastCamera.Ball = _ball;
             _ballShadow = BuildBallShadow("BallContactShadow", 3052);
             _ballSunShadow = BuildBallShadow("BallSunShadow", 3048);
@@ -539,7 +552,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
             if (_atmosphere != null)
                 _atmosphere.SetTimeOfDay(TimeOfDay, persist: false);
-            SyncBallWind();
+            Session?.SetWeather(Weather);
+            ApplyBallWeatherMaterial();
         }
 
         private void EnsureAndWireHubs()
@@ -692,6 +706,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             UnwireUiDirector();
             if (_weatherParticleMaterial != null) Destroy(_weatherParticleMaterial);
             _weatherParticleMaterial = null;
+            if (_ballMat != null) Destroy(_ballMat);
             if (_ballTex != null) Destroy(_ballTex);
             if (_ballNormalTex != null) Destroy(_ballNormalTex);
             if (_ballShadowTex != null) Destroy(_ballShadowTex);
@@ -730,16 +745,194 @@ namespace OpenFifa.Gameplay.SinglePlayer
             return mat;
         }
 
-        /// <summary>Visual ball = sim ball (Unity's sphere primitive is 1 m across), so it sits on the grass at y = r.</summary>
+        /// <summary>
+        /// Scales the visual ball mesh by <c>r / _ballMeshNativeRadius</c> so both the native FIFA-sized
+        /// <c>MatchBall_Pro.fbx</c> (r = 0.11 m -> scale 1.0) and fallback Unity Sphere (r = 0.50 m -> scale 0.22)
+        /// render at exact physical diameter 2*r resting flush on the grass at y = r.
+        /// </summary>
         private void SetBallRadius(float r)
         {
             _ballRadius = r;
-            _ball.localScale = Vector3.one * (2f * r);
+            float nativeR = Mathf.Max(0.01f, _ballMeshNativeRadius);
+            _ball.localScale = Vector3.one * (r / nativeR);
         }
 
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int MainTexId = Shader.PropertyToID("_MainTex");
         private static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
+        private static readonly int MetallicGlossMapId = Shader.PropertyToID("_MetallicGlossMap");
+        private static readonly int OcclusionMapId = Shader.PropertyToID("_OcclusionMap");
+        private static readonly int OcclusionStrengthId = Shader.PropertyToID("_OcclusionStrength");
+        private static readonly int ClearCoatMaskId = Shader.PropertyToID("_ClearCoatMask");
+        private static readonly int ClearCoatSmoothnessId = Shader.PropertyToID("_ClearCoatSmoothness");
+        private static readonly int DetailNormalMapId = Shader.PropertyToID("_DetailNormalMap");
+        private static readonly int DetailNormalMapScaleId = Shader.PropertyToID("_DetailNormalMapScale");
+
+        private static string ToResourcePath(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath)) return assetPath;
+            const string prefix = "Resources/";
+            string p = assetPath.StartsWith(prefix, System.StringComparison.OrdinalIgnoreCase)
+                ? assetPath.Substring(prefix.Length)
+                : assetPath;
+            int dot = p.LastIndexOf('.');
+            return dot > p.LastIndexOf('/') ? p.Substring(0, dot) : p;
+        }
+
+        /// <summary>
+        /// Instantiates the photoreal thermally-bonded 12-panel curved <c>MatchBall_Pro</c> mesh (native FIFA 0.22 m
+        /// diameter, r = 0.11 m, strictly 3-way bonded junctions) using paths from <see cref="BallModelConfig.CreateMatchBallPro"/>
+        /// and the pre-authored URP Complex Lit <c>MatchBall_Pro_URP.mat</c> (distinct stem from <c>MatchBall_Pro.fbx</c> to
+        /// avoid Unity Resources sub-asset collision while preserving shader variants in player builds), with physically
+        /// clamped smoothness (&lt;= 1.0) and continuous <c>WaterFilm</c>-driven clear-coat and hydrophobic droplet response.
+        /// </summary>
+        private Transform CreateMatchBallVisual()
+        {
+            var proCfg = BallModelConfig.CreateMatchBallPro();
+            var prefab = Resources.Load<GameObject>(ToResourcePath(proCfg.ModelPath));
+            if (prefab != null)
+            {
+                var go = Instantiate(prefab);
+                foreach (var col in go.GetComponentsInChildren<Collider>(true)) Destroy(col);
+
+                // Measure native mesh radius from bounds so FIFA-scale FBX (r=0.11 m) renders at 1:1 (never 0.22x shrunk).
+                _ballMeshNativeRadius = proCfg.SphereColliderRadius;
+                var mf = go.GetComponentInChildren<MeshFilter>(true);
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    Vector3 ext = mf.sharedMesh.bounds.extents;
+                    float measured = Mathf.Max(ext.x, Mathf.Max(ext.y, ext.z));
+                    if (measured > 0.01f) _ballMeshNativeRadius = measured;
+                }
+
+                // Prefer the saved URP Complex Lit material asset so player builds keep _CLEARCOAT/_NORMALMAP variants.
+                Material mat = null;
+                var templateMat = Resources.Load<Material>(ToResourcePath(proCfg.MaterialPath));
+                if (templateMat != null)
+                {
+                    mat = new Material(templateMat) { name = "MAT_MatchBall_Pro_URP" };
+                }
+                else
+                {
+                    var shader = Shader.Find(proCfg.ShaderName)
+                                 ?? Shader.Find("Universal Render Pipeline/Complex Lit")
+                                 ?? Shader.Find("Universal Render Pipeline/Lit")
+                                 ?? Shader.Find("Standard");
+                    if (shader != null) mat = new Material(shader) { name = "MAT_MatchBall_Pro_URP" };
+                }
+
+                if (mat != null)
+                {
+                    _ballMat = mat;
+                    var alb = Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.AlbedoPath));
+                    var nrm = Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.NormalPath));
+                    var metSmooth = Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.MetallicPath));
+                    var ao = Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.AOPath));
+                    _ballDryDetailTex = !string.IsNullOrEmpty(proCfg.PBRTextures.DetailNormalPath)
+                        ? Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.DetailNormalPath))
+                        : null;
+                    _ballWetDetailTex = !string.IsNullOrEmpty(proCfg.PBRTextures.WetDetailNormalPath)
+                        ? Resources.Load<Texture2D>(ToResourcePath(proCfg.PBRTextures.WetDetailNormalPath))
+                        : null;
+
+                    if (alb != null)
+                    {
+                        if (mat.HasProperty(BaseMapId)) mat.SetTexture(BaseMapId, alb);
+                        if (mat.HasProperty(MainTexId)) mat.SetTexture(MainTexId, alb);
+                    }
+                    if (nrm != null && mat.HasProperty(BumpMapId))
+                    {
+                        mat.SetTexture(BumpMapId, nrm);
+                        if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 1.0f);
+                        mat.EnableKeyword("_NORMALMAP");
+                    }
+                    if (metSmooth != null && mat.HasProperty(MetallicGlossMapId))
+                    {
+                        mat.SetTexture(MetallicGlossMapId, metSmooth);
+                        mat.EnableKeyword("_METALLICSPECGLOSSMAP");
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 1f);
+                        // Physically valid multiplier (strictly <= 1.0); wet film sheen is driven by Complex Lit ClearCoat.
+                        if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 1.0f);
+                    }
+                    else
+                    {
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+                        if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", proCfg.Smoothness);
+                    }
+                    if (ao != null && mat.HasProperty(OcclusionMapId))
+                    {
+                        mat.SetTexture(OcclusionMapId, ao);
+                        if (mat.HasProperty(OcclusionStrengthId)) mat.SetFloat(OcclusionStrengthId, 0.80f);
+                        mat.EnableKeyword("_OCCLUSIONMAP");
+                    }
+                    ApplyBallWeatherMaterial();
+                    foreach (var mr in go.GetComponentsInChildren<Renderer>(true))
+                    {
+                        mr.sharedMaterial = mat;
+                        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                        mr.receiveShadows = true;
+                    }
+                }
+                return go.transform;
+            }
+
+            _ballMeshNativeRadius = 0.5f;
+            var fallback = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(fallback.GetComponent<Collider>());
+            Tint(fallback, Color.white);
+            ApplyBallPattern(fallback);
+            return fallback.transform;
+        }
+
+        private float _lastAppliedWaterFilm = -1f;
+        private readonly PBRTextureSet _ballPbrCfg = BallModelConfig.CreateMatchBallPro().PBRTextures;
+
+        /// <summary>
+        /// Continuously updates the live <c>MatchBall_Pro</c> URP Complex Lit clear-coat, wet-film albedo darkening,
+        /// and stochastic micro-pebble vs hydrophobic rain-droplet detail normal map from the simulation's scalar
+        /// <see cref="BallSimConfig.WaterFilm"/> (sharing every material constant with <see cref="BallModelConfig"/>).
+        /// </summary>
+        private void ApplyBallWeatherMaterial()
+        {
+            if (_ballMat == null) return;
+            float waterFilm = Session != null && Session.Sim != null
+                ? Mathf.Clamp01(Session.Sim.Config.Ball.WaterFilm)
+                : Mathf.Clamp01(MatchSimConfig.WaterFilmFor(Weather));
+            if (Mathf.Abs(waterFilm - _lastAppliedWaterFilm) < 0.005f) return;
+            _lastAppliedWaterFilm = waterFilm;
+
+            var pbr = _ballPbrCfg;
+            float tint = Mathf.Lerp(1.0f, pbr.WetAlbedoDarkenFactor, waterFilm);
+            if (_ballMat.HasProperty("_BaseColor"))
+                _ballMat.SetColor("_BaseColor", new Color(tint, tint * (1f + 0.012f * waterFilm), tint * (1f + 0.028f * waterFilm), 1f));
+            if (_ballMat.HasProperty(ClearCoatMaskId))
+            {
+                _ballMat.SetFloat(ClearCoatMaskId, Mathf.Lerp(pbr.DryClearCoatMask, pbr.WetClearCoatMask, waterFilm));
+                if (_ballMat.HasProperty(ClearCoatSmoothnessId))
+                    _ballMat.SetFloat(ClearCoatSmoothnessId, Mathf.Lerp(pbr.DryClearCoatSmoothness, pbr.WetClearCoatSmoothness, waterFilm));
+                _ballMat.EnableKeyword("_CLEARCOAT");
+            }
+            bool useWet = waterFilm >= pbr.WetDetailSwitchThreshold && _ballWetDetailTex != null;
+            var detailTex = useWet ? _ballWetDetailTex : _ballDryDetailTex;
+            if (detailTex != null && _ballMat.HasProperty(DetailNormalMapId))
+            {
+                _ballMat.SetTexture(DetailNormalMapId, detailTex);
+                float tVal = useWet ? pbr.WetDetailTiling : pbr.DryDetailTiling;
+                Vector2 tile = new Vector2(tVal, tVal);
+                // Unity 6 URP Complex Lit transforms _DetailNormalMap UVs via _DetailAlbedoMap_ST (LitInput.hlsl:239,285).
+                if (_ballMat.HasProperty("_DetailAlbedoMap"))
+                    _ballMat.SetTextureScale("_DetailAlbedoMap", tile);
+                _ballMat.SetTextureScale(DetailNormalMapId, tile);
+                if (_ballMat.HasProperty("_DetailAlbedoMapScale")) _ballMat.SetFloat("_DetailAlbedoMapScale", 0f);
+                if (_ballMat.HasProperty(DetailNormalMapScaleId))
+                {
+                    float wetFrac = Mathf.Clamp01((waterFilm - pbr.WetDetailSwitchThreshold) / Mathf.Max(0.01f, 1f - pbr.WetDetailSwitchThreshold));
+                    float scale = useWet ? Mathf.Lerp(pbr.DryDetailNormalScale, pbr.WetDetailNormalScale, wetFrac) : pbr.DryDetailNormalScale;
+                    _ballMat.SetFloat(DetailNormalMapScaleId, scale);
+                }
+                _ballMat.EnableKeyword("_DETAIL_MULX2");
+            }
+        }
 
         /// <summary>
         /// Procedural 32-panel thermal-bonded match ball texture + tangent-space seam/pebble normal map
@@ -1127,12 +1320,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 Level = level,
                 Seed = Seed,
                 HumanTeam = HumanTeam,
-                Config = new MatchSimConfig
-                {
-                    HalfDurationSeconds = HalfSeconds,
-                    HoldAtHalfTime = liveHold,
-                    EnableStoppageTime = liveHold,
-                },
+                Config = MatchSimConfig.CreateBroadcast(HalfSeconds, liveHold, liveHold),
                 Weather = Weather,
                 Surface = SurfaceOverride != PitchSurface.Normal ? SurfaceOverride : (PitchSurface?)null,
                 // Straight across the pitch from the +X side, not the camera's live yaw: the capture probe replays the
@@ -1254,15 +1442,16 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         public void StartMatch(TeamAIDifficultyLevel level)
         {
+            if (Session != null) EndMatch();
             Level = level;
             var options = BuildOptions(level, out var homeColor, out var awayColor);
             if (_stadium != null)
             {
                 _stadium.SetTeamColours(homeColor, awayColor);
-                if (HomeClub != null && AwayClub != null) _stadium.SetClubNames(HomeClub.Name, AwayClub.Name);
+                if (HomeClub != null && AwayClub != null) _stadium.SetClubNames(HomeClub.Name, AwayClub.Name, HomeShort, AwayShort);
             }
             Session = new SinglePlayerMatchSession(options);
-            SyncBallWind();
+            ApplyBallWeatherMaterial();
             Input = new SinglePlayerInput(Session.Profile.PassAssist);
             Session.HumanSlots[0].Input = CreateHumanInput();
             // Seeded by the fixture as well as the match seed, and sharing one line memory across the session, so the
@@ -1307,7 +1496,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
             OffsidePassPoseShown = false;
             _offsideDecision = null;
             OffsidePassHistory.Clear();
-            if (_playersRoot != null) Destroy(_playersRoot.gameObject);
+            if (_playersRoot != null)
+            {
+                _playersRoot.gameObject.SetActive(false);
+                Destroy(_playersRoot.gameObject);
+            }
             _playersRoot = null;
             Array.Clear(_players, 0, _players.Length);
             Array.Clear(_drivers, 0, _drivers.Length);
@@ -1367,24 +1560,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
         }
 
         private static SimpleColor ToSimple(Color c) => new SimpleColor(c.r, c.g, c.b);
-
-        private void SyncBallWind()
-        {
-            if (Session?.Sim?.Config?.Ball == null) return;
-            Session.Sim.Config.Ball.WindVelocity = WeatherWindVelocity(Weather);
-        }
-
-        private static SimVec3 WeatherWindVelocity(WeatherType weather)
-        {
-            switch (weather)
-            {
-                case WeatherType.Overcast: return new SimVec3(1.5f, 0f, 0.8f);
-                case WeatherType.LightRain: return new SimVec3(2.8f, 0f, -1.6f);
-                case WeatherType.HeavyRain: return new SimVec3(4.5f, 0f, -2.5f);
-                case WeatherType.Snow: return new SimVec3(3.2f, 0f, 1.8f);
-                default: return SimVec3.Zero;
-            }
-        }
 
         private void SpawnPlayers(Color home, Color away)
         {
@@ -1565,34 +1740,16 @@ namespace OpenFifa.Gameplay.SinglePlayer
             var s = Session.Sim.State;
             var pitch = PitchSpec.Standard;
             var ballPos = new Vector3(s.Ball.Position.X, 0f, s.Ball.Position.Z);
-
-            // Compute offside-line Z in each half from the second-last defender / ball.
-            float farArZ = Mathf.Clamp(ballPos.z, 0f, pitch.HalfLength - 1f);
-            float nearArZ = Mathf.Clamp(ballPos.z, -(pitch.HalfLength - 1f), 0f);
-            for (int id = 0; id < MatchSimState.PlayerCount; id++)
-            {
-                float pz = s.Players[id].Position.Z;
-                if (id < MatchSetup.PlayersPerTeam && pz > 0f && pz < farArZ + 12f)
-                    farArZ = Mathf.Max(farArZ, Mathf.Min(pz, pitch.HalfLength - 1f));
-                else if (id >= MatchSetup.PlayersPerTeam && pz < 0f && pz > nearArZ - 12f)
-                    nearArZ = Mathf.Min(nearArZ, Mathf.Max(pz, -(pitch.HalfLength - 1f)));
-            }
-
-            Vector3 refTarget = new Vector3(
-                Mathf.Clamp(ballPos.x - 7.0f, -(pitch.HalfWidth - 4f), pitch.HalfWidth - 4f),
-                0f,
-                Mathf.Clamp(ballPos.z - 6.5f, -(pitch.HalfLength - 5f), pitch.HalfLength - 5f));
-            Vector3 toRef = refTarget - ballPos;
-            if (toRef.sqrMagnitude < 25f)
-                refTarget = ballPos + (toRef.sqrMagnitude > 0.01f ? toRef.normalized : new Vector3(-0.7f, 0f, -0.7f)) * 5.5f;
+            var refCfg = Session.Sim.Config.RefereePositioning;
+            RefereePositioning.ComputeTargets(s, pitch, out var rt, out var farAr, out var nearAr, refCfg);
 
             Vector3[] targets =
             {
-                refTarget,
-                new Vector3(-(pitch.HalfWidth + 1.35f), 0f, farArZ),
-                new Vector3(pitch.HalfWidth + 1.35f, 0f, nearArZ),
+                new Vector3(rt.X, 0f, rt.Z),
+                new Vector3(farAr.X, 0f, farAr.Z),
+                new Vector3(nearAr.X, 0f, nearAr.Z),
             };
-            float[] maxSpeeds = { 5.8f, 6.2f, 6.2f };
+            float[] maxSpeeds = { refCfg.RefereeMaxSpeedMetresPerSecond, refCfg.AssistantMaxSpeedMetresPerSecond, refCfg.AssistantMaxSpeedMetresPerSecond };
 
             for (int i = 0; i < 3; i++)
             {
@@ -1675,11 +1832,48 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 bool offsideCut = Offside != null && Offside.CameraCut != null && Offside.CameraCut.IsCut;
                 if (!PinCameraYaw && !offsideCut) Session.CameraYaw = BroadcastCamera.YawRadians;
                 BroadcastCamera.AttackDirection = BroadcastFraming.AttackDirection(Session.Sim);
+                BroadcastCamera.PassingLanePlayers = Session.Sim.State.Players;
+                BroadcastCamera.PassingLaneOwner = Session.Sim.State.Owner;
+                BroadcastCamera.PassingLaneTeam = Session.Sim.State.PossessionTeam;
                 // Goal presentation (read-only): shot zoom near goal, goal camera in the pause after a goal.
                 BroadcastCamera.ShotLive = Session.Sim.State.ShotLive;
                 // Only a goal (kick-off pending): an indirect free kick or throw-in straight into the net is a goal kick.
                 BroadcastCamera.GoalStoppageSide = Session.Sim.Phase == SimMatchPhase.Stoppage
                     && Session.Sim.State.PendingRestart == RestartType.KickOff ? Session.Sim.State.Ball.InNet : 0;
+                bool isPenaltyRestart = Session.Sim.Phase == SimMatchPhase.AwaitingRestart
+                    && Session.Sim.State.PendingRestart == RestartType.Penalty;
+                BroadcastCamera.PenaltyCameraActive = isPenaltyRestart;
+                if (isPenaltyRestart)
+                {
+                    BroadcastCamera.PenaltySpot = new Vector3(Session.Sim.State.RestartSpot.X, 0f, Session.Sim.State.RestartSpot.Z);
+                    BroadcastCamera.PenaltyAttackSign = Session.Sim.AttackSign(Session.Sim.State.RestartTeam);
+                }
+                bool isThrowInRestart = Session.Sim.Phase == SimMatchPhase.AwaitingRestart
+                    && Session.Sim.State.PendingRestart == RestartType.ThrowIn;
+                BroadcastCamera.ThrowInCameraActive = isThrowInRestart;
+                if (isThrowInRestart)
+                {
+                    BroadcastCamera.ThrowInSpot = new Vector3(Session.Sim.State.RestartSpot.X, 0f, Session.Sim.State.RestartSpot.Z);
+                }
+                int fkSign = Session.Sim.AttackSign(Session.Sim.State.RestartTeam);
+                float fkDistToGoal = Session.Sim.Config.Pitch.HalfLength - Session.Sim.State.RestartSpot.Z * fkSign;
+                bool isAttackFkRestart = Session.Sim.Phase == SimMatchPhase.AwaitingRestart
+                    && Session.Sim.State.PendingRestart == RestartType.DirectFreeKick
+                    && fkDistToGoal <= 34f;
+                BroadcastCamera.FreeKickCameraActive = isAttackFkRestart;
+                if (isAttackFkRestart)
+                {
+                    BroadcastCamera.FreeKickSpot = new Vector3(Session.Sim.State.RestartSpot.X, 0f, Session.Sim.State.RestartSpot.Z);
+                    BroadcastCamera.FreeKickAttackSign = fkSign;
+                }
+                bool isCornerRestart = Session.Sim.Phase == SimMatchPhase.AwaitingRestart
+                    && Session.Sim.State.PendingRestart == RestartType.Corner;
+                BroadcastCamera.CornerCameraActive = isCornerRestart;
+                if (isCornerRestart)
+                {
+                    BroadcastCamera.CornerSpot = new Vector3(Session.Sim.State.RestartSpot.X, 0f, Session.Sim.State.RestartSpot.Z);
+                    BroadcastCamera.CornerAttackSign = fkSign;
+                }
                 // The goal camera holds through a pause (its timer stops; the pause key is not a skip).
                 BroadcastCamera.Paused = Session.Paused;
                 UpdateGoalCameraSkip();
@@ -1772,7 +1966,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     _drivers[id].Halted = !advancing;
                     _drivers[id].FreezePose = freezePose;
                 }
-                SyncVisuals();
+                if (Frozen) SyncVisualTransformsImmediate();
+                else SyncVisuals();
                 UpdateMatchOfficials(advancing ? Time.deltaTime : 0f);
                 UpdateBallScale(Time.unscaledDeltaTime);
                 RotateBall(advancing ? Time.deltaTime : 0f);
@@ -1944,7 +2139,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// The cap was 3x: a 0.33 m ball next to feet whose IK aimed at the 0.11 m sim ball. 1.8x keeps it readable on
         /// the broadcast camera (the camera is 30-50 m away) without dwarfing the boots.
         /// </remarks>
-        public const float MinBallPixels = 8.5f, MaxBallScale = 1.22f;
+        public const float MinBallPixels = 6.0f, MaxBallScale = 1.0f;
         /// <summary>Time constant (s) of the visual ball scale: the camera dollying and zooming no longer makes it pulse.</summary>
         public const float BallScaleSmoothing = 0.6f;
 
@@ -1981,8 +2176,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (_ball == null) return;
             Vector3 p = _ball.position;
             float r = VisualBallRadius;
-            _ball.localScale = Vector3.one * (2f * r);
+            float nativeR = Mathf.Max(0.01f, _ballMeshNativeRadius);
+            _ball.localScale = Vector3.one * (r / nativeR);
             if (p.y < r) _ball.position = new Vector3(p.x, r, p.z);
+            ApplyBallWeatherMaterial();
 
             float h = Mathf.Max(0f, p.y - _ballRadius);
             if (_ballShadow != null && _ballShadowMat != null)
@@ -2154,28 +2351,140 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// accumulator remainder), the same scheme <see cref="PlayerAnimationDriver"/> uses for animated players, so the
         /// ball and the feet line up at contact. Players with a driver are moved by it.
         /// </summary>
+        /// <summary>Immediately synchronizes all 22 player transforms, the ball transform (including two-handed overhead throw-in IK), and set-piece camera poses from current sim state.</summary>
+        public void SyncVisualTransformsImmediate()
+        {
+            if (Session == null) return;
+            Session.SnapInterpolationToCurrent();
+            var s = Session.Sim.State;
+            bool isGoalCeleb = s.Phase == SimMatchPhase.Stoppage && s.PendingRestart == RestartType.KickOff && s.Tick > 60;
+            for (int id = 0; id < MatchSimState.PlayerCount; id++)
+            {
+                if (_players == null || id >= _players.Length || _players[id] == null) continue;
+                _players[id].gameObject.SetActive(!s.Players[id].SentOff);
+                var cur = s.Players[id].Position;
+                float yaw = s.Players[id].Facing * Mathf.Rad2Deg;
+                _players[id].SetPositionAndRotation(new Vector3(cur.X, 0f, cur.Z), Quaternion.Euler(0f, yaw, 0f));
+                if (_drivers != null && id < _drivers.Length && _drivers[id] != null)
+                    _drivers[id].ClearExternalIkGoals();
+            }
+            var b = s.Ball.Position;
+            if (s.Phase == SimMatchPhase.AwaitingRestart && s.PendingRestart == RestartType.ThrowIn
+                && s.RestartTakerId >= 0 && s.RestartTakerId < MatchSimState.PlayerCount)
+            {
+                PositionThrowInBallAndHands(s.RestartTakerId, s.Players[s.RestartTakerId]);
+            }
+            else
+            {
+                _ball.position = new Vector3(b.X, Mathf.Max(_ballRadius, b.Y), b.Z);
+            }
+            if (BroadcastCamera != null)
+            {
+                bool isPenalty = s.Phase == SimMatchPhase.AwaitingRestart && s.PendingRestart == RestartType.Penalty;
+                BroadcastCamera.PenaltyCameraActive = isPenalty;
+                if (isPenalty)
+                {
+                    BroadcastCamera.PenaltySpot = new Vector3(s.RestartSpot.X, 0f, s.RestartSpot.Z);
+                    BroadcastCamera.PenaltyAttackSign = Session.Sim.AttackSign(s.RestartTeam);
+                }
+                bool isThrowIn = s.Phase == SimMatchPhase.AwaitingRestart && s.PendingRestart == RestartType.ThrowIn;
+                BroadcastCamera.ThrowInCameraActive = isThrowIn;
+                if (isThrowIn)
+                    BroadcastCamera.ThrowInSpot = new Vector3(s.RestartSpot.X, 0f, s.RestartSpot.Z);
+                int fkSign = Session.Sim.AttackSign(s.RestartTeam);
+                float fkDistToGoal = Session.Sim.Config.Pitch.HalfLength - s.RestartSpot.Z * fkSign;
+                bool isAttackFk = s.Phase == SimMatchPhase.AwaitingRestart && s.PendingRestart == RestartType.DirectFreeKick && fkDistToGoal <= 34f;
+                BroadcastCamera.FreeKickCameraActive = isAttackFk;
+                if (isAttackFk)
+                {
+                    BroadcastCamera.FreeKickSpot = new Vector3(s.RestartSpot.X, 0f, s.RestartSpot.Z);
+                    BroadcastCamera.FreeKickAttackSign = fkSign;
+                }
+                bool isCorner = s.Phase == SimMatchPhase.AwaitingRestart && s.PendingRestart == RestartType.Corner;
+                BroadcastCamera.CornerCameraActive = isCorner;
+                if (isCorner)
+                {
+                    BroadcastCamera.CornerSpot = new Vector3(s.RestartSpot.X, 0f, s.RestartSpot.Z);
+                    BroadcastCamera.CornerAttackSign = fkSign;
+                }
+                BroadcastCamera.GoalStoppageSide = isGoalCeleb ? s.Ball.InNet : 0;
+            }
+        }
+
+        private void PositionThrowInBallAndHands(int takerId, in SimPlayer taker)
+        {
+            var tp = taker.Position;
+            float yaw = taker.Facing;
+            Vector3 fwd = new Vector3(Mathf.Sin(yaw), 0f, Mathf.Cos(yaw));
+            Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
+            Vector3 holdPos = new Vector3(tp.X, 1.84f, tp.Z) + fwd * 0.16f;
+            _ball.position = holdPos;
+            if (_drivers != null && takerId >= 0 && takerId < _drivers.Length && _drivers[takerId] != null)
+            {
+                _drivers[takerId].SetExternalIkGoal(AvatarIKGoal.LeftHand, holdPos - right * 0.11f - Vector3.up * 0.03f, 1f);
+                _drivers[takerId].SetExternalIkGoal(AvatarIKGoal.RightHand, holdPos + right * 0.11f - Vector3.up * 0.03f, 1f);
+            }
+        }
+
+        /// <summary>Count of active Unity player GameObjects under the match players root (verifies zero ghost duplicates on rematch).</summary>
+        public int ActivePlayerViewCount()
+        {
+            if (_players == null) return 0;
+            int n = 0;
+            for (int i = 0; i < _players.Length; i++)
+                if (_players[i] != null && _players[i].gameObject.activeInHierarchy) n++;
+            return n;
+        }
+
         public void SyncVisuals()
         {
             if (Session == null) return;
             var s = Session.Sim.State;
             float alpha = Mathf.Clamp01(Session.InterpolationAlpha);
+            bool isGoalCeleb = s.Phase == SimMatchPhase.Stoppage && s.PendingRestart == RestartType.KickOff && s.Tick > 60;
+            int scorerId = s.LastTouchPlayer;
             for (int id = 0; id < MatchSimState.PlayerCount; id++)
             {
                 _players[id].gameObject.SetActive(!s.Players[id].SentOff);
                 if (_drivers[id] != null && _drivers[id].Animator != null) continue;
                 var prev = Session.PreviousPositions[id];
                 var cur = s.Players[id].Position;
+                float px = Mathf.Lerp(prev.X, cur.X, alpha);
+                float pz = Mathf.Lerp(prev.Z, cur.Z, alpha);
                 float yaw = Mathf.LerpAngle(Session.PreviousFacing[id] * Mathf.Rad2Deg, s.Players[id].Facing * Mathf.Rad2Deg, alpha);
-                _players[id].SetPositionAndRotation(
-                    new Vector3(Mathf.Lerp(prev.X, cur.X, alpha), 0f, Mathf.Lerp(prev.Z, cur.Z, alpha)),
-                    Quaternion.Euler(0f, yaw, 0f));
+                if (isGoalCeleb && scorerId >= 0 && scorerId < MatchSimState.PlayerCount && id == scorerId)
+                {
+                    float cornerX = cur.X >= 0f ? 26f : -26f;
+                    float cornerZ = cur.Z >= 0f ? 48f : -48f;
+                    Vector3 dir = new Vector3(cornerX - px, 0f, cornerZ - pz);
+                    if (dir.sqrMagnitude > 1f)
+                    {
+                        dir.Normalize();
+                        px += dir.x * 4.5f;
+                        pz += dir.z * 4.5f;
+                        yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+                    }
+                }
+                _players[id].SetPositionAndRotation(new Vector3(px, 0f, pz), Quaternion.Euler(0f, yaw, 0f));
             }
+            for (int id = 0; id < MatchSimState.PlayerCount; id++)
+                if (_drivers != null && id < _drivers.Length && _drivers[id] != null)
+                    _drivers[id].ClearExternalIkGoals();
             var pb = Session.PreviousBall;
             var b = s.Ball.Position;
-            _ball.position = new Vector3(Mathf.Lerp(pb.X, b.X, alpha), Mathf.Max(_ballRadius, Mathf.Lerp(pb.Y, b.Y, alpha)), Mathf.Lerp(pb.Z, b.Z, alpha));
+            if (s.Phase == SimMatchPhase.AwaitingRestart && s.PendingRestart == RestartType.ThrowIn
+                && s.RestartTakerId >= 0 && s.RestartTakerId < MatchSimState.PlayerCount)
+            {
+                PositionThrowInBallAndHands(s.RestartTakerId, s.Players[s.RestartTakerId]);
+            }
+            else
+            {
+                _ball.position = new Vector3(Mathf.Lerp(pb.X, b.X, alpha), Mathf.Max(_ballRadius, Mathf.Lerp(pb.Y, b.Y, alpha)), Mathf.Lerp(pb.Z, b.Z, alpha));
+            }
         }
 
         public Transform PlayerTransform(int id) => _players[id];
+        public PlayerAnimationDriver PlayerDriver(int id) => (_drivers != null && id >= 0 && id < _drivers.Length) ? _drivers[id] : null;
         public Transform BallTransform => _ball;
 
         // ------------------------------------------------------------------ HUD helpers

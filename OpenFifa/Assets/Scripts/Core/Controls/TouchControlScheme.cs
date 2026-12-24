@@ -52,7 +52,7 @@ namespace OpenFifa.Core
         /// </summary>
         public const float DefaultDrivenSprintMinDelaySeconds = 0.05f;
 
-        private readonly List<Finger> _fingers = new List<Finger>();
+        private readonly List<Finger> _fingers = new List<Finger>(8);
         private readonly ChargeMeter _meter = new ChargeMeter();
         private readonly ControlKickBuffer _buffer = new ControlKickBuffer();
         private int _chargeFinger = -1;

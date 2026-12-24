@@ -77,31 +77,37 @@ namespace OpenFifa.Tests.Editor.Integration
                 }
             }
             Assert.AreEqual("Semi-Pro", SinglePlayerDifficulty.For(TeamAIDifficultyLevel.SemiPro).DisplayName);
-            // The bottom three levels each have their own AI keeper (Beginner < Amateur < Semi-Pro).
-            Assert.Less(SinglePlayerDifficulty.For(TeamAIDifficultyLevel.Beginner).OpponentKeeperReflexDelta,
-                SinglePlayerDifficulty.For(TeamAIDifficultyLevel.Amateur).OpponentKeeperReflexDelta);
-            Assert.Less(SinglePlayerDifficulty.For(TeamAIDifficultyLevel.Amateur).OpponentKeeperReflexDelta,
-                SinglePlayerDifficulty.For(TeamAIDifficultyLevel.SemiPro).OpponentKeeperReflexDelta);
+            // Pure tactical scaling on all 7 tiers: zero hidden rating nerfs or buffs anywhere, and human teammates stay competent (>= 0.64).
+            for (int i = 0; i < TeamAIDifficultyLadder.LevelCount; i++)
+            {
+                var p = SinglePlayerDifficulty.For((TeamAIDifficultyLevel)i);
+                Assert.AreEqual(0, p.OpponentOutfieldDelta, p.Level + " outfield delta must be 0");
+                Assert.AreEqual(0, p.OpponentKeeperReflexDelta, p.Level + " keeper delta must be 0");
+                Assert.AreEqual(0, p.OpponentFinishingDelta, p.Level + " finishing delta must be 0");
+                Assert.AreEqual(0, p.HumanKeeperReflexDelta, p.Level + " human keeper delta must be 0");
+                Assert.GreaterOrEqual(p.TeammateTheta, 0.64f, p.Level + " teammate theta must stay >= 0.64");
+            }
         }
 
         [Test]
-        public void Difficulty_EasyLevels_KeepTheUsersKeeper_AndLowerAIFinishingInstead()
+        public void Difficulty_EasyLevels_KeepTheUsersKeeper_AndUsePureTacticalScaling()
         {
-            for (var level = TeamAIDifficultyLevel.Beginner; level <= TeamAIDifficultyLevel.Professional; level++)
+            for (var level = TeamAIDifficultyLevel.Beginner; level <= TeamAIDifficultyLevel.Ultimate; level++)
             {
                 var p = SinglePlayerDifficulty.For(level);
                 Assert.AreEqual(0, p.HumanKeeperReflexDelta, level + ": the user's own keeper is not weakened");
-                Assert.Less(p.OpponentFinishingDelta, 0, level + ": AI finishing is lowered instead");
+                Assert.AreEqual(0, p.OpponentFinishingDelta, level + ": pure tactical scaling, no hidden finishing delta");
+                Assert.AreEqual(0, p.OpponentOutfieldDelta, level + ": pure tactical scaling, no hidden outfield delta");
+                Assert.AreEqual(0, p.OpponentKeeperReflexDelta, level + ": pure tactical scaling, no hidden keeper delta");
             }
-            for (var level = TeamAIDifficultyLevel.WorldClass; level <= TeamAIDifficultyLevel.Ultimate; level++)
-                Assert.AreEqual(0, SinglePlayerDifficulty.For(level).OpponentFinishingDelta, level.ToString());
         }
 
         [Test]
         public void PrepareSetup_FinishingDelta_OnlyShiftsAIOutfieldFinishing()
         {
             var src = MatchSetup.CreateDefault(4);
-            var prof = SinglePlayerDifficulty.For(TeamAIDifficultyLevel.Amateur);
+            var ladder = TeamAIDifficultyLadder.For(TeamAIDifficultyLevel.Amateur);
+            var prof = new SinglePlayerDifficultyProfile(TeamAIDifficultyLevel.Amateur, ladder, -6, 0, 0.9f, 0.85f, true, 22f, -12, -7);
             int d = prof.OpponentOutfieldDelta + prof.OpponentFinishingDelta;
             foreach (var human in new[] { SimTeam.Home, SimTeam.Away })
             {
@@ -131,7 +137,8 @@ namespace OpenFifa.Tests.Editor.Integration
         {
             var src = MatchSetup.CreateDefault(4);
             int before = src.Away[0].GkReflexes;
-            var prof = SinglePlayerDifficulty.For(TeamAIDifficultyLevel.Beginner);
+            var ladder = TeamAIDifficultyLadder.For(TeamAIDifficultyLevel.Beginner);
+            var prof = new SinglePlayerDifficultyProfile(TeamAIDifficultyLevel.Beginner, ladder, -14, 0, 1f, 0.95f, true, 18f, -22, -14);
             var s = SinglePlayerMatchSession.PrepareSetup(src, 4, SimTeam.Home, prof);
             Assert.AreEqual(before, src.Away[0].GkReflexes);
             Assert.AreEqual(before + prof.OpponentKeeperReflexDelta, s.Away[0].GkReflexes);

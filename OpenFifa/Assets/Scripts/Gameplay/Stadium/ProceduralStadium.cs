@@ -49,7 +49,7 @@ namespace OpenFifa.Gameplay
         private uint _seed;
         private float _target, _excitement;
         private Color _homeColor = new Color(0.75f, 0.1f, 0.15f), _awayColor = new Color(0.1f, 0.3f, 0.8f);
-        private string _homeName, _awayName;
+        private string _homeName, _awayName, _homeShort, _awayShort;
         private StadiumTimeOfDay _timeOfDay = StadiumTimeOfDay.Daylight;
 
         private Renderer _conesRenderer;
@@ -93,17 +93,19 @@ namespace OpenFifa.Gameplay
             _awayColor = away;
             StadiumTextures.FillPalette(_palette, home, away);
             StadiumTextures.FillCrowd(_crowdTex, home, away, _seed);
-            StadiumTextures.FillLed(_ledTex, home, away, _homeName, _awayName);
+            StadiumTextures.FillLed(_ledTex, home, away, _homeName, _awayName, _homeShort, _awayShort);
             if (_flagsTex != null) StadiumTextures.FillCrowdFlagsAtlas(_flagsTex, home, away);
         }
 
-        /// <summary>Sets Home and Away club names shown on the perimeter and upper-tier LED ribbons.</summary>
-        public void SetClubNames(string homeName, string awayName)
+        /// <summary>Sets Home and Away club names and canonical 3-letter short codes shown on perimeter LED ribbons.</summary>
+        public void SetClubNames(string homeName, string awayName, string homeShort = null, string awayShort = null)
         {
-            if (_homeName == homeName && _awayName == awayName) return;
+            if (_homeName == homeName && _awayName == awayName && _homeShort == homeShort && _awayShort == awayShort) return;
             _homeName = homeName;
             _awayName = awayName;
-            if (_ledTex != null) StadiumTextures.FillLed(_ledTex, _homeColor, _awayColor, _homeName, _awayName);
+            _homeShort = homeShort;
+            _awayShort = awayShort;
+            if (_ledTex != null) StadiumTextures.FillLed(_ledTex, _homeColor, _awayColor, _homeName, _awayName, _homeShort, _awayShort);
         }
 
         /// <summary>Adjusts stadium floodlights, halos, LED luminance, and volumetric light-cones for <paramref name="timeOfDay"/>.</summary>

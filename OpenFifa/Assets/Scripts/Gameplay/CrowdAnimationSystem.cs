@@ -16,6 +16,8 @@ namespace OpenFifa.Gameplay
         [SerializeField] private Transform _ball;
         [SerializeField] private float _pitchHalfLength = 25f;
         [SerializeField] private float _pitchHalfWidth = 15f;
+        public float PitchHalfLength => _pitchHalfLength;
+        public float PitchHalfWidth => _pitchHalfWidth;
         [SerializeField] private int _sectionCount = 8;
         [SerializeField] private float _idleSwayAmplitude = 0.05f;
         [SerializeField] private float _idleSwayFrequency = 0.8f;

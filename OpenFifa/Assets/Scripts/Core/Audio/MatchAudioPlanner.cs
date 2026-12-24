@@ -70,16 +70,19 @@ namespace OpenFifa.Core
     public sealed class MatchAudioPlanner
     {
         public const float DefaultPitchHalfWidth = 34f;
-        public const double DribbleMinIntervalSeconds = 0.14;
+        public const double DribbleMinIntervalSeconds = 0.22;
         public const double BounceMinIntervalSeconds = 0.08;
         public const double CrowdReactionCooldownSeconds = 2.0;
         public const double ChantIntervalSeconds = 24.0;
         public const float PowerShotSpeedThreshold = 25f;
+        /// <summary>Post-goal broadcast crowd roar hold (unducked peak) and decay envelope durations (s).</summary>
+        public const double GoalRoarHoldSeconds = 6.5;
+        public const double GoalRoarDecaySeconds = 8.5;
 
         private static readonly string[] PassKeys = { "SFX/kick_pass_01", "SFX/kick_pass_02", "SFX/kick_pass_03" };
         private static readonly string[] ShotKeys = { "SFX/kick_shot_01", "SFX/kick_shot_02", "SFX/kick_shot_03" };
         private static readonly string[] PowerKeys = { "SFX/kick_power_01", "SFX/kick_power_02" };
-        private static readonly string[] SoftKeys = { "SFX/kick_soft_01", "SFX/kick_soft_02" };
+        private static readonly string[] SoftKeys = { "SFX/kick_soft_01", "SFX/kick_soft_02", "SFX/kick_soft_03", "SFX/kick_soft_04" };
         private static readonly string[] HeaderKeys = { "SFX/kick_header_01", "SFX/kick_header_02" };
         private static readonly string[] PostKeys = { "SFX/post_clang_01", "SFX/post_clang_02" };
         private static readonly string[] NetKeys = { "SFX/net_swish_01", "SFX/net_swish_02" };
@@ -149,6 +152,8 @@ namespace OpenFifa.Core
         private double _lastApplauseTime = -10.0;
         private double _lastCrowdReactionTime = -10.0;
         private double _lastShotTime = -10.0;
+        private double _goalRoarStartTime = -100.0;
+        private bool _tackleSfxEmittedThisPlan;
         private bool _shotOutcomePending;
         private bool _hasPrevBall;
         private bool _prevGrounded;
@@ -178,7 +183,29 @@ namespace OpenFifa.Core
             bool emitBedUpdate = true)
         {
             _out.Clear();
-            var mix = ComputeMix(weather, excitement, commentaryDuckAmount);
+            _tackleSfxEmittedThisPlan = false;
+            if (events != null)
+            {
+                for (int i = 0; i < events.Count; i++)
+                {
+                    if (events[i].Type == MatchEventType.Goal)
+                    {
+                        _goalRoarStartTime = now;
+                        break;
+                    }
+                }
+            }
+            float effExc = excitement;
+            float effDuck = commentaryDuckAmount;
+            // Final-third attacking build-up organically raises stadium crowd anticipation (0..0.45 tension).
+            float absBallZ = ball.Position.Z >= 0f ? ball.Position.Z : -ball.Position.Z;
+            if (absBallZ > 26f)
+            {
+                float buildup = Clamp01((absBallZ - 26f) / 24f) * 0.45f;
+                if (effExc < buildup) effExc = buildup;
+            }
+            ApplyGoalRoarEnvelope(now, ref effExc, ref effDuck);
+            var mix = ComputeMix(weather, effExc, effDuck);
             CurrentMix = mix;
 
             if (events != null)
@@ -188,7 +215,7 @@ namespace OpenFifa.Core
             }
 
             ProcessBallKinematics(ball, weather, pitchWetness, mix, now);
-            MaybeTriggerChant(excitement, mix, now);
+            MaybeTriggerChant(effExc, mix, now);
 
             if (emitBedUpdate)
             {
@@ -246,12 +273,41 @@ namespace OpenFifa.Core
             };
         }
 
+        /// <summary>When true, stereo pan maps camera-relative horizontal screen offset clamped to [-0.55,+0.55].</summary>
+        public bool UseBroadcastScreenPan;
+        public float CameraFocusZ;
+        public float VisibleHalfWidth = 26f;
+        /// <summary>When true, ComputeBroadcastPan uses full 3D camera projection (handles BroadcastTele, PenaltyCam, ThrowInCam, FreeKickCam, GoalCam).</summary>
+        public bool UseCamera3DPan;
+        public SimVec3 CameraPos;
+        public SimVec3 CameraRight = new SimVec3(0f, 0f, 1f);
+        public SimVec3 CameraForward = new SimVec3(-1f, 0f, 0f);
+        public float CameraTanHalfHFov = 0.35f;
+
         /// <summary>Computes stereo pan (-1..+1) from pitch world X coordinate (X / 34f clamped).</summary>
         public float ComputeStereoPan(float worldX) => Clamp(worldX / _pitchHalfWidth, -1f, 1f);
 
+        /// <summary>Computes camera-relative broadcast stereo pan from world position (screen-centre = 0.0, clamped [-0.55,+0.55]).</summary>
+        public float ComputeBroadcastPan(SimVec3 pos)
+        {
+            if (!UseBroadcastScreenPan) return ComputeStereoPan(pos.X);
+            if (UseCamera3DPan && CameraTanHalfHFov > 1e-3f)
+            {
+                SimVec3 rel = pos - CameraPos;
+                float depth = SimVec3.Dot(rel, CameraForward);
+                if (depth > 0.5f)
+                {
+                    float lateral = SimVec3.Dot(rel, CameraRight);
+                    float ndcX = lateral / (depth * CameraTanHalfHFov);
+                    return Clamp(ndcX * 0.85f, -0.55f, 0.55f);
+                }
+            }
+            return Clamp((pos.Z - CameraFocusZ) / (VisibleHalfWidth > 1f ? VisibleHalfWidth : 26f), -0.55f, 0.55f);
+        }
+
         private void ProcessEvent(in MatchEvent e, in MatchAudioMixState mix, double now)
         {
-            float pan = ComputeStereoPan(e.Position.X);
+            float pan = ComputeBroadcastPan(e.Position);
             switch (e.Type)
             {
                 case MatchEventType.KickOff:
@@ -260,12 +316,19 @@ namespace OpenFifa.Core
                     break;
 
                 case MatchEventType.RestartTaken:
-                    if (e.Detail == (int)RestartType.KickOff ||
-                        e.Detail == (int)RestartType.DirectFreeKick ||
-                        e.Detail == (int)RestartType.IndirectFreeKick ||
-                        e.Detail == (int)RestartType.Penalty)
+                    if (e.Detail == (int)RestartType.KickOff)
                     {
-                        EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, "SFX/whistle_kickoff", 0.78f,
+                        EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, "SFX/whistle_kickoff", 0.80f,
+                            JitterPitch(0.98f, 1.02f), pan * 0.5f, mix, now);
+                    }
+                    else if (e.Detail == (int)RestartType.DirectFreeKick || e.Detail == (int)RestartType.IndirectFreeKick)
+                    {
+                        EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, "SFX/whistle_freekick", 0.78f,
+                            JitterPitch(0.98f, 1.02f), pan * 0.5f, mix, now);
+                    }
+                    else if (e.Detail == (int)RestartType.Penalty)
+                    {
+                        EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, "SFX/whistle_restart", 0.82f,
                             JitterPitch(0.98f, 1.02f), pan * 0.5f, mix, now);
                     }
                     break;
@@ -294,12 +357,12 @@ namespace OpenFifa.Core
                     else if (e.Speed >= PowerShotSpeedThreshold || e.Action == IntentAction.DrivenShot || e.Style == KickStyle.Knuckle)
                     {
                         key = _powerCycle.Next(ref _rng);
-                        vol = 0.96f;
+                        vol = e.Speed > 0f ? Clamp(0.42f + e.Speed / 64f, 0.44f, 1.00f) : 0.92f;
                     }
                     else
                     {
                         key = _shotCycle.Next(ref _rng);
-                        vol = e.Speed > 0f ? Clamp(0.70f + e.Speed / 45f, 0.70f, 0.94f) : 0.85f;
+                        vol = e.Speed > 0f ? Clamp(0.42f + e.Speed / 64f, 0.44f, 1.00f) : 0.85f;
                     }
                     EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, key, vol, JitterPitch(0.94f, 1.05f), pan, mix, now);
                     break;
@@ -315,7 +378,7 @@ namespace OpenFifa.Core
                             ? Clamp(0.35f + e.Speed / 30f, 0.32f, 0.62f)
                             : Clamp(0.28f + e.Speed / 35f, 0.28f, 0.50f);
                         EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, _softCycle.Next(ref _rng),
-                            vol, JitterPitch(0.92f, 1.08f), pan, mix, now);
+                            vol * JitterPitch(0.90f, 1.10f), JitterPitch(0.88f, 1.14f), pan, mix, now);
                     }
                     break;
 
@@ -351,33 +414,80 @@ namespace OpenFifa.Core
                 case MatchEventType.Goal:
                 {
                     _shotOutcomePending = false;
+                    _goalRoarStartTime = now;
                     EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, _netCycle.Next(ref _rng),
-                        0.90f, JitterPitch(0.96f, 1.04f), pan, mix, now);
-                    float roarVol = Clamp(0.96f * (1f - 0.25f * mix.CommentaryDuckAmount), 0.60f, 1.0f);
+                        0.92f, JitterPitch(0.96f, 1.04f), pan, mix, now);
+                    // Broadcast rule: NEVER duck the stadium goal roar under commentary!
                     EmitOneShot(AudioCueKind.CrowdReaction, AudioCategory.Crowd, _roarCycle.Next(ref _rng),
-                        roarVol, JitterPitch(0.98f, 1.02f), 0f, mix, now);
+                        0.98f, JitterPitch(0.98f, 1.02f), 0f, mix, now);
                     _lastCrowdReactionTime = now;
                     EmitOneShot(AudioCueKind.UiStinger, AudioCategory.UI, "UI/stinger_goal", 0.85f, 1.0f, 0f, mix, now);
                     break;
                 }
 
                 case MatchEventType.Tackle:
-                    if (e.Action == IntentAction.SlideTackle)
+                    if (!_tackleSfxEmittedThisPlan)
                     {
-                        EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, _slideTackleCycle.Next(ref _rng),
-                            0.78f, JitterPitch(0.94f, 1.06f), pan, mix, now);
+                        _tackleSfxEmittedThisPlan = true;
+                        if (e.Action == IntentAction.SlideTackle)
+                        {
+                            EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, _slideTackleCycle.Next(ref _rng),
+                                0.78f, JitterPitch(0.94f, 1.06f), pan, mix, now);
+                        }
+                        else if (e.Detail == 1)
+                        {
+                            EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, _standTackleCycle.Next(ref _rng),
+                                0.72f, JitterPitch(0.94f, 1.06f), pan, mix, now);
+                        }
+                        else
+                        {
+                            // Missed standing tackle: subtle lunge / turf scrape so every challenge has physical audio feedback.
+                            EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, _softCycle.Next(ref _rng),
+                                0.36f, JitterPitch(0.86f, 0.96f), pan, mix, now);
+                        }
                     }
-                    else if (e.Detail == 1)
+                    break;
+
+                case MatchEventType.BodyContact:
+                    if (e.Detail >= 1 && !_tackleSfxEmittedThisPlan)
                     {
+                        _tackleSfxEmittedThisPlan = true;
+                        float thudVol = Clamp(0.42f + e.Speed * 0.04f, 0.42f, 0.72f);
                         EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, _standTackleCycle.Next(ref _rng),
-                            0.72f, JitterPitch(0.94f, 1.06f), pan, mix, now);
+                            thudVol, JitterPitch(0.82f, 0.94f), pan, mix, now);
+                    }
+                    break;
+
+                case MatchEventType.TimedFinish:
+                    if (e.Detail == (int)TimedFinishGrade.Green)
+                    {
+                        EmitOneShot(AudioCueKind.UiStinger, AudioCategory.UI, "UI/timed_green",
+                            0.62f, 1.08f, pan * 0.3f, mix, now);
+                    }
+                    else if (e.Detail == (int)TimedFinishGrade.Red)
+                    {
+                        EmitOneShot(AudioCueKind.UiStinger, AudioCategory.UI, "UI/timed_red",
+                            0.55f, 0.84f, pan * 0.3f, mix, now);
                     }
                     break;
 
                 case MatchEventType.Foul:
-                    EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, "SFX/whistle_foul",
-                        0.85f, JitterPitch(0.98f, 1.02f), pan * 0.5f, mix, now);
-                    EmitBoo(0.72f, mix, now);
+                    // When Value > 0.5f, Law 12 advantage is played on: crowd reacts with a boo/groan, no whistle!
+                    if (e.Value <= 0.5f)
+                        EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, "SFX/whistle_foul",
+                            0.85f, JitterPitch(0.98f, 1.02f), pan * 0.5f, mix, now);
+                    EmitBoo(e.Value > 0.5f ? 0.56f : 0.72f, mix, now);
+                    break;
+
+                case MatchEventType.Advantage:
+                    // MatchSim.Rules contract: Detail 0 = Advantage Started (play-on, NO whistle!),
+                    // Detail 1 = Advantage Realized (attack capitalizes -> crowd swells),
+                    // Detail 2 = Advantage Recalled (play brought back -> referee blows foul whistle!).
+                    if (e.Detail == 1)
+                        EmitApplause(0.52f, mix, now);
+                    else if (e.Detail == 2)
+                        EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, "SFX/whistle_foul",
+                            0.85f, JitterPitch(0.98f, 1.02f), pan * 0.5f, mix, now);
                     break;
 
                 case MatchEventType.YellowCard:
@@ -440,7 +550,7 @@ namespace OpenFifa.Core
                     string key = wet ? _bounceWetCycle.Next(ref _rng) : _bounceGrassCycle.Next(ref _rng);
                     float vol = Clamp(0.28f + impactSpeed / 14f, 0.28f, 0.90f);
                     EmitOneShot(AudioCueKind.OneShotSfx, AudioCategory.SFX, key, vol,
-                        JitterPitch(0.93f, 1.07f), ComputeStereoPan(ball.Position.X), mix, now);
+                        JitterPitch(0.93f, 1.07f), UseBroadcastScreenPan ? ComputeBroadcastPan(ball.Position) : ComputeStereoPan(ball.Position.X) * 0.55f, mix, now);
                 }
             }
 
@@ -509,13 +619,32 @@ namespace OpenFifa.Core
             });
         }
 
+        private void ApplyGoalRoarEnvelope(double now, ref float excitement, ref float duck)
+        {
+            double sinceGoal = now - _goalRoarStartTime;
+            if (sinceGoal < 0.0 || sinceGoal >= GoalRoarHoldSeconds + GoalRoarDecaySeconds) return;
+            if (sinceGoal < GoalRoarHoldSeconds)
+            {
+                // Full stadium roar hold: keep crowd excitement high and exempt from commentary ducking.
+                if (excitement < 0.94f) excitement = 0.94f;
+                duck = 0f;
+            }
+            else
+            {
+                float u = (float)((sinceGoal - GoalRoarHoldSeconds) / GoalRoarDecaySeconds);
+                float envExc = 0.94f * (1f - u) + 0.25f * u;
+                if (excitement < envExc) excitement = envExc;
+                duck *= u;
+            }
+        }
+
         private static MatchAudioMixState ComputeMix(WeatherType weather, float excitement, float commentaryDuckAmount)
         {
             float exc = Clamp01(excitement);
             float duck = Clamp01(commentaryDuckAmount);
             float tense = SmoothStep(0.20f, 0.90f, exc);
             float calm = Clamp01(1.0f - tense * 0.78f);
-            float crowdDuck = Clamp01((0.55f + 0.45f * exc) * (1.0f - 0.50f * duck));
+            float crowdDuck = Clamp01((0.60f + 0.40f * exc) * (1.0f - 0.36f * duck));
 
             float rainBase = weather == WeatherType.HeavyRain ? 0.90f : (weather == WeatherType.LightRain ? 0.45f : 0f);
             float windBase;

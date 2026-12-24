@@ -13,8 +13,8 @@ namespace OpenFifa.Core
         /// <summary>Latest commands, indexed like world.Players.</summary>
         public readonly AIPlayerCommand[] Commands = new AIPlayerCommand[TeamAIWorld.MaxPlayers];
         public float DecisionInterval = DefaultDecisionInterval;
-        /// <summary>Grid rows refreshed per decision tick (21 rows / 7 = full refresh every 0.3 s).</summary>
-        public int RowsPerSlice = 7;
+        /// <summary>Grid rows refreshed per decision tick (21 rows / 2 = full refresh every ~1.0 s; on-ball passes evaluate exact control).</summary>
+        public int RowsPerSlice = 2;
         /// <summary>Team in possession (sticky through passes and loose balls), -1 before the first touch.</summary>
         public int PossessionTeam { get; private set; } = -1;
         public int DecisionTicks { get; private set; }
@@ -46,9 +46,14 @@ namespace OpenFifa.Core
         {
             var opp = profile.OpponentDifficulty;
             var mate = profile.TeammateDifficulty;
-            return humanTeam == 0
+            var dir = humanTeam == 0
                 ? new TeamAIDirector(pitch, home, away, mate, opp, seed)
                 : new TeamAIDirector(pitch, home, away, opp, mate, seed);
+            // Higher tactical tiers scan the pitch more frequently (zero stat buffs — pure decision cadence).
+            if (opp.Theta >= 0.95f) dir.DecisionInterval = 0.033f;
+            else if (opp.Theta >= 0.86f) dir.DecisionInterval = 0.050f;
+            else if (opp.Theta >= 0.80f) dir.DecisionInterval = 0.067f;
+            return dir;
         }
 
         /// <summary>Advance by dt. Returns true when a decision tick ran and Commands were refreshed.</summary>

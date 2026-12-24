@@ -37,9 +37,32 @@ namespace OpenFifa.Core
 
                 if (p.ActionState == SimPlayerActionState.Skill)
                 {
-                    StepSkill(i, dt);
-                    if (p.ActionState == SimPlayerActionState.Skill) continue;
-                    // Abandoned (ball lost): fall through to normal movement this tick.
+                    if (intent.SuperCancel)
+                    {
+                        p.ActionState = SimPlayerActionState.Free;
+                        p.Skill = SkillMoveKind.None;
+                        p.NextSkillTick = _s.Tick + _cfg.SecondsToTicks(_cfg.Actions.SkillCooldown * 0.5f);
+                    }
+                    else
+                    {
+                        StepSkill(i, dt);
+                        if (p.ActionState == SimPlayerActionState.Skill) continue;
+                        // Abandoned (ball lost): fall through to normal movement this tick.
+                    }
+                }
+
+                // Clean animation-cancel window: allow cancelling late KickRecovery tail into movement/new action
+                if (p.ActionState == SimPlayerActionState.Recovery && p.StateEndTick > _s.Tick)
+                {
+                    int recTicks = SimMath.Clamp(_cfg.SecondsToTicks(_cfg.Actions.KickRecovery), 1, 60);
+                    int remaining = p.StateEndTick - _s.Tick;
+                    bool inCancelTail = remaining <= (int)(recTicks * (1f - _cfg.Actions.KickRecoveryCancelFraction) + 0.5f);
+                    if (inCancelTail && (intent.SuperCancel || intent.Action != IntentAction.None || intent.Move.Flat.SqrMagnitude > 0.25f))
+                    {
+                        p.ActionState = SimPlayerActionState.Free;
+                        p.TimedFinishGrade = TimedFinishGrade.None;
+                        p.TimedFinishProgress = 0f;
+                    }
                 }
 
                 if (intent.SuperCancel && p.ActionState == SimPlayerActionState.WindUp)
@@ -125,7 +148,23 @@ namespace OpenFifa.Core
                     if (p.ActionState == SimPlayerActionState.WindUp || p.ActionState == SimPlayerActionState.Recovery)
                         cap = SimMath.Min(cap, SimMath.Max(1.5f, p.Speed * 0.97f));
 
-                    PlayerKinematics.Step(ref p, a, kc, intent.Move, sprint, cap, face, dt, resp);
+                    // Pure kinematic/metabolic stamina scaling driven by the live measured in-play tick share
+                    // so 360 s and 2700 s halves converge identically without hardcoded BiP or slot-index hacks.
+                    float measuredBiP = _s.TotalMatchTicks >= 600
+                        ? (_s.InPlayMatchTicks / (float)_s.TotalMatchTicks)
+                        : _cfg.ReferenceActivePlayShare;
+                    float inPlayScale = MatchClock.EffectiveInPlayStaminaScale(_cfg.HalfDurationSeconds, measuredBiP, _cfg.ReferenceActivePlayShare, _cfg.Kinematics);
+                    float stopScale = MatchClock.EffectiveStoppageStaminaScale(_cfg.HalfDurationSeconds, measuredBiP, _cfg.ReferenceActivePlayShare, _cfg.Kinematics);
+                    float stamScale = _s.Phase == SimMatchPhase.InPlay ? inPlayScale : stopScale;
+                    float paceScale = 1.0f;
+                    if (_cfg.IsBroadcastTempo && _cfg.HalfDurationSeconds < 2700f && !a.IsGoalkeeper)
+                    {
+                        float ch = SimMath.Clamp(_cfg.HalfDurationSeconds, 360f, 2700f);
+                        float invS = SimMath.Clamp01(((1f / 360f) - (1f / ch)) / ((1f / 360f) - (1f / 2700f)));
+                        float linS = SimMath.Clamp01((ch - 360f) / (2700f - 360f));
+                        paceScale = SimMath.Lerp(kc.ShortHalfBroadcastPaceScale, 1.00f, 0.22f * invS + 0.78f * linS);
+                    }
+                    PlayerKinematics.Step(ref p, a, kc, intent.Move, sprint, cap, face, dt, resp, stamScale, paceScale);
                     ClampToArea(ref p);
                 }
 
@@ -135,8 +174,9 @@ namespace OpenFifa.Core
 
         private void ClampToArea(ref SimPlayer p)
         {
-            float mx = _cfg.Pitch.HalfWidth + 4f;
-            float mz = _cfg.Pitch.HalfLength + 4f;
+            float margin = _s.Phase == SimMatchPhase.InPlay ? _cfg.InPlayRunOffMargin : _cfg.StoppageRunOffMargin;
+            float mx = _cfg.Pitch.HalfWidth + margin;
+            float mz = _cfg.Pitch.HalfLength + margin;
             p.Position = new SimVec3(SimMath.Clamp(p.Position.X, -mx, mx), 0f, SimMath.Clamp(p.Position.Z, -mz, mz));
         }
 
@@ -315,6 +355,13 @@ namespace OpenFifa.Core
                     Emit(MatchEventType.Whiff, id, -1, p.Team, p.Position, action: act);
                     return;
                 }
+
+                // Deterministic aerial duel resolution when an opponent contests the high ball within reach.
+                if (header && !ResolveAerialContest(id))
+                {
+                    Emit(MatchEventType.Whiff, id, -1, p.Team, p.Position, action: act);
+                    return;
+                }
             }
 
             RestartType restart = taker ? _s.PendingRestart : RestartType.None;
@@ -338,15 +385,27 @@ namespace OpenFifa.Core
                 Pressure = taker ? 0f : PressureOn(id),
                 IsHeader = header,
                 IsThrowIn = throwIn,
+                IsPenalty = restart == RestartType.Penalty,
             };
 
             int receiver = -1;
             if (PlayerIntent.IsPassAction(act))
             {
-                receiver = ChoosePassTarget(id, aim, p.PendingTarget);
+                receiver = ChoosePassTarget(id, aim, p.PendingTarget, req.Power);
                 if (receiver >= 0)
                 {
-                    req.TargetPoint = PassLeadPoint(id, receiver, act, style, req.Power, throwIn);
+                    SimVec3 tp = PassLeadPoint(id, receiver, act, style, req.Power, throwIn);
+                    int ownGoalSign = -sign;
+                    float maxOwnZ = _cfg.Pitch.HalfLength - (AttributesOf(receiver).IsGoalkeeper ? 4.8f : 3.8f);
+                    if (tp.Z * ownGoalSign > maxOwnZ)
+                        tp = new SimVec3(tp.X, tp.Y, ownGoalSign * maxOwnZ);
+                    if (AttributesOf(receiver).IsGoalkeeper)
+                    {
+                        // Play backpasses slightly in front of the keeper's feet so they stay comfortably in play.
+                        tp = new SimVec3(tp.X, tp.Y, tp.Z - ownGoalSign * 1.2f);
+                        if (tp.Z * ownGoalSign > maxOwnZ) tp = new SimVec3(tp.X, tp.Y, ownGoalSign * maxOwnZ);
+                    }
+                    req.TargetPoint = tp;
                     req.HasTarget = true;
                 }
             }
@@ -360,6 +419,16 @@ namespace OpenFifa.Core
                     req.TargetPoint = new SimVec3(_s.Ball.Position.X + aim.X * t, 0f, goalZ);
                     req.HasTarget = true;
                 }
+                // Direct free kicks from 17-33 m automatically engage the over-the-wall DippingFreeKick solver in gameplay.
+                if (restart == RestartType.DirectFreeKick && style == KickStyle.Default && req.HasTarget)
+                {
+                    float dGoal = SimMath.FlatDistance(req.TargetPoint, _s.Ball.Position);
+                    if (dGoal >= ac.DippingFreeKickMinDist && dGoal <= ac.DippingFreeKickMaxDist)
+                    {
+                        style = KickStyle.DippingFreeKick;
+                        req.Style = style;
+                    }
+                }
             }
 
             TimedFinishGrade grade = PlayerIntent.IsShotAction(act) && !throwIn ? p.TimedFinishGrade : TimedFinishGrade.None;
@@ -370,34 +439,58 @@ namespace OpenFifa.Core
             {
                 SimVec3 transferred = outVel + _s.Ball.Velocity.Flat * ac.VolleyBallVelocityTransfer;
                 if (SimVec3.Dot(transferred.Flat, outVel.Flat) > 0f) outVel = transferred;
-                if (_s.Ball.Velocity.Y > 0.3f && h < 0.65f)
+                if (_s.Ball.Velocity.Y > ac.HalfVolleyMinRisingVy && h < ac.HalfVolleyMaxHeight)
                 {
                     SimVec3 flatDir = outVel.Flat.Normalized;
                     if (flatDir.SqrMagnitude > 0.5f)
-                        k.Spin += SimVec3.Cross(SimVec3.Up, flatDir) * 8f;
+                        k.Spin += SimVec3.Cross(SimVec3.Up, flatDir) * ac.HalfVolleyTopSpinBonus;
                 }
             }
 
             if (grade != TimedFinishGrade.None)
             {
-                outVel *= TimedFinishing.PaceScale(grade);
+                float pace = TimedFinishing.PaceScale(grade);
+                // Config-driven vertical discipline: Green/Yellow keep upper-corner elevation cleanly under the crossbar
+                // with topspin dip; Red mistimed strikes lose pace uniformly.
+                float yScale = grade == TimedFinishGrade.Green ? ac.TimedGreenYScale
+                    : (grade == TimedFinishGrade.Yellow ? ac.TimedYellowYScale : pace);
+                outVel = new SimVec3(outVel.X * pace, outVel.Y * yScale, outVel.Z * pace);
                 k.Spin *= TimedFinishing.SpinScale(grade);
             }
-            outVel = SimVec3.ClampMagnitude(outVel, _cfg.Ball.MaxSpeed);
+            float outSpeed = outVel.Magnitude;
+            if (header)
+            {
+                outVel = SimVec3.ClampMagnitude(outVel, SimMath.Min(_cfg.Ball.MaxSpeed, ac.HeaderMaxSpeed));
+            }
+            else if (PlayerIntent.IsShotAction(act) && !throwIn)
+            {
+                float capped = KickSolver.SoftCapSpeed(outSpeed, ac.ShotSoftCapStart, SimMath.Min(_cfg.Ball.MaxSpeed, ac.ShotSpeedHardCap));
+                if (outSpeed > 1e-4f && capped < outSpeed) outVel *= (capped / outSpeed);
+            }
+            else
+            {
+                outVel = SimVec3.ClampMagnitude(outVel, _cfg.Ball.MaxSpeed);
+            }
             k.Spin = SimVec3.ClampMagnitude(k.Spin, _cfg.Ball.MaxSpin);
 
             SimVec3 bp = _s.Ball.Position;
-            if (throwIn) bp = new SimVec3(bp.X, 1.9f, bp.Z);
-            else if (holding) bp = new SimVec3(bp.X, 1.0f, bp.Z);
+            if (throwIn) bp = new SimVec3(bp.X, ac.ThrowInReleaseHeight, bp.Z);
+            else if (holding) bp = new SimVec3(bp.X, ac.GkReleaseHeight, bp.Z);
             _s.Ball.Position = bp;
             _s.Ball.Velocity = outVel;
             _s.Ball.Spin = k.Spin;
             _s.Ball.InNet = 0;
             _s.Ball.ClearKnuckle();
-            if (k.Knuckle)
+            float launchSpeed = outVel.Magnitude;
+            float maxKnuckleSpinRad = SimMath.TwoPi * _cfg.Ball.KnuckleMaxSpinRevPerSec;
+            // Emergent knuckleball physics: any high-speed, near-zero-spin airborne foot strike (< KnuckleMaxSpinRevPerSec,
+            // >= EmergentKnuckleMinSpeed) enters the vortex-shedding regime automatically, in addition to KickStyle.Knuckle.
+            bool emergentKnuckle = !header && !throwIn && outVel.Y > ac.EmergentKnuckleMinVy
+                && launchSpeed >= ac.EmergentKnuckleMinSpeed && k.Spin.Magnitude < maxKnuckleSpinRad;
+            if (k.Knuckle || emergentKnuckle)
             {
-                // Per-strike phase: each knuckle shot wobbles its own way, identically in replays and predictions.
-                _s.Ball.KnuckleSeed = 0.05f + 0.95f * _s.Rng.NextFloat();
+                // Per-strike phase in [0, 1): each knuckle shot wobbles symmetrically left/right & up/down.
+                _s.Ball.KnuckleSeed = _s.Rng.NextFloat();
                 _s.Ball.KnuckleOrigin = bp;
             }
             _s.Ball.Grounded = bp.Y <= r + 1e-3f && outVel.Y <= 0.01f;
@@ -407,6 +500,8 @@ namespace OpenFifa.Core
             _s.LastTouchPlayer = id;
             _s.LastTouchTeam = p.Team;
             _s.KickSerial++;
+            _s.LastKickTick = _s.Tick;
+            _s.LastKickPosition = bp;
             p.ControlBlockedUntilTick = _s.Tick + _cfg.SecondsToTicks(ac.KickerControlCooldown);
             if (holding) ProtectKeeperRelease(p.Team, bp);
 
@@ -428,18 +523,27 @@ namespace OpenFifa.Core
             float speed = outVel.Magnitude;
             if (PlayerIntent.IsShotAction(act) && !throwIn)
             {
-                float xg = ShotQuality.Estimate(bp, sign, _cfg.Pitch, req.Pressure, header);
+                int defGk = KeeperId(Opponent(p.Team));
+                float gkAdvance = defGk >= 0 && !_s.Players[defGk].SentOff
+                    ? SimMath.Max(0f, _cfg.Pitch.HalfLength - SimMath.Abs(_s.Players[defGk].Position.Z))
+                    : 0f;
+                float xg = ShotQuality.Estimate(bp, sign, _cfg.Pitch, req.Pressure, header, gkAdvance, isPenalty: restart == RestartType.Penalty);
                 _s.ShotLive = true;
                 _s.Shooter = id;
+                _s.ShotOrigin = bp;
+                _s.ShotTimedFinish = grade;
+                _s.ShotStyle = style;
                 _s.PassLive = false;
                 if (p.Team == SimTeam.Home) _s.HomeShots++; else _s.AwayShots++;
-                Emit(MatchEventType.Shot, id, -1, p.Team, bp, speed, xg, header ? 1 : 0, act, style);
+                Emit(MatchEventType.Shot, id, -1, p.Team, bp, speed, xg, grade != TimedFinishGrade.None ? (int)grade : (header ? 1 : 0), act, style);
                 if (grade != TimedFinishGrade.None)
                     Emit(MatchEventType.TimedFinish, id, -1, p.Team, bp, speed, xg, (int)grade, act, style);
             }
             else
             {
                 _s.ShotLive = false;
+                _s.ShotTimedFinish = TimedFinishGrade.None;
+                _s.ShotStyle = KickStyle.Default;
                 _s.PassLive = true;
                 _s.PassFrom = id;
                 _s.PassTarget = receiver;
@@ -448,27 +552,48 @@ namespace OpenFifa.Core
             }
         }
 
-        /// <summary>Explicit valid teammate target, else the best teammate inside the assist cone, else -1.</summary>
-        private int ChoosePassTarget(int id, SimVec3 aim, int requested)
+        /// <summary>Explicit valid teammate target, else the best teammate inside the assist cone weighted by pass power, else -1.</summary>
+        private int ChoosePassTarget(int id, SimVec3 aim, int requested, float power = -1f)
         {
             SimTeam team = TeamOf(id);
             if (requested >= 0 && requested < MatchSimState.PlayerCount && requested != id
                 && TeamOf(requested) == team && !_s.Players[requested].SentOff)
                 return requested;
 
-            float cosCone = (float)System.Math.Cos(_cfg.Actions.PassAssistConeDeg * SimMath.Deg2Rad);
+            float cosCone = SimMath.CosDeterministic(_cfg.Actions.PassAssistConeDeg * SimMath.Deg2Rad);
+            bool usePower = power >= 0f;
+            float desiredDist = usePower ? KickSolver.GroundPassRangeForPower(power, _cfg.Actions, _cfg.Ball) : 0f;
             int best = -1;
             float bestScore = float.MinValue;
             int first = FirstId(team);
+            int oppFirst = FirstId(Opponent(team));
+            SimVec3 fromPos = _s.Players[id].Position;
             for (int j = first; j < first + MatchSetup.PlayersPerTeam; j++)
             {
                 if (j == id || _s.Players[j].SentOff) continue;
-                SimVec3 to = (_s.Players[j].Position - _s.Players[id].Position).Flat;
+                SimVec3 projected = _s.Players[j].Position + _s.Players[j].Velocity.Flat * 0.30f;
+                SimVec3 to = (projected - fromPos).Flat;
                 float d = to.Magnitude;
                 if (d < 2f || d > 60f) continue;
-                float c = SimVec3.Dot(to / d, aim);
+                SimVec3 dir = to / d;
+                float c = SimVec3.Dot(dir, aim);
                 if (c < cosCone) continue;
-                float score = c * 2f - d / 40f;
+                float distPenalty = usePower ? SimMath.Abs(d - desiredDist) / 40f : d / 40f;
+                float occPenalty = 0f;
+                for (int o = oppFirst; o < oppFirst + MatchSetup.PlayersPerTeam; o++)
+                {
+                    if (_s.Players[o].SentOff) continue;
+                    SimVec3 op = (_s.Players[o].Position - fromPos).Flat;
+                    float along = SimVec3.Dot(op, dir);
+                    if (along <= 0.8f || along >= d - 0.8f) continue;
+                    float perp = (op - dir * along).Magnitude;
+                    if (perp < 1.35f)
+                    {
+                        float p = (1f - perp / 1.35f) * 1.15f;
+                        if (p > occPenalty) occPenalty = p;
+                    }
+                }
+                float score = c * 2f - distPenalty - occPenalty;
                 if (score > bestScore) { bestScore = score; best = j; }
             }
 
@@ -486,11 +611,67 @@ namespace OpenFifa.Core
         {
             SimPlayer r = _s.Players[receiver];
             SimVec3 vel = r.Velocity.Flat;
+            // Account for receiver's current movement intent so an accelerating runner is led smoothly onto stride.
+            SimVec3 moveIntent = r.MoveIntent.Flat;
+            if (moveIntent.SqrMagnitude > 0.04f)
+            {
+                SimPlayerAttributes ra = AttributesOf(receiver);
+                float sprintSpd = PlayerKinematics.SprintSpeed(ra, _cfg.Kinematics, r.Stamina);
+                float intentSpd = (r.Sprinting ? sprintSpd : sprintSpd * _cfg.Kinematics.JogFraction) * SimMath.Clamp01(moveIntent.Magnitude);
+                SimVec3 targetVel = moveIntent.Normalized * intentSpd;
+                vel = SimVec3.Lerp(vel, targetVel, 0.45f);
+            }
+
             SimVec3 extra = SimVec3.Zero;
             if (act == IntentAction.ThroughPass || (act == IntentAction.Lob && style == KickStyle.LobbedThrough))
             {
-                SimVec3 dir = r.Speed > 1f ? vel.Normalized : new SimVec3(0f, 0f, AttackSign(r.Team));
+                SimVec3 dir = vel.SqrMagnitude > 0.5f ? vel.Normalized : new SimVec3(0f, 0f, AttackSign(r.Team));
                 extra = dir * _cfg.Actions.ThroughLeadDistance;
+                // Multi-candidate lane search (5 lateral offsets) scoring interception clearance against ALL opposing
+                // defenders plus receiver reachability rather than a single-defender fixed lateral shove.
+                SimVec3 fromBall = _s.Ball.Position.Flat;
+                SimVec3 roughTarget = r.Position.Flat + vel * 0.65f + extra;
+                SimVec3 seg = roughTarget - fromBall;
+                float segLen = seg.Magnitude;
+                if (segLen > 4f)
+                {
+                    SimVec3 segDir = seg / segLen;
+                    SimVec3 right = new SimVec3(segDir.Z, 0f, -segDir.X);
+                    int oppFirst = FirstId(Opponent(r.Team));
+                    float bestLaneScore = float.NegativeInfinity;
+                    float bestOff = 0f;
+                    for (int li = 0; li < 5; li++)
+                    {
+                        float off = li == 0 ? 0f : (li == 1 ? 1.25f : (li == 2 ? -1.25f : (li == 3 ? 2.25f : -2.25f)));
+                        SimVec3 cand = roughTarget + right * off;
+                        if (SimMath.Abs(cand.X) > _cfg.Pitch.HalfWidth - 1.5f) continue;
+                        SimVec3 cSeg = cand - fromBall;
+                        float cLen = cSeg.Magnitude;
+                        if (cLen < 3f) continue;
+                        SimVec3 cDir = cSeg / cLen;
+                        SimVec3 cRight = new SimVec3(cDir.Z, 0f, -cDir.X);
+                        float minClearance = 5f;
+                        for (int o = oppFirst; o < oppFirst + MatchSetup.PlayersPerTeam; o++)
+                        {
+                            if (_s.Players[o].SentOff) continue;
+                            SimVec3 rel = _s.Players[o].Position.Flat - fromBall;
+                            float along = SimVec3.Dot(rel, cDir);
+                            if (along <= 1.2f || along >= cLen - 1.5f) continue;
+                            float perp = SimMath.Abs(SimVec3.Dot(rel, cRight));
+                            if (perp < minClearance) minClearance = perp;
+                        }
+                        if (li == 0 && minClearance >= 1.9f) { bestOff = 0f; break; }
+                        float reachCost = SimMath.Abs(off) * 0.28f;
+                        float laneScore = SimMath.Min(minClearance, 3.2f) - reachCost;
+                        if (laneScore > bestLaneScore)
+                        {
+                            bestLaneScore = laneScore;
+                            bestOff = off;
+                        }
+                    }
+                    if (SimMath.Abs(bestOff) > 0.05f)
+                        extra += right * bestOff;
+                }
             }
 
             const float maxT = 6f;
@@ -538,8 +719,8 @@ namespace OpenFifa.Core
             float power, bool throwIn, out SimVec3 lead)
         {
             SimVec3 p = pos + vel * t + extra;
-            float mx = _cfg.Pitch.HalfWidth - 1f;
-            float mz = _cfg.Pitch.HalfLength - 1f;
+            float mx = _cfg.Pitch.HalfWidth - 5.2f;
+            float mz = _cfg.Pitch.HalfLength - 1.4f;
             lead = new SimVec3(SimMath.Clamp(p.X, -mx, mx), 0f, SimMath.Clamp(p.Z, -mz, mz));
             float d = SimMath.FlatDistance(lead, _s.Ball.Position);
             return KickSolver.PassFlightTime(act, style, power, d, throwIn, _cfg.Actions, _cfg.Ball) - t;
@@ -575,17 +756,29 @@ namespace OpenFifa.Core
             if (carrier >= 0)
             {
                 float carrierDist = SimMath.FlatDistance(t.Position, _s.Players[carrier].Position);
-                if (ballDist <= ac.SlideTackleRange && ballLow)
+                bool behind = FromBehind(id, carrier);
+                float approachDot = ApproachDot(id, carrier);
+                // Law 12: sliding through the carrier's legs from behind before reaching the ball is almost always a foul,
+                // except a rare clean wrap-around hook-slide (~6-8%) by a skilled tackler reaching around the ball.
+                bool cleanHook = behind && ballDist <= ac.SlideTackleRange && ballLow
+                                 && _s.Rng.NextFloat() < (0.025f + 0.035f * SimPlayerAttributes.N(AttributesOf(id).SlidingTackle));
+                if (behind && !cleanHook && carrierDist <= ballDist + 0.12f && carrierDist < 1.15f)
                 {
-                    ResolveTackle(id, true);
+                    t.PendingAction = IntentAction.None;
+                    Emit(MatchEventType.Tackle, id, carrier, t.Team, t.Position, detail: 0, action: IntentAction.SlideTackle);
+                    CommitFoul(id, carrier, true, true);
+                }
+                else if (ballDist <= ac.SlideTackleRange && ballLow)
+                {
+                    ResolveTackle(id, true, cleanHook);
                     t.PendingAction = IntentAction.None;
                 }
-                else if (carrierDist < 0.8f)
+                else if (carrierDist < 0.85f)
                 {
                     // Took the man, not the ball.
                     t.PendingAction = IntentAction.None;
                     Emit(MatchEventType.Tackle, id, carrier, t.Team, t.Position, detail: 0, action: IntentAction.SlideTackle);
-                    CommitFoul(id, carrier, true, FromBehind(id, carrier));
+                    CommitFoul(id, carrier, true, behind);
                 }
 
                 return;
@@ -601,11 +794,14 @@ namespace OpenFifa.Core
             }
         }
 
-        private bool FromBehind(int tackler, int carrier)
+        private float ApproachDot(int tackler, int carrier)
         {
-            SimVec3 rel = (_s.Players[tackler].Position - _s.Players[carrier].Position).Flat.Normalized;
-            return SimVec3.Dot(_s.Players[carrier].FacingDir, rel) < -0.35f;
+            SimVec3 rel = (_s.Players[tackler].Position - _s.Players[carrier].Position).Flat;
+            if (rel.SqrMagnitude < 1e-6f) return 1f;
+            return SimVec3.Dot(_s.Players[carrier].FacingDir, rel.Normalized);
         }
+
+        private bool FromBehind(int tackler, int carrier) => ApproachDot(tackler, carrier) < -0.35f;
 
         /// <summary>
         /// Law 12: opponents standing on the keeper cannot take a ball he releases from his hands (without this, a
@@ -626,7 +822,7 @@ namespace OpenFifa.Core
         }
 
         /// <summary>Standing or sliding tackle resolution against the current carrier.</summary>
-        private void ResolveTackle(int id, bool slide)
+        private void ResolveTackle(int id, bool slide, bool cleanHookSlide = false)
         {
             ref SimPlayer t = ref _s.Players[id];
             var ac = _cfg.Actions;
@@ -650,24 +846,62 @@ namespace OpenFifa.Core
             SimPlayerAttributes ta = AttributesOf(id);
             SimPlayerAttributes ca = AttributesOf(carrier);
             ref SimPlayer c = ref _s.Players[carrier];
-            bool behind = FromBehind(id, carrier);
+            float approachDot = ApproachDot(id, carrier);
+            bool behind = approachDot < -0.35f;
+            bool sideOn = !behind && approachDot < 0.45f;
+            float closeSpeed = (t.Velocity - c.Velocity).Flat.Magnitude;
             float skill = slide ? ta.SlidingTackle : ta.StandingTackle;
-            float z = (skill - (0.6f * ca.Dribbling + 0.4f * ca.BallControl)) / ac.TackleSkillScale + 0.3f;
+            float z = (skill - (0.6f * ca.Dribbling + 0.4f * ca.BallControl)) / ac.TackleSkillScale + ac.TackleStandingBaseLogit;
             if (!slide && t.Jockeying) z += ac.JockeyTackleBonus;
-            if (c.Shielding) z -= ac.ShieldTackleMalus * SimPlayerAttributes.N(ca.Strength) * 1.5f;
-            if (c.ActionState == SimPlayerActionState.Skill) z -= SkillMoveCatalog.Get(c.Skill).TackleEvasion;
+            if (c.Shielding)
+            {
+                // Leverage-based shielding: strongest when the carrier keeps his body between the tackler and the ball.
+                SimVec3 carrierToBall = (_s.Ball.Position - c.Position).Flat;
+                SimVec3 carrierToTackler = (t.Position - c.Position).Flat;
+                float leverage = 1f;
+                if (carrierToBall.SqrMagnitude > 1e-4f && carrierToTackler.SqrMagnitude > 1e-4f)
+                {
+                    float align = SimVec3.Dot(carrierToBall.Normalized, carrierToTackler.Normalized);
+                    leverage = SimMath.Lerp(ac.ShieldLeverageMax, ac.ShieldLeverageMin, (align + 1f) * 0.5f);
+                }
+                float balStr = 0.65f * SimPlayerAttributes.N(ca.Strength) + 0.35f * SimPlayerAttributes.N(ca.Balance);
+                float physicalPower = SimMath.Clamp01((balStr - 0.38f) / 0.54f);
+                z -= ac.ShieldTackleMalus * (0.10f + 1.65f * physicalPower) * leverage;
+            }
+            if (c.ActionState == SimPlayerActionState.Skill) z -= SkillMoveCatalog.Get(c.Skill).TackleEvasion * 3.10f;
             if (_s.Tick < t.WrongFootedUntilTick || _s.Tick < t.OffBalanceUntilTick) z -= ac.WrongFootTackleMalus;
-            if (behind) z -= 0.3f;
-            z -= 0.8f * (ballDist / range);
-            if (slide) z += 0.2f;
+            // Approach-angle & closing-speed contrast: front-on standing challenges are cleanest; sliding carries
+            // higher commitment risk/reward; challenges through the back are overwhelmingly fouls.
+            if (behind && !cleanHookSlide) z -= 1.35f;
+            else if (sideOn) z += 0.18f;
+            else z += 0.22f;
+            z -= 0.65f * (ballDist / range);
+            if (slide) z -= 0.18f;
             float pWin = SimMath.Logistic(z);
-            bool won = _s.Rng.NextFloat() < pWin;
+            bool won = cleanHookSlide || (_s.Rng.NextFloat() < pWin);
             float aggression = 0.1f * SimPlayerAttributes.N(ta.Aggression);
-            float baseFoul = slide ? ac.FoulBaseSlide : ac.FoulBaseStanding;
+            float angleFoulMul = (sideOn ? ac.TackleSideFoulMul : 1.0f) * (1f + 0.18f * SimMath.Clamp01((closeSpeed - 3.5f) / 4.5f));
+            float baseFoul = (slide ? ac.FoulBaseSlide : ac.FoulBaseStanding) * angleFoulMul;
+            // Approach-angle & leverage-dependent shielding foul scaling: tackling through the back/side arms of a
+            // stronger shielding carrier draws realistic fouls (~14-16% strong vs ~5% weak), while clean ball-side
+            // front challenges do not create foul-farming.
+            float shieldFoulScale = 1f;
+            if (c.Shielding)
+            {
+                float carrierStr = 0.65f * SimPlayerAttributes.N(ca.Strength) + 0.35f * SimPlayerAttributes.N(ca.Balance);
+                float tacklerStr = 0.65f * SimPlayerAttributes.N(ta.Strength) + 0.35f * SimPlayerAttributes.N(ta.Balance);
+                float strDiff = SimMath.Clamp01(0.5f + (carrierStr - tacklerStr) * 1.55f);
+                float angleFactor = behind ? 1.55f : (sideOn ? 1.15f : 0.45f);
+                shieldFoulScale = SimMath.Lerp(ac.ShieldContactFoulScale * 0.45f, ac.ShieldContactFoulScale * 1.45f, strDiff) * angleFactor;
+            }
 
             if (won)
             {
-                float pFoul = baseFoul * 0.5f + (behind ? ac.FoulFromBehind * 0.5f : 0f);
+                float behindMul = slide ? 0.92f : ac.TackleBehindStandFoulMul;
+                float wonScale = (!slide && !behind && !sideOn) ? ac.TackleFrontWonFoulScale
+                    : (slide && !behind && !sideOn ? ac.TackleFrontSlideWonFoulScale
+                    : (!slide && sideOn ? ac.TackleSideWonFoulScale : ac.TackleWonFoulScale));
+                float pFoul = cleanHookSlide ? 0f : (baseFoul * wonScale + (behind ? ac.FoulFromBehind * behindMul : 0f)) * shieldFoulScale;
                 if (_s.Rng.NextFloat() < pFoul)
                 {
                     Emit(MatchEventType.Tackle, id, carrier, t.Team, t.Position, detail: 1, action: act);
@@ -694,14 +928,22 @@ namespace OpenFifa.Core
                 }
                 else
                 {
-                    SimVec3 dir = slide ? t.PendingAim : SimMath.RotateY(t.FacingDir, _s.Rng.Range(-1.2f, 1.2f));
-                    SetBallLoose(dir * (3f + 4f * _s.Rng.NextFloat()), id);
+                    SimVec3 dir = slide ? t.PendingAim : SimMath.RotateY(t.FacingDir, _s.Rng.Range(-1.1f, 1.1f));
+                    // Near the touchline, defenders poke loose balls slightly infield instead of launching them out for throw-ins.
+                    if (SimMath.Abs(t.Position.X) > _cfg.Pitch.HalfWidth - 9.0f && dir.X * t.Position.X > 0f)
+                        dir = new SimVec3(-dir.X * 0.55f, 0f, dir.Z).Normalized;
+                    SetBallLoose(dir * (2.6f + 3.2f * _s.Rng.NextFloat()), id);
                 }
 
                 return;
             }
 
-            float pMissFoul = baseFoul + ac.FoulOnMissedBall * 0.5f + (behind ? ac.FoulFromBehind : 0f) + aggression;
+            float carrierDist = SimMath.FlatDistance(t.Position, c.Position);
+            bool clippedMan = carrierDist <= 0.92f;
+            float slideFrontMissScale = (slide && !behind && !sideOn) ? ac.TackleFrontSlideMissFoulScale : 1.0f;
+            float pMissFoul = !clippedMan && !c.Shielding
+                ? baseFoul * 0.25f * slideFrontMissScale
+                : (baseFoul + ac.FoulOnMissedBall * 0.5f + (behind ? ac.FoulFromBehind : 0f) + aggression) * shieldFoulScale * slideFrontMissScale;
             if (_s.Rng.NextFloat() < pMissFoul)
             {
                 Emit(MatchEventType.Tackle, id, carrier, t.Team, t.Position, detail: 0, action: act);
@@ -711,8 +953,10 @@ namespace OpenFifa.Core
 
             if (!slide)
             {
+                // Recovery stagger scales slightly with closing lunge speed so reckless lunges pay a heavier penalty.
+                float lungeScale = 1f + 0.25f * SimMath.Clamp01((closeSpeed - 3.5f) / 5.0f);
                 t.ActionState = SimPlayerActionState.Recovery;
-                t.StateEndTick = _s.Tick + _cfg.SecondsToTicks(ac.TackleMissStagger);
+                t.StateEndTick = _s.Tick + _cfg.SecondsToTicks(ac.TackleMissStagger * lungeScale);
             }
 
             Emit(MatchEventType.Tackle, id, carrier, t.Team, t.Position, detail: 0, action: act);
@@ -744,6 +988,74 @@ namespace OpenFifa.Core
         {
             _s.IndirectRestartLive = false;
             if (_s.PenaltyKicker >= 0 && id != KeeperId(Opponent(TeamOf(_s.PenaltyKicker)))) _s.PenaltyKicker = -1;
+        }
+
+        /// <summary>
+        /// Resolves a contested aerial duel ONCE per aerial window when an opponent is within
+        /// <see cref="SimActionConfig.AerialDuelReach"/> of the high ball. Models peak vertical reach
+        /// (Height + JumpHeight(Strength/Balance/Heading) + run-up momentum), timing, and fatigue.
+        /// Losers are marked off-balance and skipped on subsequent ticks to prevent double-resolution bugs.
+        /// </summary>
+        private bool ResolveAerialContest(int id)
+        {
+            var ac = _cfg.Actions;
+            ref SimPlayer me = ref _s.Players[id];
+            // Single-resolution latch per aerial flight (KickSerial): never both heading, never neither heading.
+            if (_s.AerialContestKickSerial == _s.KickSerial)
+                return _s.AerialContestWinner == id;
+            if (_s.Tick < me.OffBalanceUntilTick) return false;
+            SimTeam opp = Opponent(me.Team);
+            int first = FirstId(opp);
+            int bestOpp = -1;
+            float bestOppDist = ac.AerialDuelReach;
+            for (int j = first; j < first + MatchSetup.PlayersPerTeam; j++)
+            {
+                ref SimPlayer o = ref _s.Players[j];
+                if (o.SentOff || o.ActionState == SimPlayerActionState.Grounded || o.ActionState == SimPlayerActionState.Sliding
+                    || _s.Tick < o.OffBalanceUntilTick) continue;
+                float d = SimMath.FlatDistance(o.Position, _s.Ball.Position);
+                if (d < bestOppDist) { bestOppDist = d; bestOpp = j; }
+            }
+            if (bestOpp < 0)
+            {
+                _s.AerialContestKickSerial = _s.KickSerial;
+                _s.AerialContestWinner = id;
+                return true;
+            }
+
+            float myScore = AerialScore(id, SimMath.FlatDistance(me.Position, _s.Ball.Position));
+            float oppScore = AerialScore(bestOpp, bestOppDist);
+            // Symmetric evaluation order for equal-attribute aerial contests (zero player-ID / side bias).
+            bool flipOrder = id > bestOpp;
+            float diff = flipOrder ? (oppScore - myScore) : (myScore - oppScore);
+            float pFirst = SimMath.Logistic(diff * ac.AerialDuelLogisticSlope);
+            bool firstWins = _s.Rng.NextFloat() < pFirst;
+            bool won = flipOrder ? !firstWins : firstWins;
+            int loser = won ? bestOpp : id;
+            int winner = won ? id : bestOpp;
+            _s.AerialContestKickSerial = _s.KickSerial;
+            _s.AerialContestWinner = winner;
+            _s.Players[loser].OffBalanceUntilTick = _s.Tick + _cfg.SecondsToTicks(0.45f);
+            Emit(MatchEventType.BodyContact, loser, winner, TeamOf(loser), _s.Players[loser].Position, 2.5f, 1.5f, 1);
+            return won;
+        }
+
+        private float AerialScore(int id, float distToBall)
+        {
+            var ac = _cfg.Actions;
+            SimPlayerAttributes a = AttributesOf(id);
+            ref SimPlayer p = ref _s.Players[id];
+            float jumpSkill = 0.5f * SimPlayerAttributes.N(a.Strength) + 0.5f * SimPlayerAttributes.N(a.Balance);
+            float runUp = SimMath.Min(p.Speed, 7f) * ac.AerialRunupBonusPerMs;
+            float peakReachM = a.Height + ac.AerialJumpBaseMetres + ac.AerialJumpSkillRangeMetres * jumpSkill + runUp;
+            float reachNorm = SimMath.Clamp01((peakReachM - 2.05f) / 0.85f);
+            float fatigue = 0.85f + 0.15f * SimMath.Clamp01(p.Stamina);
+            float timingProx = 1f - SimMath.Clamp01(distToBall / ac.AerialDuelReach);
+            float core = ac.AerialReachWeight * reachNorm
+                         + ac.AerialHeadingWeight * SimPlayerAttributes.N(a.Heading)
+                         + ac.AerialStrengthWeight * SimPlayerAttributes.N(a.Strength)
+                         + ac.AerialBalanceWeight * SimPlayerAttributes.N(a.Balance);
+            return core * fatigue + ac.AerialTimingWeight * timingProx;
         }
     }
 }

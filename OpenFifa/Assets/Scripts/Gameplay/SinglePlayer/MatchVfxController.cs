@@ -10,11 +10,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
     /// Pure-sim 11v11 VFX controller (zero <see cref="Rigidbody"/> dependency):
     /// consumes <see cref="MatchSimState"/>, <see cref="MatchEvent"/> streams, and player/ball world transforms directly.
     /// Drives:
-    /// - Ball trails (normal shot glow, curved finesse trails, fiery electric-cyan/amber PowerShot &amp; Green TimedFinish trails);
+    /// - Subtle photorealistic motion streaks on high-velocity shots (>= 21-25 m/s, zero arcade embers or glow);
     /// - Turf kickups &amp; slide tackle divots;
     /// - Wet / rain pitch rooster-tail water sprays &amp; splash rings;
-    /// - Woodwork sparks &amp; damped camera shake (<see cref="SinglePlayerCamera.CameraImpulseOffset"/>);
-    /// - Behind-goal team-colored goal celebration fireworks/pyro;
+    /// - Woodwork contact feedback (zero broadcast camera shake, zero sparks/fireworks);
     /// - Upgraded EA FC directional ground ring with stamina/sprint arc and next-switch teammate chevron.
     /// </summary>
     [DefaultExecutionOrder(180)]
@@ -45,22 +44,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private ParticleSystem _turfDivotPs;
         private ParticleSystem _waterSprayPs;
         private ParticleSystem _splashRingPs;
-        private ParticleSystem _woodworkSparkPs;
-        private ParticleSystem _fireworksHomeEndPs;
-        private ParticleSystem _fireworksAwayEndPs;
-        private ParticleSystem _powerEmberPs;
 
         private Texture2D _softDotTex;
         private Texture2D _ringTex;
         private Material _alphaParticleMat;
         private Material _additiveParticleMat;
         private Material _ringParticleMat;
-
-        // Damped camera shake
-        private float _shakeAmp;
-        private float _shakeTime;
-        private float _shakeDuration;
-        private float _shakeSeed;
 
         // Upgraded player ground ring
         private GameObject _playerRingRoot;
@@ -127,7 +116,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
             bool replaying = _replayDirector != null && _replayDirector.IsReplaying;
             if (replaying || _mc.Frozen || _mc.Session.Paused)
             {
-                if (_cam != null) _cam.CameraImpulseOffset = Vector3.zero;
                 return;
             }
 
@@ -182,9 +170,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
                          || (_weather != null && _weather.IsWetOrRainy);
 
             HandleEvents(state, events, homeColor, awayColor, isWet);
-            UpdateBallEffects(state.Ball, isWet, dt);
+            UpdateBallEffects(state.Ball, state.ShotLive, isWet, dt);
             UpdatePlayerTurfAndWetEffects(state, isWet, dt);
-            UpdateCameraShake(dt);
         }
 
         private void HandleEvents(MatchSimState state, IReadOnlyList<MatchEvent> events, Color homeColor, Color awayColor, bool isWet)
@@ -207,13 +194,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
                         if (isPower)
                         {
                             _isPowerTrail = true;
-                            _trailBoostUntil = Time.time + 1.4f;
-                            TriggerShake(0.11f, 0.20f);
+                            _trailBoostUntil = Time.time + 1.1f;
                         }
                         else if (isFinesse)
                         {
                             _isFinesseTrail = true;
-                            _trailBoostUntil = Time.time + 1.2f;
+                            _trailBoostUntil = Time.time + 1.0f;
                         }
                         break;
                     }
@@ -224,9 +210,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                         if (grade == TimedFinishGrade.Green || ev.Style == KickStyle.PowerShot)
                         {
                             _isPowerTrail = true;
-                            _trailBoostUntil = Time.time + 1.5f;
-                            TriggerShake(0.13f, 0.22f);
-                            EmitPowerBurst(ev.Position.ToUnity());
+                            _trailBoostUntil = Time.time + 1.2f;
                         }
                         break;
                     }
@@ -260,17 +244,19 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     case MatchEventType.PostHit:
                     case MatchEventType.CrossbarHit:
                     {
-                        EmitWoodworkSparks(ev.Position.ToUnity());
-                        TriggerShake(0.22f, 0.30f);
+                        // Photoreal broadcast: woodwork rattle is carried by physical ball rebound + metallic clang audio,
+                        // never arcade welding sparks or gantry camera shake.
+                        _isPowerTrail = false;
+                        _isFinesseTrail = false;
                         break;
                     }
 
                     case MatchEventType.Goal:
                     {
-                        int goalSide = state.Ball.InNet != 0 ? state.Ball.InNet : (ev.Position.Z >= 0f ? 1 : -1);
-                        Color teamCol = ev.Team == SimTeam.Home ? homeColor : awayColor;
-                        EmitGoalFireworks(goalSide, teamCol);
-                        TriggerShake(0.26f, 0.44f);
+                        // Photoreal broadcast: goal drama comes from net ripple, player celebration, and crowd roar,
+                        // never arcade fireworks or TV gantry camera shake.
+                        _isPowerTrail = false;
+                        _isFinesseTrail = false;
                         break;
                     }
 
@@ -285,7 +271,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
         }
 
-        private void UpdateBallEffects(in SimBall ball, bool isWet, float dt)
+        private void UpdateBallEffects(in SimBall ball, bool isLiveShot, bool isWet, float dt)
         {
             Vector3 ballPos = _ballTransform != null ? _ballTransform.position : new Vector3(ball.Position.X, ball.Position.Y, ball.Position.Z);
             if (_trailProxy != null) _trailProxy.position = ballPos;
@@ -301,31 +287,20 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
             if (_ballTrail != null)
             {
-                bool emitPower = _isPowerTrail && speed >= 15f;
-                bool emitFinesse = !emitPower && (_isFinesseTrail || spin > 14f) && speed >= 16f;
-                bool emitShot = !emitPower && !emitFinesse && speed >= 20f;
+                // Broadcast photorealism: show subtle motion-blur air-streak ONLY on actual high-velocity shots
+                // (never an arcade neon cone on routine ground passes).
+                bool emitPower = _isPowerTrail && speed >= 22f;
+                bool emitFinesse = !emitPower && _isFinesseTrail && speed >= 21f;
+                bool emitShot = !emitPower && !emitFinesse && isLiveShot && speed >= 25f;
 
                 bool shouldEmit = emitPower || emitFinesse || emitShot;
                 _ballTrail.emitting = shouldEmit;
                 if (emitPower)
                 {
-                    _ballTrail.time = 0.34f;
-                    _ballTrail.startWidth = 0.30f;
-                    _ballTrail.endWidth = 0.03f;
+                    _ballTrail.time = 0.20f;
+                    _ballTrail.startWidth = 0.16f;
+                    _ballTrail.endWidth = 0.02f;
                     _ballTrail.colorGradient = _powerShotGrad;
-                    if (_powerEmberPs != null && dt > 0f)
-                    {
-                        var ep = new ParticleSystem.EmitParams
-                        {
-                            position = ballPos,
-                            velocity = new Vector3(-ball.Velocity.X, -ball.Velocity.Y, -ball.Velocity.Z) * 0.08f
-                                       + UnityEngine.Random.insideUnitSphere * 1.4f,
-                            startColor = UnityEngine.Random.value > 0.45f ? new Color(0.2f, 0.92f, 1f, 0.95f) : new Color(1f, 0.58f, 0.12f, 0.95f),
-                            startSize = UnityEngine.Random.Range(0.08f, 0.16f),
-                            startLifetime = UnityEngine.Random.Range(0.16f, 0.28f),
-                        };
-                        _powerEmberPs.Emit(ep, 1);
-                    }
                 }
                 else if (emitFinesse)
                 {
@@ -475,119 +450,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
         }
 
-        private void EmitWoodworkSparks(Vector3 pos)
-        {
-            if (_woodworkSparkPs == null) return;
-            for (int i = 0; i < 28; i++)
-            {
-                Vector3 vel = UnityEngine.Random.onUnitSphere * UnityEngine.Random.Range(3.5f, 9.5f);
-                vel.y = Mathf.Abs(vel.y) + 1.2f;
-                var ep = new ParticleSystem.EmitParams
-                {
-                    position = pos,
-                    velocity = vel,
-                    startSize = UnityEngine.Random.Range(0.06f, 0.14f),
-                    startLifetime = UnityEngine.Random.Range(0.22f, 0.45f),
-                    startColor = UnityEngine.Random.value > 0.3f ? new Color(1f, 0.88f, 0.42f, 1f) : new Color(1f, 1f, 0.9f, 1f),
-                };
-                _woodworkSparkPs.Emit(ep, 1);
-            }
-        }
-
-        private void EmitPowerBurst(Vector3 pos)
-        {
-            if (_powerEmberPs == null) return;
-            for (int i = 0; i < 16; i++)
-            {
-                Vector3 vel = UnityEngine.Random.onUnitSphere * UnityEngine.Random.Range(2.5f, 6.5f);
-                vel.y = Mathf.Abs(vel.y) + 0.5f;
-                var ep = new ParticleSystem.EmitParams
-                {
-                    position = pos,
-                    velocity = vel,
-                    startSize = UnityEngine.Random.Range(0.08f, 0.18f),
-                    startLifetime = UnityEngine.Random.Range(0.20f, 0.38f),
-                    startColor = UnityEngine.Random.value > 0.4f ? new Color(0.2f, 0.95f, 1f, 1f) : new Color(1f, 0.65f, 0.15f, 1f),
-                };
-                _powerEmberPs.Emit(ep, 1);
-            }
-        }
-
-        private void EmitGoalFireworks(int goalSide, Color teamColor)
-        {
-            var ps = goalSide >= 0 ? _fireworksHomeEndPs : _fireworksAwayEndPs;
-            if (ps == null) return;
-            float zBase = goalSide * 57.5f;
-            Color brightTeam = Color.Lerp(teamColor, Color.white, 0.25f);
-            Color gold = new Color(1f, 0.86f, 0.32f, 1f);
-
-            // Twin pyro jets flanking behind the goal ad boards + aerial team-colored burst
-            for (int side = -1; side <= 1; side += 2)
-            {
-                Vector3 basePos = new Vector3(side * 8.5f, 0.4f, zBase);
-                for (int i = 0; i < 24; i++)
-                {
-                    Vector3 vel = new Vector3(UnityEngine.Random.Range(-1.4f, 1.4f), UnityEngine.Random.Range(8f, 15f), UnityEngine.Random.Range(-1.2f, 1.2f));
-                    var ep = new ParticleSystem.EmitParams
-                    {
-                        position = basePos,
-                        velocity = vel,
-                        startSize = UnityEngine.Random.Range(0.18f, 0.36f),
-                        startLifetime = UnityEngine.Random.Range(0.8f, 1.5f),
-                        startColor = (i % 3 == 0) ? gold : brightTeam,
-                    };
-                    ps.Emit(ep, 1);
-                }
-            }
-
-            Vector3 burstPos = new Vector3(0f, 9.5f, zBase + goalSide * 2f);
-            for (int i = 0; i < 40; i++)
-            {
-                Vector3 vel = UnityEngine.Random.onUnitSphere * UnityEngine.Random.Range(5f, 12f);
-                var ep = new ParticleSystem.EmitParams
-                {
-                    position = burstPos,
-                    velocity = vel,
-                    startSize = UnityEngine.Random.Range(0.22f, 0.42f),
-                    startLifetime = UnityEngine.Random.Range(0.9f, 1.7f),
-                    startColor = (i & 1) == 0 ? brightTeam : Color.white,
-                };
-                ps.Emit(ep, 1);
-            }
-        }
-
-        private void TriggerShake(float amplitude, float duration)
-        {
-            if (amplitude > _shakeAmp * (1f - Mathf.Clamp01(_shakeTime / Mathf.Max(0.01f, _shakeDuration))))
-            {
-                _shakeAmp = Mathf.Min(0.32f, amplitude);
-                _shakeDuration = Mathf.Max(0.12f, duration);
-                _shakeTime = 0f;
-                _shakeSeed = Time.unscaledTime * 17.3f;
-            }
-        }
-
-        private void UpdateCameraShake(float dt)
-        {
-            if (_cam == null) return;
-            if (_shakeAmp <= 0.001f || _shakeTime >= _shakeDuration)
-            {
-                _shakeAmp = 0f;
-                _cam.CameraImpulseOffset = Vector3.zero;
-                return;
-            }
-
-            _shakeTime += dt;
-            float u = Mathf.Clamp01(_shakeTime / _shakeDuration);
-            float env = (1f - u) * (1f - u);
-            float t = (_shakeTime + _shakeSeed) * 46f;
-            Vector3 offset = new Vector3(
-                Mathf.Sin(t * 1.13f) * 0.45f,
-                Mathf.Cos(t * 1.37f) * 0.85f,
-                Mathf.Sin(t * 0.89f + 1.1f) * 0.65f) * (_shakeAmp * env);
-            _cam.CameraImpulseOffset = offset;
-        }
-
         // ------------------------------------------------------------------ Upgraded Player Ground Ring
 
         private int ComputeNextSwitchCandidate(SinglePlayerMatchSession session)
@@ -626,7 +488,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 _legacyMarkerRenderer.enabled = false;
 
             Transform controlledT = (controlledId >= 0 && _playerLookup != null) ? _playerLookup(controlledId) : null;
-            bool showControlled = controlledT != null && controlledT.gameObject.activeInHierarchy;
+            bool inGoalCelebration = state.Phase == SimMatchPhase.Stoppage
+                && state.PendingRestart == RestartType.KickOff && state.Tick > 60;
+            bool showControlled = controlledT != null && controlledT.gameObject.activeInHierarchy && !inGoalCelebration;
             SetRingActive(showControlled);
 
             if (showControlled && _playerRingRoot != null)
@@ -675,7 +539,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private void HideMatchVisuals()
         {
             if (_ballTrail != null) _ballTrail.emitting = false;
-            if (_cam != null) _cam.CameraImpulseOffset = Vector3.zero;
             SetRingActive(false);
         }
 
@@ -710,10 +573,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _waterSprayPs = CreateParticleSystem("Vfx_WaterSpray", _alphaParticleMat, 160, 0.85f, ParticleSystemRenderMode.Billboard);
             _splashRingPs = CreateParticleSystem("Vfx_SplashRings", _ringParticleMat, 40, 0f, ParticleSystemRenderMode.HorizontalBillboard);
             ConfigureSplashRingGrowth(_splashRingPs);
-            _woodworkSparkPs = CreateParticleSystem("Vfx_WoodworkSparks", _additiveParticleMat, 96, 1.3f, ParticleSystemRenderMode.Stretch);
-            _powerEmberPs = CreateParticleSystem("Vfx_PowerEmbers", _additiveParticleMat, 96, 0.25f, ParticleSystemRenderMode.Billboard);
-            _fireworksHomeEndPs = CreateParticleSystem("Vfx_FireworksPlusZ", _additiveParticleMat, 200, 0.65f, ParticleSystemRenderMode.Billboard);
-            _fireworksAwayEndPs = CreateParticleSystem("Vfx_FireworksMinusZ", _additiveParticleMat, 200, 0.65f, ParticleSystemRenderMode.Billboard);
 
             BuildGroundRings(spriteShader);
         }
@@ -740,18 +599,18 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
             _normalShotGrad = new Gradient();
             _normalShotGrad.SetKeys(
-                new[] { new GradientColorKey(new Color(0.95f, 0.98f, 1f), 0f), new GradientColorKey(new Color(0.75f, 0.85f, 0.95f), 1f) },
-                new[] { new GradientAlphaKey(0.62f, 0f), new GradientAlphaKey(0f, 1f) });
+                new[] { new GradientColorKey(new Color(0.96f, 0.97f, 0.98f), 0f), new GradientColorKey(new Color(0.88f, 0.90f, 0.92f), 1f) },
+                new[] { new GradientAlphaKey(0.24f, 0f), new GradientAlphaKey(0f, 1f) });
 
             _finesseGrad = new Gradient();
             _finesseGrad.SetKeys(
-                new[] { new GradientColorKey(new Color(0.35f, 1f, 0.78f), 0f), new GradientColorKey(new Color(1f, 0.90f, 0.35f), 1f) },
-                new[] { new GradientAlphaKey(0.78f, 0f), new GradientAlphaKey(0f, 1f) });
+                new[] { new GradientColorKey(new Color(0.95f, 0.96f, 0.95f), 0f), new GradientColorKey(new Color(0.88f, 0.89f, 0.88f), 1f) },
+                new[] { new GradientAlphaKey(0.28f, 0f), new GradientAlphaKey(0f, 1f) });
 
             _powerShotGrad = new Gradient();
             _powerShotGrad.SetKeys(
-                new[] { new GradientColorKey(new Color(0.18f, 0.95f, 1f), 0f), new GradientColorKey(new Color(1f, 0.45f, 0.08f), 0.55f), new GradientColorKey(new Color(1f, 0.85f, 0.25f), 1f) },
-                new[] { new GradientAlphaKey(0.95f, 0f), new GradientAlphaKey(0.55f, 0.5f), new GradientAlphaKey(0f, 1f) });
+                new[] { new GradientColorKey(new Color(0.98f, 0.98f, 0.99f), 0f), new GradientColorKey(new Color(0.92f, 0.93f, 0.94f), 0.55f), new GradientColorKey(new Color(0.86f, 0.88f, 0.90f), 1f) },
+                new[] { new GradientAlphaKey(0.36f, 0f), new GradientAlphaKey(0.18f, 0.5f), new GradientAlphaKey(0f, 1f) });
 
             _ballTrail.colorGradient = _normalShotGrad;
         }
@@ -955,7 +814,6 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void OnDestroy()
         {
-            if (_cam != null) _cam.CameraImpulseOffset = Vector3.zero;
             if (_legacyMarkerRenderer != null) _legacyMarkerRenderer.enabled = true;
             foreach (var o in new UnityEngine.Object[]
             {

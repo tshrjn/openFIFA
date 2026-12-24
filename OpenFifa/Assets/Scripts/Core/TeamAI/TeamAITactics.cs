@@ -44,8 +44,8 @@ namespace OpenFifa.Core
             new TeamAISlot(TeamAIRole.CB, 0.3f, 0f),
             new TeamAISlot(TeamAIRole.FB, -0.85f, 0.03f),
             new TeamAISlot(TeamAIRole.FB, 0.85f, 0.03f),
-            new TeamAISlot(TeamAIRole.DM, -0.25f, 0.3f),
-            new TeamAISlot(TeamAIRole.DM, 0.25f, 0.3f),
+            new TeamAISlot(TeamAIRole.DM, -0.31f, 0.3f),
+            new TeamAISlot(TeamAIRole.DM, 0.31f, 0.3f),
             new TeamAISlot(TeamAIRole.AM, 0f, 0.66f),
             new TeamAISlot(TeamAIRole.W, -0.8f, 0.72f),
             new TeamAISlot(TeamAIRole.W, 0.8f, 0.72f),
@@ -59,8 +59,8 @@ namespace OpenFifa.Core
             new TeamAISlot(TeamAIRole.CB, 0.3f, 0f),
             new TeamAISlot(TeamAIRole.FB, -0.85f, 0.03f),
             new TeamAISlot(TeamAIRole.FB, 0.85f, 0.03f),
-            new TeamAISlot(TeamAIRole.CM, -0.25f, 0.45f),
-            new TeamAISlot(TeamAIRole.CM, 0.25f, 0.45f),
+            new TeamAISlot(TeamAIRole.CM, -0.34f, 0.45f),
+            new TeamAISlot(TeamAIRole.CM, 0.34f, 0.45f),
             new TeamAISlot(TeamAIRole.W, -0.85f, 0.48f),
             new TeamAISlot(TeamAIRole.W, 0.85f, 0.48f),
             new TeamAISlot(TeamAIRole.ST, -0.2f, 1f),
@@ -221,6 +221,8 @@ namespace OpenFifa.Core
         public float CounterAttack = 0.5f;
         /// <summary>Mentality on top of the sliders (the manager changes it during a match, see <see cref="TeamAIManager"/>).</summary>
         public TeamAIMentality Mentality = TeamAIMentality.Balanced;
+        /// <summary>Per-team tactical flank asymmetry (-1 = left-leaning, 0 = symmetric, +1 = right-leaning).</summary>
+        public float FlankBias = 0f;
         /// <summary>The named style these sliders came from (informational: HUD, commentary).</summary>
         public TeamAIStyle Style = TeamAIStyle.Balanced;
 
@@ -245,6 +247,7 @@ namespace OpenFifa.Core
             ForwardRuns = o.ForwardRuns;
             CounterAttack = o.CounterAttack;
             Mentality = o.Mentality;
+            FlankBias = o.FlankBias;
             Style = o.Style;
         }
 
@@ -262,22 +265,28 @@ namespace OpenFifa.Core
             switch (style)
             {
                 case TeamAIStyle.Possession:
-                    t.Set(width: 0.6f, depth: 0.65f, press: 0.65f, direct: 0.25f, runs: 0.8f, counter: 0.3f);
+                    t.Set(width: 0.34f, depth: 0.68f, press: 0.60f, direct: 0.28f, runs: 0.88f, counter: 0.50f);
+                    t.FlankBias = 0.25f;
                     break;
                 case TeamAIStyle.HighPress:
-                    t.Set(width: 0.55f, depth: 0.85f, press: 0.95f, direct: 0.55f, runs: 0.6f, counter: 0.75f);
+                    t.Set(width: 0.50f, depth: 0.78f, press: 0.92f, direct: 0.44f, runs: 0.76f, counter: 0.74f);
+                    t.FlankBias = -0.25f;
                     break;
                 case TeamAIStyle.CounterAttack:
-                    t.Set(width: 0.45f, depth: 0.3f, press: 0.3f, direct: 0.5f, runs: 0.5f, counter: 0.8f);
+                    t.Set(width: 0.42f, depth: 0.22f, press: 0.22f, direct: 0.70f, runs: 0.34f, counter: 0.78f);
+                    t.FlankBias = -0.25f;
                     break;
                 case TeamAIStyle.LongBall:
-                    t.Set(width: 0.5f, depth: 0.4f, press: 0.4f, direct: 0.7f, runs: 0.45f, counter: 0.5f);
+                    t.Set(width: 0.50f, depth: 0.38f, press: 0.38f, direct: 0.84f, runs: 0.48f, counter: 0.55f);
+                    t.FlankBias = 0.15f;
                     break;
                 case TeamAIStyle.WingPlay:
-                    t.Set(width: 0.95f, depth: 0.5f, press: 0.5f, direct: 0.55f, runs: 0.75f, counter: 0.5f);
+                    t.Set(width: 0.98f, depth: 0.54f, press: 0.32f, direct: 0.56f, runs: 0.86f, counter: 0.56f);
+                    t.FlankBias = 0.45f;
                     break;
                 case TeamAIStyle.ParkTheBus:
-                    t.Set(width: 0.4f, depth: 0.1f, press: 0.3f, direct: 0.5f, runs: 0.1f, counter: 0.5f);
+                    t.Set(width: 0.34f, depth: 0.24f, press: 0.30f, direct: 0.78f, runs: 0.10f, counter: 0.18f);
+                    t.FlankBias = 0f;
                     // Built-in defensive mentality: the block stays deep in possession too and few players go forward,
                     // so the side scores and concedes least (the manager's mentality adds on top).
                     t.Mentality = TeamAIMentality.Defensive;
@@ -315,10 +324,16 @@ namespace OpenFifa.Core
             CounterAttack = counter;
         }
 
-        /// <summary>Most players who may run beyond the ball at once (1..3).</summary>
-        public int MaxRunners => ForwardRuns < 0.25f ? 1 : (ForwardRuns < 0.75f ? 2 : 3);
+        /// <summary>Continuous runner commitment budget (1..3) driven smoothly by ForwardRuns.</summary>
+        public float RunnerBudget => 1f + 2f * TeamAIMath.Clamp01(ForwardRuns);
+
+        /// <summary>Most players who may run beyond the ball at once (1..3, rounded from continuous RunnerBudget).</summary>
+        public int MaxRunners => (int)(RunnerBudget + 0.5f);
 
         /// <summary>0..1: how hard the team breaks after winning the ball (0 at CounterAttack 0.5 or below).</summary>
         public float CounterBoost => TeamAIMath.Clamp01((CounterAttack - 0.5f) * 2f);
+
+        /// <summary>Continuous 0..1 transition drive (non-zero for all styles so even Possession sides exploit open breaks).</summary>
+        public float TransitionDrive => TeamAIMath.Clamp01(CounterAttack);
     }
 }

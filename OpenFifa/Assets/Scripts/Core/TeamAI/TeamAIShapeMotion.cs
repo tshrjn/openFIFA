@@ -81,10 +81,10 @@ namespace OpenFifa.Core
             float axis = lineKeeper ? 0f : axis0 + omega * time;
 
             float u = w * time + phase;
-            float su = (float)Math.Sin(u), cu = (float)Math.Cos(u);
+            float su = TeamAIMath.SinDet(u), cu = TeamAIMath.CosDet(u);
             float lx = a * su, lz = b * cu;                 // local ellipse point
             float lvx = a * w * cu, lvz = -b * w * su;      // its velocity
-            float ca = (float)Math.Cos(axis), sa = (float)Math.Sin(axis);
+            float ca = TeamAIMath.CosDet(axis), sa = TeamAIMath.SinDet(axis);
             // Rotate local (long axis = x) into the pitch frame.
             float ox = lx * ca - lz * sa, oz = lx * sa + lz * ca;
             float vx = lvx * ca - lvz * sa - omega * oz;    // + omega x offset (precession)

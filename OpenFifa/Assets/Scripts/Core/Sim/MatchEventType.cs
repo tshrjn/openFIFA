@@ -64,5 +64,8 @@ namespace OpenFifa.Core
         Substitution,
         /// <summary>Timed finishing trigger on a shot. Player = shooter, Value = timing quality (0..1), Detail = tier.</summary>
         TimedFinish,
+        /// <summary>Law 12 Advantage play-on. Player = offender, Other = fouled player, Team = fouled team,
+        /// Detail = 0 play-on started, 1 advantage realized, 2 recalled for free kick.</summary>
+        Advantage,
     }
 }

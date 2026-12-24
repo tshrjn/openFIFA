@@ -18,9 +18,9 @@ namespace OpenFifa.Core
         public bool Grounded;
 
         /// <summary>
-        /// Per-strike knuckle phase (0..1) for a <see cref="KickStyle.Knuckle"/> shot; 0 = not knuckling. Set from the
-        /// sim RNG at the kick and cleared by the first ground contact or any touch, so only deliberate knuckle shots
-        /// wobble (never headers, lobs or crosses) and AI flight tables built at the origin stay exact.
+        /// Per-strike knuckle phase (0..1) for <see cref="KickStyle.Knuckle"/> or high-power low-spin valve strikes;
+        /// 0 = not knuckling. Set deterministically from the sim RNG at strike contact, hashed in
+        /// <see cref="MatchSim.ComputeStateHash"/>, and cleared on first ground contact or any touch.
         /// </summary>
         public float KnuckleSeed;
 

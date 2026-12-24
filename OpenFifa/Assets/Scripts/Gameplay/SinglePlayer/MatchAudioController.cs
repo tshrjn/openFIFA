@@ -19,7 +19,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
     {
         public const int SfxPoolSize = 8;
         public const float OffsideWhistleCooldownSeconds = 1.0f;
-        public const float MaxDuckFraction = 0.45f;
+        public const float MaxDuckFraction = 0.40f;
 
         public const string PrefMaster = "audio.master";
         public const string PrefCommentary = "audio.commentary";
@@ -79,6 +79,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
             "SFX/kick_shot_03",
             "SFX/kick_soft_01",
             "SFX/kick_soft_02",
+            "SFX/kick_soft_03",
+            "SFX/kick_soft_04",
             "SFX/net_swish_01",
             "SFX/net_swish_02",
             "SFX/post_clang_01",
@@ -88,15 +90,19 @@ namespace OpenFifa.Gameplay.SinglePlayer
             "SFX/tackle_stand_01",
             "SFX/tackle_stand_02",
             "SFX/whistle_foul",
+            "SFX/whistle_freekick",
             "SFX/whistle_fulltime",
             "SFX/whistle_halftime",
             "SFX/whistle_kickoff",
             "SFX/whistle_offside",
-            // UI (8)
+            "SFX/whistle_restart",
+            // UI (10)
             "UI/menu_ambience",
             "UI/stinger_goal",
             "UI/stinger_replay",
             "UI/stinger_var",
+            "UI/timed_green",
+            "UI/timed_red",
             "UI/ui_back",
             "UI/ui_confirm",
             "UI/ui_kickoff_whoosh",
@@ -134,6 +140,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private double _presentationClock;
         private double _lastOffsideWhistleTime = -10.0;
+        private double _goalRoarUntil = -10.0;
         private float _excitement = SinglePlayerMatchController.CrowdBaseline;
         private float _currentDuck;
         private float _menuAmbienceWeight = 1f;
@@ -295,6 +302,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _excitement = SinglePlayerMatchController.CrowdBaseline;
             _currentDuck = 0f;
             _lastOffsideWhistleTime = -10.0;
+            _goalRoarUntil = -10.0;
             _simCommentaryActiveUntil[0] = -1.0;
             _simCommentaryActiveUntil[1] = -1.0;
             _paAudio?.ResetForMatch();
@@ -459,6 +467,20 @@ namespace OpenFifa.Gameplay.SinglePlayer
             UpdateMenuAndMatchWeights(true, dt);
 
             if (_planner == null) _planner = new MatchAudioPlanner(1u);
+            _planner.UseBroadcastScreenPan = true;
+            if (_controller != null && _controller.BroadcastCamera != null)
+            {
+                var camT = _controller.BroadcastCamera.transform;
+                var camComp = _controller.BroadcastCamera.GetComponent<Camera>();
+                _planner.CameraFocusZ = camT.position.z;
+                _planner.UseCamera3DPan = true;
+                _planner.CameraPos = new SimVec3(camT.position.x, camT.position.y, camT.position.z);
+                _planner.CameraRight = new SimVec3(camT.right.x, camT.right.y, camT.right.z);
+                _planner.CameraForward = new SimVec3(camT.forward.x, camT.forward.y, camT.forward.z);
+                float vFovDeg = camComp != null ? camComp.fieldOfView : BroadcastRig.EaTeleWideFov;
+                float aspect = camComp != null && camComp.aspect > 0.1f ? camComp.aspect : (16f / 9f);
+                _planner.CameraTanHalfHFov = Mathf.Tan(vFovDeg * 0.5f * Mathf.Deg2Rad) * aspect;
+            }
             var cues = _planner.Plan(events, ball, weather, Clamp01(excitement), duck, presentationTime, pitchWetness, emitBedUpdate: true);
 
             float pauseScale = paused ? 0.35f : 1f;
@@ -589,7 +611,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             float pan = 0f;
             if (_controller != null && _controller.Session != null)
             {
-                pan = _planner.ComputeStereoPan(_controller.Session.Sim.State.Ball.Position.X) * 0.5f;
+                pan = _planner.ComputeBroadcastPan(_controller.Session.Sim.State.Ball.Position);
             }
 
             var mix = CurrentMix;
@@ -623,6 +645,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     {
                         case MatchEventType.Goal:
                             _excitement = 1f;
+                            _goalRoarUntil = _presentationClock + MatchAudioPlanner.GoalRoarHoldSeconds;
                             break;
                         case MatchEventType.PostHit:
                         case MatchEventType.CrossbarHit:
@@ -642,7 +665,17 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
             if (dt > 0f)
             {
-                _excitement = Mathf.MoveTowards(_excitement, SinglePlayerMatchController.CrowdBaseline, SinglePlayerMatchController.CrowdDecay * dt);
+                if (_presentationClock < _goalRoarUntil)
+                {
+                    _excitement = 1f;
+                }
+                else
+                {
+                    float decayRate = (_presentationClock < _goalRoarUntil + MatchAudioPlanner.GoalRoarDecaySeconds)
+                        ? 0.085f
+                        : SinglePlayerMatchController.CrowdDecay;
+                    _excitement = Mathf.MoveTowards(_excitement, SinglePlayerMatchController.CrowdBaseline, decayRate * dt);
+                }
             }
         }
 
@@ -660,20 +693,46 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 }
                 else
                 {
-                    double dur = Math.Max(0.25, u.EndTime - u.StartTime);
+                    double dur = Math.Min(1.85, Math.Max(0.25, u.EndTime - u.StartTime));
                     _simCommentaryActiveUntil[v] = now + dur;
+                    if (_captureWriter != null)
+                    {
+                        var commCmd = new AudioCueCommand
+                        {
+                            Kind = AudioCueKind.OneShotSfx,
+                            Category = AudioCategory.UI,
+                            ClipKey = "COMM/" + (u.Category != null && !string.IsNullOrEmpty(u.Category.Id) ? u.Category.Id : "line"),
+                            Volume = _commentaryVolume,
+                            Pitch = 1f,
+                            StereoPan = 0f,
+                            Time = now,
+                        };
+                        LogCueIfCapturing(commCmd, _currentDuck);
+                    }
                 }
             }
         }
 
         private float ComputeDuckAmount(float dt)
         {
-            float liveCommDuck = _commentaryAudio != null ? Clamp01(_commentaryAudio.DuckAmount) : 0f;
-            bool speaking = IsCommentarySpeaking || (_paAudio != null && _paAudio.IsSpeaking);
-            float target = speaking ? 1f : 0f;
-            float rate = speaking ? 8f : 2f;
-            float smoothed = dt > 0f ? Mathf.MoveTowards(_currentDuck, target, dt * rate) : target;
-            return Clamp01(Mathf.Max(liveCommDuck, smoothed));
+            // Never duck the stadium crowd roar during the post-goal roar hold window.
+            if (_presentationClock < _goalRoarUntil)
+                return 0f;
+            // Only duck the crowd bed when audible commentary/PA playback is actually enabled (never duck for silent catalog-only subtitles).
+            bool commAudible = _commentaryAudio != null && _commentaryAudio.Enabled && _commentaryAudio.IsSpeaking;
+            float liveCommDuck = commAudible ? Clamp01(_commentaryAudio.DuckAmount) : 0f;
+            bool liveVoiceActive = commAudible || (_paAudio != null && _paAudio.IsSpeaking);
+            float target = liveVoiceActive ? 1f : 0f;
+            float rate = liveVoiceActive ? 5.5f : 2.2f; // ~180 ms attack / ~450 ms release envelope
+            float stepDt = dt > 0f ? Mathf.Min(dt, 0.25f) : 0f;
+            float smoothed = stepDt > 0f ? Mathf.MoveTowards(_currentDuck, target, stepDt * rate) : target;
+            float raw = Clamp01(Mathf.Max(liveCommDuck, smoothed));
+            if (_presentationClock < _goalRoarUntil + MatchAudioPlanner.GoalRoarDecaySeconds)
+            {
+                float u = (float)((_presentationClock - _goalRoarUntil) / MatchAudioPlanner.GoalRoarDecaySeconds);
+                return raw * Clamp01(u);
+            }
+            return raw;
         }
 
         private void UpdateMenuAndMatchWeights(bool matchStarted, float dt)
@@ -795,7 +854,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (src == null) return;
 
             src.clip = clip;
-            src.panStereo = Clamp(cmd.StereoPan, -1f, 1f);
+            src.panStereo = BroadcastPan(cmd.StereoPan);
             src.pitch = Clamp(cmd.Pitch, 0.5f, 2f);
             src.volume = Clamp01(cmd.Volume * _masterVolume * _sfxVolume);
             src.Play();
@@ -819,7 +878,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             }
 
             src.clip = clip;
-            src.panStereo = Clamp(cmd.StereoPan, -1f, 1f);
+            src.panStereo = BroadcastPan(cmd.StereoPan);
             src.pitch = Clamp(cmd.Pitch, 0.5f, 2f);
             src.volume = Clamp01(cmd.Volume * _masterVolume * _crowdVolume);
             src.Play();
@@ -1027,6 +1086,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _captureWriter = null;
         }
 
+        private float BroadcastPan(float rawPan) =>
+            _planner != null && _planner.UseBroadcastScreenPan
+                ? Mathf.Clamp(rawPan, -0.55f, 0.55f)
+                : Mathf.Clamp(rawPan * 0.55f, -0.55f, 0.55f);
+
         private void LogCueIfCapturing(in AudioCueCommand cmd, float duck)
         {
             if (_captureWriter == null) return;
@@ -1043,7 +1107,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 cmd.Time,
                 kindStr,
                 cmd.ClipKey,
-                cmd.StereoPan,
+                BroadcastPan(cmd.StereoPan),
                 cmd.Volume,
                 cmd.Pitch,
                 cmd.CalmBedWeight,

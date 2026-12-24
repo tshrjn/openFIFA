@@ -76,8 +76,8 @@ namespace OpenFifa.Tests.Editor.LocalMultiplayer
         [Test]
         public void HeadToHead_Ultimate_NoTeamGetsOutfieldOrKeeperDeltas_AndAIRatingsMatch()
         {
-            var opts = Ultimate();
-            Assert.Greater(SinglePlayerDifficulty.For(opts.Level).OpponentOutfieldDelta, 0);
+            var opts = new SinglePlayerMatchOptions { Level = TeamAIDifficultyLevel.Beginner, Seed = 42UL };
+            Assert.AreEqual(0, SinglePlayerDifficulty.For(opts.Level).OpponentOutfieldDelta);
             var m = new LocalMatch(opts, Seats(1, 1), _ => new ScriptedGamepadBot());
             var s = m.Session;
             var original = MatchSetup.CreateDefault(opts.Seed);

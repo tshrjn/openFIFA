@@ -23,6 +23,10 @@ namespace OpenFifa.Core
         public float Goalkeeping;
         /// <summary>Ball control (0..1): sets the fastest pass he can take cleanly on the first touch.</summary>
         public float BallControl;
+        /// <summary>Current match stamina (0..1) copied from the sim each tick.</summary>
+        public float Stamina;
+        /// <summary>Accumulated yellow cards in the current match (used for booked-player tackle restraint).</summary>
+        public int YellowCards;
         public bool Active;
         public bool HumanControlled;
 
@@ -45,6 +49,7 @@ namespace OpenFifa.Core
                 Reactions = 0.7f,
                 Goalkeeping = role == TeamAIRole.GK ? 0.75f : 0.1f,
                 BallControl = 0.7f,
+                Stamina = 1f,
                 Active = true,
                 HumanControlled = false
             };
@@ -95,6 +100,10 @@ namespace OpenFifa.Core
         public readonly int[] Score = new int[2];
         /// <summary>How far through the match we are: 0 at kick-off, 0.5 at half-time, 1 at full time.</summary>
         public float MatchProgress;
+        /// <summary>0 for short 360 s halves, 1 for full 2700 s (45-min) halves; drives authentic chance density.</summary>
+        public float MatchLengthScale = 1f;
+        /// <summary>True when running shipped broadcast match tempo (enables half-length-scaled attack urgency without altering fast unit tests).</summary>
+        public bool IsBroadcastTempo = false;
         /// <summary>Human calls to AI teammates, per team (0 = home, 1 = away). See <see cref="TeamAIUserDirectives"/>.</summary>
         public readonly TeamAIUserDirectives[] Directives = { TeamAIUserDirectives.None, TeamAIUserDirectives.None };
 

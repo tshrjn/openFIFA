@@ -37,9 +37,27 @@ namespace OpenFifa.Core
         /// <summary>Player in possession (dribbling or holding), -1 if loose.</summary>
         public int Owner = -1;
         public bool KeeperHolding;
+        /// <summary>Tick at which the goalkeeper took the ball into his hands (Law 12 hold limit).</summary>
+        public int KeeperHoldStartTick;
         public int LastTouchPlayer = -1;
         public SimTeam LastTouchTeam = SimTeam.None;
         public SimTeam PossessionTeam = SimTeam.None;
+
+        /// <summary>Active Law 12 advantage play-on window after a foul.</summary>
+        public bool AdvantageActive;
+        public SimTeam AdvantageTeam = SimTeam.None;
+        public int AdvantageUntilTick;
+        public SimVec3 AdvantageSpot;
+        public int AdvantageOffender = -1;
+        public int AdvantageVictim = -1;
+        public int AdvantageCard;
+        public bool AdvantageSlide;
+        public bool AdvantageFromBehind;
+
+        /// <summary>Deferred Law 12 caution queued when advantage was realised; issued cleanly at the next stoppage.</summary>
+        public int DeferredCardOffender = -1;
+        public int DeferredCardVictim = -1;
+        public int DeferredCardSeverity;
 
         /// <summary>Bit i set: player i was in an offside position at the last kick by a teammate.</summary>
         public int OffsideMask;
@@ -62,6 +80,11 @@ namespace OpenFifa.Core
         /// </summary>
         public bool ShotLive;
         public int Shooter = -1;
+        /// <summary>Pitch position at the strike frame of the current live shot (used by GK reaction-time physics).</summary>
+        public SimVec3 ShotOrigin;
+        /// <summary>Timed-finishing grade &amp; kick style of the current live shot (used by GK deception &amp; parry-spill physics).</summary>
+        public TimedFinishGrade ShotTimedFinish = TimedFinishGrade.None;
+        public KickStyle ShotStyle = KickStyle.Default;
 
         /// <summary>
         /// Taker of a penalty whose outcome is still open (-1 none): set at the contact frame, cleared once the ball
@@ -81,8 +104,13 @@ namespace OpenFifa.Core
 
         /// <summary>Incremented on every kick; a keeper gets one save attempt per kick.</summary>
         public int KickSerial;
+        public int LastKickTick = -1;
+        public SimVec3 LastKickPosition;
         public int HomeSaveSerial = -1;
         public int AwaySaveSerial = -1;
+        /// <summary>Single-resolution aerial duel latch keyed by <see cref="KickSerial"/>.</summary>
+        public int AerialContestKickSerial = -1;
+        public int AerialContestWinner = -1;
 
         public int HomeShots;
         public int AwayShots;
@@ -92,8 +120,14 @@ namespace OpenFifa.Core
         /// <summary>Stoppage / substitution / goal / card counters in the current half, used to compute <see cref="AddedTimeMinutes"/>.</summary>
         public int HalfStoppages;
         public int HalfGoalsAndCards;
+        public int HalfDeadBallTicks;
+        /// <summary>Live cumulative match ticks and active in-play ticks (used by live-measured MatchClock stamina scaling).</summary>
+        public int TotalMatchTicks;
+        public int InPlayMatchTicks;
         /// <summary>Added stoppage time for the current half (1..5 football minutes).</summary>
         public int AddedTimeMinutes = 1;
+        /// <summary>Count of stalled-restart watchdog auto-takes fired in this match.</summary>
+        public int RestartAutoTakeFires;
 
         public int HomeSubsUsed;
         public int AwaySubsUsed;

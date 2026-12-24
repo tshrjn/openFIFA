@@ -59,15 +59,16 @@ namespace OpenFifa.Core
         public static bool TackleWindowOpen(MatchSim sim, int id, IntentAction act)
         {
             var s = sim.State;
-            if (s.Phase != SimMatchPhase.InPlay || s.Owner == id) return false;
+            if (s.Phase != SimMatchPhase.InPlay || s.Owner < 0 || s.Owner == id || s.KeeperHolding) return false;
+            if (MatchSim.TeamOf(s.Owner) == MatchSim.TeamOf(id)) return false;
             ref readonly var p = ref s.Players[id];
             if (!p.IsFree) return false;
             var ac = sim.Config.Actions;
             float t = act == IntentAction.SlideTackle ? ac.SlideWindup : ac.TackleWindup;
-            float range = act == IntentAction.SlideTackle ? ac.SlideTackleRange * 2f : ac.StandingTackleRange;
+            float range = act == IntentAction.SlideTackle ? ac.SlideTackleRange * 1.9f : ac.StandingTackleRange;
             SimVec3 ball = (s.Ball.Position + s.Ball.Velocity.Flat * t).Flat;
             SimVec3 me = (p.Position + p.Velocity.Flat * t).Flat;
-            return SimMath.FlatDistance(me, ball) <= range * 0.9f;
+            return SimMath.FlatDistance(me, ball) <= range * 0.82f;
         }
 
         /// <summary>
@@ -91,7 +92,7 @@ namespace OpenFifa.Core
             for (float t = step; t <= horizon + 1e-4f; t += step)
             {
                 int target = (int)(t / cfg.BallDt + 0.5f);
-                for (; stepped < target; stepped++) BallIntegrator.Step(ref b, cfg.Ball, cfg.Pitch, cfg.BallDt);
+                for (; stepped < target; stepped++) BallIntegrator.Step(ref b, cfg.Ball, cfg.Pitch, cfg.BallDt, simTime: s.Clock + stepped * cfg.BallDt);
                 if (b.Position.Y > 1.8f) continue;
                 SimVec3 at = b.Position.Flat;
                 fallback = at;

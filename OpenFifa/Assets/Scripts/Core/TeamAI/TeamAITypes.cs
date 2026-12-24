@@ -110,7 +110,8 @@ namespace OpenFifa.Core
         Tackle = 8,
         SlideTackle = 9,
         Jockey = 10,
-        Shield = 11
+        Shield = 11,
+        SkillMove = 12
     }
 
     /// <summary>Why the AI chose a command. For debugging, tests, commentary and animation urgency.</summary>
@@ -142,7 +143,19 @@ namespace OpenFifa.Core
         GKDistribute = 23,
         SetPieceTaker = 24,
         /// <summary>A marked forward comes short toward the ball to receive (then spins in behind if followed).</summary>
-        CheckRun = 25
+        CheckRun = 25,
+        /// <summary>Full-back inverted/underlapping run into the inside half-space channel when winger holds touchline.</summary>
+        Underlap = 26,
+        /// <summary>Coordinated final-third box attack: near-post dart.</summary>
+        BoxNearPost = 27,
+        /// <summary>Coordinated final-third box attack: blind-side far-post arrival.</summary>
+        BoxFarPost = 28,
+        /// <summary>Coordinated final-third box attack: penalty-spot cutback zone.</summary>
+        BoxCutback = 29,
+        /// <summary>Coordinated final-third box attack: edge-of-box rebound and transition screen.</summary>
+        BoxEdge = 30,
+        /// <summary>Striker pinning centre-backs on the offside shoulder to stretch vertical space.</summary>
+        PinLine = 31
     }
 
     /// <summary>
@@ -183,6 +196,8 @@ namespace OpenFifa.Core
         public float SpeedLimit;
         /// <summary>The player's current top (sprint) speed, m/s, so the adapter can turn <see cref="SpeedLimit"/> into a throttle.</summary>
         public float SprintSpeed;
+        /// <summary>Skill move to trigger when <see cref="Action"/> is <see cref="TeamAIAction.SkillMove"/>.</summary>
+        public SkillMoveKind SkillMove;
 
         public static AIPlayerCommand Idle(int id, SimVec3 pos)
         {
