@@ -46,15 +46,16 @@ namespace OpenFifa.Tests.Editor
         // Subtitle band: BottomInset(20) + RadarHeight(105) + 6, height 34.
         private const float SubBottom = 131f, SubTop = 165f, SubW = 520f, Gap = 8f;
 
-        private static void AssertClear(float width, float canvasH, TouchLayout layout)
+        private static void AssertClear(float width, float canvasH, TouchLayout layout, float bandBottom = SubBottom, float bandTop = SubTop)
         {
             float canvasW = layout.Aspect * canvasH, left = (canvasW - width) * 0.5f, right = left + width;
             foreach (var b in layout.Buttons)
             {
+                // Disc vs rectangle: nearest point of the subtitle rect to the disc centre.
                 float cx = b.Center.X * canvasW, cy = b.Center.Y * canvasH, r = b.Radius * canvasH;
-                bool vert = cy + r > SubBottom && cy - r < SubTop;
-                bool horiz = cx + r > left && cx - r < right;
-                Assert.IsFalse(vert && horiz, $"Subtitle {left:F0}..{right:F0} runs under {b.Slot} at ({cx:F0},{cy:F0}) r {r:F0}");
+                float nx = System.Math.Max(left, System.Math.Min(cx, right)), ny = System.Math.Max(bandBottom, System.Math.Min(cy, bandTop));
+                float d2 = (cx - nx) * (cx - nx) + (cy - ny) * (cy - ny);
+                Assert.GreaterOrEqual(d2, r * r - 1e-3f, $"Subtitle {left:F0}..{right:F0} runs under {b.Slot} at ({cx:F0},{cy:F0}) r {r:F0}");
             }
         }
 
@@ -81,6 +82,17 @@ namespace OpenFifa.Tests.Editor
                 Assert.Greater(w, 350f, $"Subtitle collapsed at aspect {layout.Aspect}");
                 AssertClear(w, 720f, layout);
             }
+        }
+
+        [Test]
+        public void Subtitle_IpadWithHomeIndicatorInset_StaysClearAndReadable()
+        {
+            // 20 pt home-indicator inset on a 4:3 iPad (1024 pt tall at 720 units) lifts the band by ~14 units.
+            float lift = 20f * 720f / 1024f;
+            var layout = TouchLayout.IPad4x3();
+            float w = HudScale.CentredWidthClearOfButtons(SubW, SubBottom + lift, SubTop + lift, 720f, layout, Gap);
+            Assert.Greater(w, 300f, "Subtitle collapsed");
+            AssertClear(w, 720f, layout, SubBottom + lift, SubTop + lift);
         }
 
         [Test]

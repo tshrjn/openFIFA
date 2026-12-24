@@ -40,7 +40,7 @@ namespace OpenFifa.Core
         /// Width for a bar centred on the screen whose vertical band (canvas units from the screen's bottom edge) must not
         /// run under a touch button. Buttons are in screen-height fractions; the canvas is <paramref name="canvasHeight"/>
         /// units tall and <c>layout.Aspect * canvasHeight</c> wide. Returns <paramref name="designWidth"/> when no button
-        /// that overlaps the band comes close enough, otherwise the free width between the buttons minus
+        /// whose disc reaches into the band comes close enough, otherwise the free width between the buttons minus
         /// <paramref name="gap"/> on each side.
         /// </summary>
         public static float CentredWidthClearOfButtons(float designWidth, float bandBottom, float bandTop, float canvasHeight,
@@ -50,9 +50,12 @@ namespace OpenFifa.Core
             float clear = 0f; // in screen-height units, from the nearer side edge
             foreach (var b in layout.Buttons)
             {
-                float lo = (b.Center.Y - b.Radius) * canvasHeight, hi = (b.Center.Y + b.Radius) * canvasHeight;
-                if (hi <= bandBottom || lo >= bandTop) continue;
-                clear = Math.Max(clear, Math.Min(b.Center.X, 1f - b.Center.X) * layout.Aspect + b.Radius);
+                // Buttons are discs: use the disc's half-width at the band row nearest its centre, not its bounding box.
+                float cy = b.Center.Y * canvasHeight, r = b.Radius * canvasHeight;
+                float dy = cy < bandBottom ? bandBottom - cy : cy > bandTop ? cy - bandTop : 0f;
+                if (dy >= r) continue;
+                float halfWidth = (float)Math.Sqrt(r * r - dy * dy) / canvasHeight;
+                clear = Math.Max(clear, Math.Min(b.Center.X, 1f - b.Center.X) * layout.Aspect + halfWidth);
             }
             float free = (layout.Aspect - 2f * clear) * canvasHeight - 2f * gap;
             return Math.Max(0f, Math.Min(designWidth, free));

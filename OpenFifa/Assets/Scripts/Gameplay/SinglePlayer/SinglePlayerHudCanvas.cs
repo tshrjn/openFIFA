@@ -647,9 +647,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
             {
                 bool leftHanded = _director != null && _director.Settings.LeftHandedTouch;
                 var layout = _c.Input != null ? _c.Input.Touch.Layout : TouchLayout.ForAspect(canvasW / canvasH, leftHanded);
-                // The subtitle sits in the safe area; the buttons are placed on the full screen.
-                float subBottom = SafeArea.Root.anchorMin.y * canvasH + _subtitle.anchoredPosition.y;
-                subtitleW = HudScale.CentredWidthClearOfButtons(SubtitleWidth, subBottom, subBottom + SubtitleHeight, canvasH, layout, 8f);
+                // The subtitle sits in the safe area; the buttons are placed on the full screen. On an external display
+                // (canvas routed away from the device) no buttons are drawn over it, so it keeps its full width.
+                if (Canvas.targetDisplay == 0)
+                {
+                    float subBottom = SafeArea.Root.anchorMin.y * canvasH + _subtitle.anchoredPosition.y;
+                    subtitleW = HudScale.CentredWidthClearOfButtons(SubtitleWidth, subBottom, subBottom + SubtitleHeight, canvasH, layout, 8f);
+                }
                 float top = 0f;
                 // Button Y is full-screen normalised; the panels live under SafeAreaRoot, so drop the safe-area bottom inset.
                 foreach (var b in layout.Buttons) top = Mathf.Max(top, (b.Center.Y - layout.SafeArea.YMin + b.Radius) * canvasH);
