@@ -40,6 +40,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private CanvasScaler _scaler;
         private float _canvasRefHeight = RefHeight;
         private Vector2Int _scaledFor;
+        private int _scaledDisplay;
         private SinglePlayerHud _imgui;
         private EaFcUiDirector _director;
         private TMP_FontAsset _font;
@@ -140,7 +141,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 return;
             }
             if (Canvas == null) Build();
-            else if (_scaler != null && (Screen.width != _scaledFor.x || Screen.height != _scaledFor.y)) ApplyHandheldScale();
+            else if (_scaler != null && (UnityEngine.Device.Screen.width != _scaledFor.x || UnityEngine.Device.Screen.height != _scaledFor.y
+                     || Canvas.targetDisplay != _scaledDisplay)) ApplyHandheldScale();
             if (!Canvas.gameObject.activeSelf) Canvas.gameObject.SetActive(true);
 
             // Hide HUD when SinglePlayerHud is disabled (KitCloseUps / LooksRun) or during Pause/HalfTime/FullTime/Replay overlays.
@@ -211,12 +213,18 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         /// <summary>
         /// On small handheld screens (iPhone in landscape) shrink the reference height so the whole HUD draws larger.
-        /// iPad and desktop keep the 720-unit design size. Re-run when the screen size changes.
+        /// iPad and desktop keep the 720-unit design size. Re-run when the screen size or the canvas's display changes:
+        /// ExternalDisplayManager can move this canvas to an external monitor, where the phone's size and DPI do not apply.
         /// </summary>
         private void ApplyHandheldScale()
         {
-            _scaledFor = new Vector2Int(Screen.width, Screen.height);
-            float scale = HudScale.ForScreen(Screen.width, Screen.height, Screen.dpi, Application.isMobilePlatform);
+            // UnityEngine.Device.* equals Screen/Application in players and follows the Device Simulator in the editor.
+            var screen = new Vector2Int(UnityEngine.Device.Screen.width, UnityEngine.Device.Screen.height);
+            _scaledFor = screen;
+            _scaledDisplay = Canvas.targetDisplay;
+            float scale = _scaledDisplay == 0
+                ? HudScale.ForScreen(screen.x, screen.y, UnityEngine.Device.Screen.dpi, UnityEngine.Device.Application.isMobilePlatform)
+                : 1f;
             _canvasRefHeight = HudScale.ReferenceHeight(RefHeight, scale);
             _scaler.referenceResolution = new Vector2(1280f * _canvasRefHeight / RefHeight, _canvasRefHeight);
         }
