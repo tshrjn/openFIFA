@@ -911,7 +911,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             {
                 _radar.GetWorldCorners(_radarCorners);
                 float minX = _radarCorners[0].x, minY = _radarCorners[0].y, maxX = _radarCorners[2].x, maxY = _radarCorners[2].y;
-                float margin = HudRadarFade.MarginPx720 * Screen.height / RefHeight;
+                float margin = HudRadarFade.MarginPx720 * Screen.height / _canvasRefHeight; // canvas units, so it grows with the radar
                 if (rig.Ball != null)
                 {
                     Vector3 b = cam.WorldToScreenPoint(rig.Ball.position);
