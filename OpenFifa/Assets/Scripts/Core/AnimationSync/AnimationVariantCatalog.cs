@@ -252,6 +252,12 @@ namespace OpenFifa.Core
             SpeedScale = speedScale;
             Score = score;
         }
+
+        /// <summary>
+        /// False when no variant in the category is eligible for the player (e.g. a 1★ player asking for a
+        /// 2★/3★ skill move). Callers must check this and fall back to a different action.
+        /// </summary>
+        public bool IsValid => Spec.ClipId != null;
     }
 
     /// <summary>
@@ -586,7 +592,8 @@ namespace OpenFifa.Core
         /// <summary>
         /// Deterministically selects the highest-scoring animation variant for a player &amp; match scenario,
         /// computing mirror state and biomechanical playback speed scale (e.g. shorter explosive players step faster;
-        /// fatigued players slow slightly).
+        /// fatigued players slow slightly). Returns a result with <see cref="SelectedAnimVariant.IsValid"/> false
+        /// when the player's skill stars are below every variant's <see cref="AnimVariantSpec.MinSkillStars"/>.
         /// </summary>
         public static SelectedAnimVariant SelectVariant(
             AnimCategory category,
@@ -596,7 +603,7 @@ namespace OpenFifa.Core
             var variants = ByCategory[(int)category];
             AnimVariantTags activeTags = ComputeActiveTags(in player, in ctx);
 
-            int bestIdx = 0;
+            int bestIdx = -1;
             float bestScore = float.NegativeInfinity;
 
             for (int i = 0; i < variants.Length; i++)
@@ -608,7 +615,9 @@ namespace OpenFifa.Core
                 // Deterministic subtle player-seed tie-breaker so teammates with identical states vary naturally.
                 uint hash = (uint)((player.Seed * 73856093) ^ ((int)category * 19349663) ^ (i * 83492791));
                 hash ^= hash >> 13;
-                score += (hash & 0xFFu) * 0.0005f;
+                // Kept below the smallest real score gap (0.05) so it only breaks genuine ties and never
+                // overrides a contextually better variant: max 255 * 0.0001 = 0.0255.
+                score += (hash & 0xFFu) * 0.0001f;
 
                 if (score > bestScore)
                 {
@@ -616,6 +625,8 @@ namespace OpenFifa.Core
                     bestIdx = i;
                 }
             }
+
+            if (bestIdx < 0) return default;
 
             bool mirror = ctx.RequestedSide == ActionSide.Left;
             float heightFactor = 183f / SimMath.Clamp(player.HeightCm, 165, 205);

@@ -108,5 +108,55 @@ namespace OpenFifa.Tests.Editor.AnimationSync
             Assert.AreEqual(a.Spec.ClipId, b.Spec.ClipId);
             Assert.IsTrue(a.Mirror);
         }
+
+        [Test]
+        public void SelectVariant_SkillStarsBelowEveryVariant_ReturnsInvalid()
+        {
+            var oneStar = new PlayerAnimProfile(skillStars: 1);
+            var threeStar = new PlayerAnimProfile(skillStars: 3);
+            var ctx = new AnimScenarioContext(speedRatio: 0.9f);
+
+            var denied3 = AnimationVariantCatalog.SelectVariant(AnimCategory.OnBall_Skill3Star, oneStar, ctx);
+            var denied2 = AnimationVariantCatalog.SelectVariant(AnimCategory.OnBall_Skill2StarStepover, oneStar, ctx);
+            Assert.IsFalse(denied3.IsValid, $"1-star player must not get 3-star skill, got {denied3.Spec.ClipId}");
+            Assert.IsFalse(denied2.IsValid, $"1-star player must not get 2-star skill, got {denied2.Spec.ClipId}");
+
+            var allowed = AnimationVariantCatalog.SelectVariant(AnimCategory.OnBall_Skill3Star, threeStar, ctx);
+            Assert.IsTrue(allowed.IsValid);
+            Assert.LessOrEqual(allowed.Spec.MinSkillStars, 3);
+        }
+
+        [Test]
+        public void SelectVariant_SeedTieBreaker_NeverOverridesBetterContextScore()
+        {
+            // Base tag scores lie on a 0.05 grid; the seed tie-breaker must stay below that step so it
+            // only reorders genuinely tied variants.
+            var rng = new Random(1234);
+            foreach (AnimCategory cat in Enum.GetValues(typeof(AnimCategory)))
+            {
+                for (int n = 0; n < 40; n++)
+                {
+                    var ctx = new AnimScenarioContext(
+                        speedRatio: (float)rng.NextDouble(),
+                        turnAngleDeg: rng.Next(0, 120),
+                        ballHeightM: (float)rng.NextDouble() * 2.5f,
+                        ballSpeedMps: rng.Next(0, 30),
+                        pressureDistM: (float)rng.NextDouble() * 5f,
+                        wetTurf: rng.Next(4) == 0,
+                        urgency01: (float)rng.NextDouble(),
+                        targetDistM: rng.Next(0, 40));
+
+                    int baseline = int.MinValue;
+                    for (int seed = 0; seed < 16; seed++)
+                    {
+                        var r = AnimationVariantCatalog.SelectVariant(cat, new PlayerAnimProfile(seed: seed), ctx);
+                        int bucket = (int)Math.Floor(r.Score / 0.05f + 1e-3f);
+                        if (seed == 0) baseline = bucket;
+                        Assert.AreEqual(baseline, bucket,
+                            $"{cat}: seed {seed} picked {r.Spec.ClipId} (score {r.Score}) from a lower context-score tier");
+                    }
+                }
+            }
+        }
     }
 }
