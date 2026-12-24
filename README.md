@@ -29,13 +29,14 @@
 ## Official Gameplay Trailer
 
 <p align="center">
-  <a href="docs/media/openfootball_trailer.mp4">
-    <img src="docs/media/openfootball_trailer.gif" alt="OpenFootball Official Gameplay Trailer" width="760"/>
+  <a href="docs/media/kickoff.mp4?raw=true">
+    <img src="docs/media/kickoff.gif" alt="OpenFootball trailer: match gameplay shown on a mock-up tablet" width="560"/>
   </a>
   <br/>
-  <strong><a href="docs/media/openfootball_trailer.mp4">&#9654; Watch the Full 720p HD Trailer with British TV Commentary, 120 BPM Score &amp; Stadium Crowd Audio (MP4)</a></strong>
+  <strong><a href="docs/media/kickoff.mp4?raw=true">&#9654; Watch the 16-second trailer with sound (MP4)</a></strong> &bull;
+  <a href="docs/media/openfootball_trailer.mp4?raw=true">Watch the longer widescreen trailer</a>
   <br/>
-  <em>100% live in-engine footage across Daylight, Golden-Hour Dusk &amp; Night Heavy Rain — zero pre-rendered cutscenes.</em>
+  <em>In-engine gameplay captured on Linux. Device displays are mock-ups.</em>
 </p>
 
 ---
