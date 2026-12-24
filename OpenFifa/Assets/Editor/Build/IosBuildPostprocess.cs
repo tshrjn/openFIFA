@@ -112,7 +112,7 @@ namespace OpenFifa.Editor
             }
             proj.SetBuildProperty(app, "PROVISIONING_PROFILE_SPECIFIER", ctx.ProvisioningProfileName);
             proj.SetBuildProperty(framework, "PROVISIONING_PROFILE_SPECIFIER", "");
-            proj.SetBuildProperty(app, "TARGETED_DEVICE_FAMILY", "2");
+            proj.SetBuildProperty(app, "TARGETED_DEVICE_FAMILY", IosBuild.TargetedDeviceFamily(ctx.Universal));
             proj.WriteToFile(path);
             Debug.Log($"[IosBuild] manual signing: Apple Distribution / '{ctx.ProvisioningProfileName}'" +
                       (string.IsNullOrEmpty(ctx.TeamId) ? " (team ID left for xcodebuild DEVELOPMENT_TEAM=)" : $" / team {ctx.TeamId}"));

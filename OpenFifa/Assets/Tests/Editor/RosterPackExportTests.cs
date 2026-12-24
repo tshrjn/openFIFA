@@ -95,5 +95,12 @@ namespace OpenFifa.Tests.Editor
             Assert.IsTrue(IosBuild.TryParseUniversal(" Universal ", out u) && u);
             Assert.IsFalse(IosBuild.TryParseUniversal("iphone", out _));
         }
+
+        [Test]
+        public void IosDevicesOption_UniversalTargetsIphoneAndIpadInXcode()
+        {
+            Assert.AreEqual("2", IosBuild.TargetedDeviceFamily(false));
+            Assert.AreEqual("1,2", IosBuild.TargetedDeviceFamily(true));
+        }
     }
 }

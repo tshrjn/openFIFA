@@ -64,6 +64,9 @@ namespace OpenFifa.Editor
             }
         }
 
+        /// <summary>Xcode TARGETED_DEVICE_FAMILY for the export: "1,2" (iPhone and iPad) when universal, else "2" (iPad).</summary>
+        public static string TargetedDeviceFamily(bool universal) => universal ? "1,2" : "2";
+
         [MenuItem("OpenFootball/Build/iPad (Device Xcode project)")]
         public static void ExportDevice() => Run(new[] { IosExportKind.Device });
 
@@ -136,7 +139,7 @@ namespace OpenFifa.Editor
                 foreach (var kind in kinds)
                 {
                     var path = Path.Combine(outDir, kind == IosExportKind.Device ? "device" : "simulator");
-                    var ctx = new IosExportContext(kind, bundleId, teamId, buildNumber, path, RepoRoot());
+                    var ctx = new IosExportContext(kind, bundleId, teamId, buildNumber, path, RepoRoot(), s_universal);
                     Apply(ctx, marketingVersion);
                     if (!Export(ctx))
                     {
@@ -169,7 +172,7 @@ namespace OpenFifa.Editor
 
             // iPad only by default (-iosDevices universal adds iPhone), landscape only, no multitasking
             // (a landscape-only iPad app must opt out of it).
-            PlayerSettings.iOS.targetDevice = s_universal ? iOSTargetDevice.iPhoneAndiPad : iOSTargetDevice.iPadOnly;
+            PlayerSettings.iOS.targetDevice = ctx.Universal ? iOSTargetDevice.iPhoneAndiPad : iOSTargetDevice.iPadOnly;
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
