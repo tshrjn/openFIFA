@@ -210,6 +210,9 @@ namespace OpenFifa.Gameplay
                 r.sharedMaterials = dst;
                 r.shadowCastingMode = shadows;
                 r.receiveShadows = true;
+                // Same as every ProceduralStadium renderer (Emit): no probe blending, so the prop lights like its stand.
+                r.lightProbeUsage = LightProbeUsage.Off;
+                r.reflectionProbeUsage = ReflectionProbeUsage.Off;
             }
         }
     }
