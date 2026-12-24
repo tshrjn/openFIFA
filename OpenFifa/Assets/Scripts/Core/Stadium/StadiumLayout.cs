@@ -244,8 +244,12 @@ namespace OpenFifa.Core
         /// <summary>Grass beyond the lines (PitchBuilder RunOffMetres).</summary>
         public float RunOff = 5f;
         public float BoardSetback = 4.5f;
-        /// <summary>Pitchside broadcast camera prop: distance behind the goal line (inside the boards).</summary>
-        public float PitchsideCameraSetback = 2.8f;
+        /// <summary>
+        /// Pitchside broadcast camera prop: distance behind the goal line. Behind the advertising boards
+        /// (BoardSetback + BoardThickness = 4.75 m) and before the end stand (EndSetback), so balls that go out are
+        /// stopped by the boards before they could pass through the uncollided prop.
+        /// </summary>
+        public float PitchsideCameraSetback = 6.3f;
         /// <summary>Pitchside broadcast camera prop: lateral offset as a fraction of the end's half extent.</summary>
         public float PitchsideCameraLateralFraction = 0.45f;
         /// <summary>Pitchside broadcast camera prop: aim point distance in front of the goal line, on the centre line.</summary>

@@ -26,7 +26,8 @@ import hyperreal_lib as H  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Runtime-loaded props/maps go under Resources/ (it ships whole in the player); authoring-only outputs
-# (the not-yet-wired corner flag, and Roughness maps already packed into MetallicSmoothness.a) go to ART_SRC.
+# (the not-yet-wired goal frame and corner flag, and Roughness maps already packed into MetallicSmoothness.a) go to
+# ART_SRC. The goal frame waits for a rear profile matching the game's net box (top 1.0 m, ground 2.0 m deep).
 ART = os.path.join(REPO, "OpenFifa", "Assets", "Resources", "Art", "Stadium")
 ART_SRC = os.path.join(REPO, "OpenFifa", "Assets", "Art", "Hyperreal", "Stadium")
 
@@ -1194,7 +1195,7 @@ def build_pitch_env(scene, tile_region, rects, arcs=(), stand_y=14.0, boards_y=4
 
 PROPS = {
     "goal": dict(builder=build_goal, prefix="GoalFrame", fbx="GoalFrame_Pro.fbx", tex=2048, budget=18000,
-                 slots={"default": "M_GoalFrame"}, ext=0.008, ray=0.02, blend="stadium_goal.blend"),
+                 slots={"default": "M_GoalFrame"}, ext=0.008, ray=0.02, blend="stadium_goal.blend", out=ART_SRC),
     "flag": dict(builder=build_flag, prefix="CornerFlag", fbx="CornerFlag_Pro.fbx", tex=1024, budget=3000,
                  slots={"default": "M_CornerFlag"}, ext=0.006, ray=0.012, blend="stadium_kit.blend", out=ART_SRC),
     "camera": dict(builder=build_camera, prefix="BroadcastCamera", fbx="BroadcastCamera_Pro.fbx", tex=1024,

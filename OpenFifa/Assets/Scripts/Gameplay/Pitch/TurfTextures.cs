@@ -10,7 +10,8 @@ namespace OpenFifa.Gameplay
     ///   goalmouth / spot wear; alpha = smoothness (stripe-dependent sheen).
     /// - _BumpMap (512 x 256): ground undulation and per-stripe blade lean (view-dependent stripe sheen).
     /// - _DetailAlbedoMap / _DetailNormalMap (512 x 512, linear, tiling every ~3 m): blade speckle; their mips fade to
-    ///   neutral, which is the distance blend.
+    ///   neutral, which is the distance blend. On tiers with TurfDetailSize >= 512 the detail normal is instead the
+    ///   Cycles-baked Turf_Blades_Normal (1 m tile, neutral mean, imported 1024 BC5), sampled with its own tiling.
     /// - GPU world-space micro-relief, backlit subsurface scattering, mow sheen, and wetness puddles in OpenFifa/Turf.
     /// All textures are mipmapped, trilinear, made non-readable after upload (no CPU copy kept). Sizes, anisotropy and
     /// compression follow the render quality tier (<see cref="BroadcastLighting.Quality"/>): desktop keeps the sizes

@@ -17,7 +17,7 @@ import numpy as np
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ART = os.path.join(REPO, "OpenFifa", "Assets", "Resources", "Art", "Stadium")       # runtime-loaded props
 ART_SRC = os.path.join(REPO, "OpenFifa", "Assets", "Art", "Hyperreal", "Stadium")  # authoring-only props
-ASSETS = [(ART, "GoalFrame_Pro.fbx", "GoalFrame"),
+ASSETS = [(ART_SRC, "GoalFrame_Pro.fbx", "GoalFrame"),
           (ART_SRC, "CornerFlag_Pro.fbx", "CornerFlag"), (ART, "Dugout_Pro.fbx", "Dugout"),
           (ART, "BroadcastCamera_Pro.fbx", "BroadcastCamera")]
 

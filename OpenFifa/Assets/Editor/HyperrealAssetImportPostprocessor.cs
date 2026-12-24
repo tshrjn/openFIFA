@@ -20,7 +20,7 @@ namespace OpenFifa.Editor
             "Assets/Art/Hyperreal/",
         };
 
-        public override uint GetVersion() => 3u;
+        public override uint GetVersion() => 4u;
 
         private bool IsHyperrealAsset
         {
@@ -54,7 +54,9 @@ namespace OpenFifa.Editor
             ti.wrapMode = isTiling ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
             ti.mipmapEnabled = true;
             ti.anisoLevel = 8;
-            ti.maxTextureSize = 2048;
+            // The turf blade normal is a 1 m tile on the largest surface: 1024 (~1 mm/texel) block-compressed costs the
+            // same 1.33 MiB as the 512 RGBA32 procedural detail normal it replaces (RenderQualityTiers.TurfBytes).
+            ti.maxTextureSize = assetPath.EndsWith("Turf_Blades_Normal.png", StringComparison.OrdinalIgnoreCase) ? 1024 : 2048;
 
             if (assetPath.EndsWith("_Normal.png", StringComparison.OrdinalIgnoreCase))
             {

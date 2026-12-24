@@ -1,6 +1,5 @@
 using NUnit.Framework;
 using OpenFifa.Gameplay;
-using OpenFifa.Gameplay.SinglePlayer;
 using UnityEditor;
 using UnityEngine;
 
@@ -9,12 +8,11 @@ namespace OpenFifa.Tests.Editor.Stadium
     /// <summary>
     /// Contract between the Blender hero props in Resources/Art/Stadium and the placement code in
     /// <see cref="HyperrealAssetBinder"/>: the tests read the imported meshes, so a re-export that flips an axis or
-    /// changes a depth fails here instead of standing the goal frame on the pitch or the dugout in the stand.
+    /// changes a depth fails here instead of standing the dugout in the stand or the camera backwards.
     /// </summary>
     [Category("FID_STADIUM")]
     public class HyperrealAssetBinderTests
     {
-        private const string GoalFramePath = "Assets/Resources/" + HyperrealAssetBinder.GoalFrameResource + ".fbx";
         private const string DugoutPath = "Assets/Resources/" + HyperrealAssetBinder.DugoutResource + ".fbx";
         private const string CameraPath = "Assets/Resources/" + HyperrealAssetBinder.BroadcastCameraResource + ".fbx";
         private const string TurfNormalPath = "Assets/Resources/" + HyperrealAssetBinder.TurfBladeNormalResource + ".png";
@@ -24,45 +22,6 @@ namespace OpenFifa.Tests.Editor.Stadium
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (model == null) Assert.Inconclusive($"{path} is not in the project.");
             return HyperrealAssetBinder.LocalBounds(model);
-        }
-
-        [TestCase(1)]
-        [TestCase(-1)]
-        public void GoalFrameRotation_ImportedFrameDepth_EndsBehindGoalLine(int side)
-        {
-            var b = ModelBounds(GoalFramePath);
-            Assert.That(b.min.z, Is.LessThan(-1.5f), $"GoalFrame_Pro depth should be on local -Z, bounds {b}.");
-            Assert.That(b.max.z, Is.LessThan(0.2f), $"GoalFrame_Pro should not reach in front of its goal line, bounds {b}.");
-
-            Vector3 rear = HyperrealAssetBinder.GoalFrameRotation(side) * new Vector3(0f, 0f, b.min.z);
-            Assert.That(rear.z * side, Is.GreaterThan(1.5f),
-                $"Goal {side:+0;-0}: frame rear point maps to {rear}; it must be behind the goal line (away from centre).");
-        }
-
-        [Test]
-        public void GoalFrame_ImportedInnerOpening_MatchesModelConstants()
-        {
-            var b = ModelBounds(GoalFramePath);
-            // Posts are ~0.1 m wide tubes outside the inner opening on each side, the crossbar ~0.1 m above it.
-            Assert.That(b.size.x, Is.InRange(HyperrealAssetBinder.GoalFrameModelInnerWidth + 0.1f,
-                HyperrealAssetBinder.GoalFrameModelInnerWidth + 0.5f), $"GoalFrame_Pro width {b.size.x}");
-            Assert.That(b.max.y, Is.InRange(HyperrealAssetBinder.GoalFrameModelInnerHeight + 0.05f,
-                HyperrealAssetBinder.GoalFrameModelInnerHeight + 0.2f), $"GoalFrame_Pro height {b.max.y}");
-        }
-
-        [Test]
-        public void GoalFrameDepthScale_ImportedFrame_PutsRearBarOnNetBottomEdge()
-        {
-            var b = ModelBounds(GoalFramePath);
-            float scale = HyperrealAssetBinder.GoalFrameDepthScale(b, SinglePlayerMatchController.NetBottomDepth);
-            Assert.That(-b.min.z * scale, Is.EqualTo(SinglePlayerMatchController.NetBottomDepth).Within(1e-4f));
-            Assert.That(scale, Is.InRange(0.7f, 1.3f), $"Depth scale {scale} distorts the frame too much; re-export it.");
-        }
-
-        [Test]
-        public void GoalFrameDepthScale_DegenerateBounds_ReturnsOne()
-        {
-            Assert.That(HyperrealAssetBinder.GoalFrameDepthScale(new Bounds(Vector3.zero, Vector3.zero), 2f), Is.EqualTo(1f));
         }
 
         [Test]
@@ -90,6 +49,37 @@ namespace OpenFifa.Tests.Editor.Stadium
             if (importer == null) Assert.Inconclusive($"{TurfNormalPath} is not in the project.");
             Assert.That(importer.textureType, Is.EqualTo(TextureImporterType.NormalMap));
             Assert.That(importer.wrapMode, Is.EqualTo(TextureWrapMode.Repeat));
+            Assert.That(importer.maxTextureSize, Is.LessThanOrEqualTo(1024),
+                "Turf_Blades_Normal above 1024 exceeds the detail-normal bytes RenderQualityTiers.TurfBytes counts.");
+        }
+
+        [Test]
+        public void PitchsideCameraSetback_Default_StandsBehindBoardsBeforeEndStand()
+        {
+            var spec = new OpenFifa.Core.StadiumLayoutSpec();
+            var pitch = OpenFifa.Core.PitchSpec.Standard;
+            var b = ModelBounds(CameraPath);
+            // Same placement as ProceduralStadium.BuildPitchsideBroadcastCameras, in (lateral, depth behind goal line)
+            // coordinates; the prop is yawed towards the aim point, so test its rotated footprint (both mirrorings).
+            float s = spec.PitchsideCameraSetback;
+            float lateral = (pitch.HalfWidth + spec.SideSetback) * spec.PitchsideCameraLateralFraction;
+            var fwd = new Vector2(-lateral, -(s + spec.PitchsideCameraAimDistance)).normalized;
+            foreach (float mirror in new[] { 1f, -1f })
+            {
+                var right = new Vector2(fwd.y, -fwd.x) * mirror;
+                float near = float.MaxValue, far = float.MinValue;
+                foreach (float x in new[] { b.min.x, b.max.x })
+                foreach (float z in new[] { b.min.z, b.max.z })
+                {
+                    float d = s + x * right.y + z * fwd.y;
+                    near = Mathf.Min(near, d);
+                    far = Mathf.Max(far, d);
+                }
+                // The prop has no collider: the boards must stop the ball before it could reach the tripod.
+                Assert.That(near, Is.GreaterThan(spec.BoardSetback + spec.BoardThickness),
+                    $"Camera prop reaches {near:F2} m behind the line, in front of the boards (bounds {b}).");
+                Assert.That(far, Is.LessThan(spec.EndSetback), $"Camera prop reaches {far:F2} m, into the end stand (bounds {b}).");
+            }
         }
 
         [TestCase(HyperrealAssetBinder.PropLitTemplateResource, "_METALLICSPECGLOSSMAP")]

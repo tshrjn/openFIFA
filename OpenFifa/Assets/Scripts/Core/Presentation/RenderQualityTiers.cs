@@ -147,7 +147,9 @@ namespace OpenFifa.Core
         /// <summary>
         /// GPU bytes of the four turf textures (base, base normal, detail albedo, detail normal) for a profile: RGBA32
         /// (32 bpp) with mips, or with the base and detail albedo block-compressed (DXT5, 8 bpp) when
-        /// <see cref="RenderQualityProfile.CompressTurf"/> is set. Normal maps stay RGBA32 (block compression bands them).
+        /// <see cref="RenderQualityProfile.CompressTurf"/> is set. Generated normal maps stay RGBA32 (block compression bands their
+        /// gentle undulation). On tiers with TurfDetailSize >= 512 the detail normal is the baked Turf_Blades_Normal,
+        /// imported at 1024 block-compressed (8 bpp): the same bytes as the 512 RGBA32 map counted here.
         /// </summary>
         public static long TurfBytes(in RenderQualityProfile p)
         {

@@ -88,7 +88,7 @@ outputs nothing loads yet go to `Assets/Art/Hyperreal/` (imported, kept out of t
 
 | Asset | FBX | Maps | Notes |
 |---|---|---|---|
-| Goal frame | `Resources/Art/Stadium/GoalFrame_Pro.fbx` | `GoalFrame_{Albedo,Normal,MetallicSmoothness,AO}` 2048 | inner opening 7.32 x 2.44 m, depth 2.255 m; the game scales depth so the rear bar meets the net bottom (2.0 m) |
+| Goal frame | `Art/Hyperreal/Stadium/GoalFrame_Pro.fbx` | `GoalFrame_*` 2048 | inner opening 7.32 x 2.44 m, depth 2.255 m; not wired: its curved rear D-stanchions (top run 0.85 m, ground 2.20 m) do not follow the game's flat net / sim net box (roof to 1.0 m, straight slope to 2.0 m at the ground). Re-export with a matching rear profile before wiring it in |
 | Dugout | `Resources/Art/Stadium/Dugout_Pro.fbx` | `Dugout_*` 2048 | slots `M_Dugout` + `M_Dugout_Polycarb` (transparent); opens toward Unity +Z, back wall at z = -1.5 |
 | Broadcast camera | `Resources/Art/Stadium/BroadcastCamera_Pro.fbx` | `BroadcastCamera_*` 1024 | lens faces Unity +Z (forward) |
 | Corner flag | `Art/Hyperreal/Stadium/CornerFlag_Pro.fbx` | `CornerFlag_*` 1024 | pole 1.55 m; not wired yet |

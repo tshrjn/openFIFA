@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 namespace OpenFifa.Gameplay
 {
     /// <summary>
-    /// Loads and caches Blender-authored hyperreal stadium hero meshes and Cycles-baked PBR maps from
+    /// Loads and caches Blender-authored hyperreal stadium hero meshes (dugout, broadcast camera) and Cycles-baked PBR maps from
     /// <c>Resources/Art/</c>, binding them to URP/Lit materials with graceful fallback when any asset is absent
     /// (e.g. stripped headless builds or unit tests).
     /// </summary>
@@ -14,20 +14,18 @@ namespace OpenFifa.Gameplay
     /// Materials are cloned from the ShaderKeep templates (<see cref="PropLitTemplateResource"/>,
     /// <see cref="PropTransparentTemplateResource"/>) so the player build keeps the URP/Lit keyword variants they use;
     /// a bare <c>new Material(URP/Lit)</c> with runtime keywords would hit stripped variants outside the editor.
-    /// Mesh extents (goal depth, dugout back wall) are read from the imported meshes, not copied from the Blender
-    /// script, so a re-export cannot silently drift from the placement code.
+    /// Mesh extents (the dugout back wall) are read from the imported meshes, not copied from the Blender script, so a
+    /// re-export cannot silently drift from the placement code. GoalFrame_Pro is not wired: its curved rear
+    /// D-stanchions do not follow the flat net / sim net box (NetTopDepth 1.0 m, NetBottomDepth 2.0 m), so it waits in
+    /// Assets/Art/Hyperreal for a re-export with a matching rear profile.
     /// </remarks>
     public static class HyperrealAssetBinder
     {
-        public const string GoalFrameResource = "Art/Stadium/GoalFrame_Pro";
         public const string DugoutResource = "Art/Stadium/Dugout_Pro";
         public const string BroadcastCameraResource = "Art/Stadium/BroadcastCamera_Pro";
         public const string TurfBladeNormalResource = "Art/Turf/Turf_Blades_Normal";
         public const string PropLitTemplateResource = "OpenFootball/ShaderKeep/KeepHeroPropLit";
         public const string PropTransparentTemplateResource = "OpenFootball/ShaderKeep/KeepHeroPropLitTransparent";
-
-        /// <summary>Inner opening the goal frame is modelled at (FIFA 7.32 m x 2.44 m); used to fit other goal sizes.</summary>
-        public const float GoalFrameModelInnerWidth = 7.32f, GoalFrameModelInnerHeight = 2.44f;
 
         /// <summary>World size of one tile of the baked turf blade normal map (bake_hyperreal_turf.py: 1 m periodic patch).</summary>
         public const float TurfBladeTileMetres = 1f;
@@ -47,49 +45,6 @@ namespace OpenFifa.Gameplay
         private static readonly int OcclusionStrengthId = Shader.PropertyToID("_OcclusionStrength");
         private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
-
-        /// <summary>
-        /// Instantiates the Blender goal frame (curved rear D-stanchions) behind the goal line at <paramref name="goalLineZ"/>.
-        /// The frame is fitted to the goal size and its depth is scaled so the rear ground/anchor bar sits on
-        /// <paramref name="netBottomDepth"/>, where the procedural net's bottom edge (and the ball sim's net) ends.
-        /// Returns null if the asset is not present.
-        /// </summary>
-        public static GameObject TryInstantiateGoalFrame(Transform parent, int side, float goalLineZ, float goalWidth,
-            float goalHeight, float netBottomDepth)
-        {
-            var prefab = Load<GameObject>(GoalFrameResource);
-            if (prefab == null) return null;
-
-            var go = UnityEngine.Object.Instantiate(prefab, parent, false);
-            go.name = "GoalFrame_Pro";
-            float depthScale = GoalFrameDepthScale(LocalBounds(go), netBottomDepth);
-            go.transform.localPosition = new Vector3(0f, 0f, goalLineZ);
-            go.transform.localRotation = GoalFrameRotation(side);
-            go.transform.localScale = new Vector3(goalWidth / GoalFrameModelInnerWidth,
-                goalHeight / GoalFrameModelInnerHeight, depthScale);
-
-            var mat = GetOrBuildPbrMaterial("Art/Stadium/GoalFrame", defaultSmoothness: 0.55f, bumpScale: 0.9f);
-            if (mat != null) ApplyMaterial(go, mat, polycarbSlotName: null, ShadowCastingMode.On);
-            return go;
-        }
-
-        /// <summary>
-        /// Rotation that puts the goal frame's depth behind the goal line of the goal at <c>side * HalfLength</c>.
-        /// GoalFrame_Pro.fbx is exported with axis_forward=-Z, axis_up=Y: Blender +Y (behind the goal line) imports as
-        /// Unity local -Z, so the +Z goal is turned 180 degrees and the -Z goal keeps the import orientation.
-        /// </summary>
-        public static Quaternion GoalFrameRotation(int side) =>
-            side > 0 ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
-
-        /// <summary>
-        /// Z scale that brings the frame's rearmost point (local <c>-bounds.min.z</c>) to <paramref name="netBottomDepth"/>.
-        /// Returns 1 for a degenerate mesh.
-        /// </summary>
-        public static float GoalFrameDepthScale(Bounds localBounds, float netBottomDepth)
-        {
-            float depth = -localBounds.min.z;
-            return depth > 0.1f && netBottomDepth > 0f ? netBottomDepth / depth : 1f;
-        }
 
         /// <summary>
         /// Instantiates the Blender technical-area dugout (translucent polycarbonate canopy, 8 seats) at native scale.
@@ -178,7 +133,8 @@ namespace OpenFifa.Gameplay
 
         private static Material NewLitMaterial(string templateResource)
         {
-            var template = Resources.Load<Material>(templateResource);
+            // Without the template the player build may lack the keyword variant; Load<> warns so that shows up.
+            var template = Load<Material>(templateResource);
             if (template != null) return new Material(template);
             var shader = Shader.Find("Universal Render Pipeline/Lit");
             return shader != null ? new Material(shader) : null;
@@ -243,21 +199,14 @@ namespace OpenFifa.Gameplay
         private static Material GetOrBuildPolycarbMaterial()
         {
             if (_polycarbMat != null) return _polycarbMat;
-            var m = NewLitMaterial(PropTransparentTemplateResource);
-            if (m == null) return null;
-            m.name = "Dugout_Polycarb";
-            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
-            if (m.HasProperty("_Blend")) m.SetFloat("_Blend", 0f);
-            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
-            if (m.HasProperty("_Cull")) m.SetFloat("_Cull", (float)CullMode.Off);
+            // Blend, ZWrite, cull, queue and the transparent keyword come from the template asset (single source of
+            // truth, and the variant the player build keeps); only the tint and surface values are set here.
+            var template = Load<Material>(PropTransparentTemplateResource);
+            if (template == null) return null;
+            var m = new Material(template) { name = "Dugout_Polycarb" };
             if (m.HasProperty(BaseColorId)) m.SetColor(BaseColorId, new Color(0.55f, 0.64f, 0.72f, 0.28f));
             if (m.HasProperty(SmoothnessId)) m.SetFloat(SmoothnessId, 0.90f);
             if (m.HasProperty(MetallicId)) m.SetFloat(MetallicId, 0.05f);
-            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            m.SetOverrideTag("RenderType", "Transparent");
-            m.renderQueue = (int)RenderQueue.Transparent;
             _polycarbMat = m;
             return m;
         }
