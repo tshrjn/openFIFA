@@ -72,7 +72,8 @@ namespace OpenFifa.Gameplay
         private readonly List<(int clothIdx, Transform bone, Vector3 localOffset)> _pinBindings =
             new List<(int, Transform, Vector3)>();
         private readonly List<BoneCapsuleSpec> _capsuleSpecs = new List<BoneCapsuleSpec>(8);
-        private Vector3[] _restLocalPos;
+        private int[] _clothToFull;
+        private Mesh _bakedPose;
         private float[] _restMass;
         private float[] _restPinned;
         private Vector4[] _resetPosUpload;
@@ -161,18 +162,21 @@ namespace OpenFifa.Gameplay
             _numSupers = _usingV3Super ? topo.SuperInvSize.Length : 0;
             _reduceParts = (_numVerts + 63) / 64;
 
-            // Cache rest positions in local renderer space so sleep->wake resets cleanly with zero stretch pop.
-            _restLocalPos = new Vector3[_numVerts];
+            // GPU allocation is lazy, so it usually happens mid-match with the skeleton animated. Seed the
+            // simulation and the bone-local pin offsets from the CURRENT skinned pose (BakeMesh), not the
+            // bind-pose vertices, or every pin would be bound at its T-pose spot relative to an animated bone.
+            // The rest shape (rest lengths, Dm^-1, areas) stays the bind pose computed by the mesh builder.
+            _clothToFull = new int[_numVerts];
             _restMass = new float[_numVerts];
             _restPinned = topo.Pinned;
             _resetPosUpload = new Vector4[_numVerts];
             _resetVelUpload = new Vector4[_numVerts];
-            var meshVerts = _lod0Renderer.sharedMesh.vertices;
             for (int i = 0; i < _numVerts; i++)
             {
-                _restLocalPos[i] = meshVerts[topo.ClothToFullMap[i]];
+                _clothToFull[i] = (int)topo.ClothToFullMap[i];
                 _restMass[i] = topo.Positions[i].w;
             }
+            FillCurrentPose(topo.Positions);
 
             byte[] rawW = weightsAsset.bytes;
             uint[] packedW = new uint[rawW.Length / 4];
@@ -245,16 +249,28 @@ namespace OpenFifa.Gameplay
             return true;
         }
 
+        /// <summary>Writes the garment's current skinned world positions (w = mass) into <paramref name="dst"/>.</summary>
+        private void FillCurrentPose(Vector4[] dst)
+        {
+            if (_bakedPose == null) _bakedPose = new Mesh { name = "TinyNedoBakedPose", hideFlags = HideFlags.DontSave };
+            // useScale: true bakes the renderer's scale into the vertices, so only position/rotation remain.
+            _lod0Renderer.BakeMesh(_bakedPose, true);
+            var baked = _bakedPose.vertices;
+            var xform = _lod0Renderer.transform;
+            var toWorld = Matrix4x4.TRS(xform.position, xform.rotation, Vector3.one);
+            for (int i = 0; i < _numVerts; i++)
+            {
+                Vector3 wp = toWorld.MultiplyPoint3x4(baked[_clothToFull[i]]);
+                dst[i] = new Vector4(wp.x, wp.y, wp.z, _restMass[i]);
+            }
+        }
+
         private void ResetToCurrentPose()
         {
             if (!_gpuAllocated || _lod0Renderer == null) return;
-            var xform = _lod0Renderer.transform;
+            FillCurrentPose(_resetPosUpload);
             for (int i = 0; i < _numVerts; i++)
-            {
-                Vector3 wp = xform.TransformPoint(_restLocalPos[i]);
-                _resetPosUpload[i] = new Vector4(wp.x, wp.y, wp.z, _restMass[i]);
                 _resetVelUpload[i] = new Vector4(0f, 0f, 0f, _restPinned[i]);
-            }
             _posCurrBuf.SetData(_resetPosUpload);
             _inertialBuf.SetData(_resetPosUpload);
             _candidateBuf.SetData(_resetPosUpload);
@@ -639,6 +655,7 @@ namespace OpenFifa.Gameplay
                 _capsulesBuf, _pinTargetsBuf, _clothToFullBuf, _fullPosBuf, _fullNrmBuf, _normalAccBuf
             };
             foreach (var b in all) b?.Release();
+            if (_bakedPose != null) Destroy(_bakedPose);
             if (_nedoShader != null) Destroy(_nedoShader);
             if (_superShader != null) Destroy(_superShader);
             if (_physicsShader != null) Destroy(_physicsShader);
