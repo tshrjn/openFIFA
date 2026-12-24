@@ -34,7 +34,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public const float ScorebugHeight = 34f;
         public const float PanelWidth = 230f, PanelHeight = 46f, SideInset = 16f, BottomInset = 20f;
         public const float RadarWidth = 190f, RadarHeight = 105f, RadarOpacity = 0.65f;
-        public const float SubtitleHeight = 34f;
+        public const float SubtitleHeight = 34f, SubtitleWidth = 520f;
 
         private SinglePlayerMatchController _c;
         private CanvasScaler _scaler;
@@ -470,7 +470,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void BuildSubtitle(RectTransform root)
         {
-            _subtitle = MakeRect(root, "Subtitle", new Vector2(0.5f, 0f), new Vector2(0f, BottomInset + RadarHeight + 6f), new Vector2(520f, SubtitleHeight));
+            _subtitle = MakeRect(root, "Subtitle", new Vector2(0.5f, 0f), new Vector2(0f, BottomInset + RadarHeight + 6f), new Vector2(SubtitleWidth, SubtitleHeight));
             _subtitleGroup = _subtitle.gameObject.AddComponent<CanvasGroup>();
             _subtitleGroup.alpha = 0f;
             var back = Img(_subtitle, "Back", Vector2.zero, Vector2.zero, new Color(0.03f, 0.05f, 0.09f, 0.82f));
@@ -642,10 +642,14 @@ namespace OpenFifa.Gameplay.SinglePlayer
             float canvasH = _canvasRefHeight, canvasW = SafeArea.Root.rect.width;
 
             float leftY = BottomInset + 8f, rightY = leftY;
+            float subtitleW = SubtitleWidth;
             if (_imgui != null && _imgui.TouchOverlayVisible)
             {
                 bool leftHanded = _director != null && _director.Settings.LeftHandedTouch;
                 var layout = _c.Input != null ? _c.Input.Touch.Layout : TouchLayout.ForAspect(canvasW / canvasH, leftHanded);
+                // The subtitle sits in the safe area; the buttons are placed on the full screen.
+                float subBottom = SafeArea.Root.anchorMin.y * canvasH + _subtitle.anchoredPosition.y;
+                subtitleW = HudScale.CentredWidthClearOfButtons(SubtitleWidth, subBottom, subBottom + SubtitleHeight, canvasH, layout, 8f);
                 float top = 0f;
                 // Button Y is full-screen normalised; the panels live under SafeAreaRoot, so drop the safe-area bottom inset.
                 foreach (var b in layout.Buttons) top = Mathf.Max(top, (b.Center.Y - layout.SafeArea.YMin + b.Radius) * canvasH);
@@ -661,6 +665,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
                     leftY = stickLift;
                 }
             }
+
+            if (_subtitle.sizeDelta.x != subtitleW) _subtitle.sizeDelta = new Vector2(subtitleW, SubtitleHeight);
 
             for (int side = 0; side < 2; side++)
             {

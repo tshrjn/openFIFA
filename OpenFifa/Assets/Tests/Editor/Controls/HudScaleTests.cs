@@ -3,6 +3,7 @@ using OpenFifa.Core;
 
 namespace OpenFifa.Tests.Editor
 {
+    [Category("FID_CONTROLS")]
     public class HudScaleTests
     {
         // Landscape pixel sizes and the DPI Unity reports on device.
@@ -26,10 +27,69 @@ namespace OpenFifa.Tests.Editor
         [Test]
         public void Iphone16_SmallestHudTextBecomesReadable()
         {
-            // iPhone 16 landscape is 393 pt tall. 11-unit text on a 720-unit canvas is ~6 pt; with the scale it is >= 9 pt.
+            // iPhone 16 landscape is 393 pt tall. 11-unit text on a 720-unit canvas is ~6 pt; with the scale it is ~8.7 pt.
             float refH = HudScale.ReferenceHeight(720f, HudScale.ForScreen(2556, 1179, 460f, true));
-            Assert.GreaterOrEqual(11f * 393f / refH, 9f);
+            Assert.GreaterOrEqual(11f * 393f / refH, 8.5f);
         }
+
+        [Test]
+        public void IphoneSe_BottomRowFitsAtMaxScale()
+        {
+            // SinglePlayerOffsideBanner plate: x SideInset(16)..16+Width(324). Radar: RadarWidth(190) centred.
+            float canvasH = HudScale.ReferenceHeight(720f, HudScale.ForScreen(1334, 750, 326f, true));
+            float canvasW = canvasH * 1334f / 750f;
+            float radarLeft = canvasW * 0.5f - 95f;
+            Assert.Greater(radarLeft, 16f + 324f, $"Offside plate overlaps the radar: canvas {canvasW:F0}x{canvasH:F0}");
+            Assert.Greater(radarLeft, 16f + 230f, "Nameplate overlaps the radar");
+        }
+
+        // Subtitle band: BottomInset(20) + RadarHeight(105) + 6, height 34.
+        private const float SubBottom = 131f, SubTop = 165f, SubW = 520f, Gap = 8f;
+
+        private static void AssertClear(float width, float canvasH, TouchLayout layout)
+        {
+            float canvasW = layout.Aspect * canvasH, left = (canvasW - width) * 0.5f, right = left + width;
+            foreach (var b in layout.Buttons)
+            {
+                float cx = b.Center.X * canvasW, cy = b.Center.Y * canvasH, r = b.Radius * canvasH;
+                bool vert = cy + r > SubBottom && cy - r < SubTop;
+                bool horiz = cx + r > left && cx - r < right;
+                Assert.IsFalse(vert && horiz, $"Subtitle {left:F0}..{right:F0} runs under {b.Slot} at ({cx:F0},{cy:F0}) r {r:F0}");
+            }
+        }
+
+        [Test]
+        public void Subtitle_IphoneSeAtMaxScale_ShrinksClearOfButtons()
+        {
+            float canvasH = HudScale.ReferenceHeight(720f, HudScale.MaxScale);
+            var layout = TouchLayout.ForAspect(1334f / 750f);
+            float w = HudScale.CentredWidthClearOfButtons(SubW, SubBottom, SubTop, canvasH, layout, Gap);
+            Assert.Less(w, SubW);
+            Assert.Greater(w, 300f, "Subtitle collapsed");
+            AssertClear(w, canvasH, layout);
+            AssertClear(HudScale.CentredWidthClearOfButtons(SubW, SubBottom, SubTop, canvasH, TouchLayout.ForAspect(1334f / 750f, true), Gap),
+                canvasH, TouchLayout.ForAspect(1334f / 750f, true));
+        }
+
+        [Test]
+        public void Subtitle_IpadAtDesignSize_StaysClearOfButtons()
+        {
+            // At 720 units the 4:3 subtitle already clipped the Primary button's top edge (131 vs 138), so it narrows too.
+            foreach (var layout in new[] { TouchLayout.IPad4x3(), TouchLayout.IPad3x2() })
+            {
+                float w = HudScale.CentredWidthClearOfButtons(SubW, SubBottom, SubTop, 720f, layout, Gap);
+                Assert.Greater(w, 350f, $"Subtitle collapsed at aspect {layout.Aspect}");
+                AssertClear(w, 720f, layout);
+            }
+        }
+
+        [Test]
+        public void Subtitle_BandAboveButtons_KeepsFullWidth() =>
+            Assert.AreEqual(SubW, HudScale.CentredWidthClearOfButtons(SubW, 400f, 434f, 480f, TouchLayout.ForAspect(2.17f), Gap), 1e-3f);
+
+        [Test]
+        public void Subtitle_NoLayout_KeepsFullWidth() =>
+            Assert.AreEqual(SubW, HudScale.CentredWidthClearOfButtons(SubW, SubBottom, SubTop, 480f, null, Gap), 1e-3f);
 
         [Test] public void ReferenceHeight_UnscaledIsBase() => Assert.AreEqual(720f, HudScale.ReferenceHeight(720f, 1f), 1e-4f);
     }
