@@ -1,6 +1,6 @@
 # OpenFootball Master 5x+ Variant Animation Matrix & Parametric Architecture
 
-> **Design Goal:** Eliminate repetitive robotic single-clip football animation by giving every **Off-Ball**, **On-Ball**, and **Goalkeeper** action family **at least 5 distinct, biomechanically authentic variants** (totaling **44 categories / 242 variants**), selected deterministically from **player parameters** (locomotion archetype, height/build, preferred foot, composure, aggression, skill stars, fatigue, role) and **match scenario parameters** (speed, turn angle, ball height/velocity, approach angle, defender pressure distance, contact side, wet turf, urgency, set-piece state).
+> **Design Goal:** Eliminate repetitive robotic single-clip football animation by giving every **Off-Ball**, **On-Ball**, and **Goalkeeper** action family **at least 5 distinct, biomechanically authentic variants** (totaling **44 categories / 237 variants** implemented in `AnimationVariantCatalog`; the 6 dead-ball strike variants in §3 row 16 are planned), selected deterministically from **player parameters** (locomotion archetype, height/build, preferred foot, composure, aggression, skill stars, fatigue, role) and **match scenario parameters** (speed, turn angle, ball height/velocity, approach angle, defender pressure distance, contact side, wet turf, urgency, set-piece state).
 
 ---
 
@@ -59,7 +59,9 @@ Instead of picking animations randomly or hardcoding player-specific clips, ever
 
 ---
 
-## 3. On-Ball Animation Matrix (16 Categories — 93 Variants)
+## 3. On-Ball Animation Matrix (16 Categories — 89 Variants implemented)
+
+> Row 13 is two catalog categories (`OnBall_Skill2StarBodyFeint`, `OnBall_Skill2StarStepover`). Row 16 (Dead-Ball / Set-Piece Strikes) is **planned and not yet in `AnimCategory`**; set-piece context currently only biases variants via the `SetPiece` tag.
 
 | # | Category | Min 5x Variants (Clip IDs) | Key Player & Scenario Triggers |
 |---|---|---|---|
@@ -78,11 +80,11 @@ Instead of picking animations randomly or hardcoding player-specific clips, ever
 | 13 | **EA FC 2★ — Body Feints & Stepovers** (10) | **Body Feints (5):** `On_Feint_SubtleShoulderDrop`, `On_Feint_ExplosiveDeepLean`, `On_Feint_StandingDoubleFeint`, `On_Feint_TightAgileSway`, `On_Feint_SprintDipCut`<br>**Stepovers (5):** `On_Stepover_SingleCrisp`, `On_Stepover_DoubleScissors`, `On_Stepover_ExplosiveBurst`, `On_Stepover_StandingSlowBait`, `On_Stepover_ReverseOut` | `SkillStars >= 2`, `StrideStyle`, `SpeedRatio`, `PressureDistM`, `TurnAngleDeg` |
 | 14 | **EA FC 2★ — Ball Rolls, Drag Backs & Stop-Go** (6) | `On_Skill2_BallRollLateral`, `On_Skill2_QuickBallRolls`, `On_Skill2_DragBack180`, `On_Skill2_FeintForwardTurn`, `On_Skill2_BigFeintStride`, `On_Skill2_StopAndGoBurst` | `SkillStars >= 2`, `SpeedRatio`, `TurnAngleDeg`, `PressureDistM` |
 | 15 | **EA FC 3★ Skills (Workhorse Turns & Chops)** (8) | `On_Skill3_HeelFlick`, `On_Skill3_Roulette360`, `On_Skill3_FakeLeftGoRight`, `On_Skill3_HeelChopCut`, `On_Skill3_LateralHeelToHeel`, `On_Skill3_RonaldoChop`, `On_Skill3_BerbaSpinTurn`, `On_Skill3_ExplosiveStepover` | `SkillStars >= 3`, `SpeedRatio`, `TurnAngleDeg`, `StrideStyle` |
-| 16 | **Dead-Ball / Set-Piece Strikes** (6) | `On_SetPiece_CurledFreeKick`, `On_SetPiece_KnucklePowerFK`, `On_SetPiece_StutterPenalty`, `On_SetPiece_PowerCornerPenalty`, `On_SetPiece_PanenkaChipPen`, `On_SetPiece_InswingCornerWhip` | `SetPiece` (`FreeKick`, `Penalty`, `Corner`), `Composure01`, power vs curl |
+| 16 | **Dead-Ball / Set-Piece Strikes** (6, *planned*) | `On_SetPiece_CurledFreeKick`, `On_SetPiece_KnucklePowerFK`, `On_SetPiece_StutterPenalty`, `On_SetPiece_PowerCornerPenalty`, `On_SetPiece_PanenkaChipPen`, `On_SetPiece_InswingCornerWhip` | `SetPiece` (`FreeKick`, `Penalty`, `Corner`), `Composure01`, power vs curl |
 
 ---
 
-## 4. Goalkeeper Animation Matrix (12 Categories — 62 Variants)
+## 4. Goalkeeper Animation Matrix (12 Categories — 61 Variants)
 
 | # | Category | Min 5x Variants (Clip IDs) | Key GK & Scenario Triggers |
 |---|---|---|---|
