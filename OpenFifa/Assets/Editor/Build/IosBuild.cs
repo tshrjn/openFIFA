@@ -27,7 +27,9 @@ namespace OpenFifa.Editor
     ///   -appleTeamId ABCDE12345       [APPLE_TEAM_ID]      written as DEVELOPMENT_TEAM; may also be passed to xcodebuild
     ///   -ipadRosterPacks include      [IPAD_ROSTER_PACKS]  "exclude" removes StreamingAssets/Rosters/Packs from the export,
     ///                                                      so the app ships only the fictional league (opd) and defaults to it
-    ///   -iosDevices ipad              [IOS_DEVICES]        "universal" targets iPhone and iPad (UIDeviceFamily 1,2); default iPad only
+    ///   -iosDevices ipad              [IOS_DEVICES]        "universal" targets iPhone and iPad (UIDeviceFamily 1,2); default iPad only.
+    ///                                                      Not wired into ipad.yml yet. Once an App Store version ships with iPhone
+    ///                                                      support, later builds cannot drop it, so treat a universal upload as one-way.
     /// An option given with an empty value (e.g. an unquoted empty CI variable) falls back to its env var / default
     /// and never consumes the option after it.
     /// Device exports go to &lt;outDir&gt;/device, simulator exports to &lt;outDir&gt;/simulator.

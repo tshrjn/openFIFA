@@ -71,7 +71,7 @@ namespace OpenFifa.Core
 
         /// <summary>
         /// Builds the layout for a screen in pixels and its safe area in pixels (origin bottom-left, as Unity's
-        /// <c>Screen.safeArea</c>). Buttons and the stick zone stay inside the safe area. An empty or invalid safe area
+        /// <c>Screen.safeArea</c>). Buttons stay inside the safe area; the stick zone still reaches the screen edges. An empty or invalid safe area
         /// falls back to the full screen.
         /// </summary>
         public static TouchLayout ForScreen(float width, float height, float safeX, float safeY, float safeWidth, float safeHeight, bool leftHanded = false)
@@ -82,8 +82,8 @@ namespace OpenFifa.Core
             var safe = new ControlRect(
                 Clamp01(safeX / width), Clamp01(safeY / height),
                 Clamp01((safeX + safeWidth) / width), Clamp01((safeY + safeHeight) / height));
-            // Ignore a safe area that is empty or would leave less than half the screen (bad data, not a real device).
-            if (safe.XMax - safe.XMin < 0.5f || safe.YMax - safe.YMin < 0.5f) safe = new ControlRect(0f, 0f, 1f, 1f);
+            // Ignore a safe area that is empty, NaN or would leave less than half the screen (bad data, not a real device).
+            if (!(safe.XMax - safe.XMin >= 0.5f && safe.YMax - safe.YMin >= 0.5f)) safe = new ControlRect(0f, 0f, 1f, 1f);
             return Build(aspect, safe, leftHanded);
         }
 
@@ -99,7 +99,9 @@ namespace OpenFifa.Core
                 if (leftHanded) x = 1f - x;
                 buttons[i] = new TouchButtonSpec(ClusterSlots[i], new ControlVec2(x, y), Cluster[i, 2]);
             }
-            var zone = new ControlRect(s.XMin, s.YMin, s.XMin + 0.40f, s.YMin + 0.80f);
+            // The stick zone is an invisible spawn area, so it still reaches the outer and bottom screen edges (touches
+            // there are delivered on iOS); only its inner edges follow the safe area.
+            var zone = new ControlRect(0f, 0f, s.XMin + 0.40f, s.YMin + 0.80f);
             return new TouchLayout
             {
                 Aspect = aspect,

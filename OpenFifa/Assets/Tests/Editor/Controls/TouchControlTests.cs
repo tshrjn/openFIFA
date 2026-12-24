@@ -353,9 +353,30 @@ namespace OpenFifa.Tests.Editor
                         Assert.Greater(l.Distance(b.Center, o.Center), (b.Radius + o.Radius) * l.HitSlop);
                     }
                 }
-                Assert.GreaterOrEqual(l.StickZone.XMin, l.SafeArea.XMin - 1e-5f);
-                Assert.LessOrEqual(l.StickZone.XMax, l.SafeArea.XMax + 1e-5f);
-                Assert.GreaterOrEqual(l.StickZone.YMin, l.SafeArea.YMin - 1e-5f);
+                // The stick zone reaches the outer and bottom screen edges; its inner edge stays 0.40 from the safe area.
+                Assert.AreEqual(0f, l.StickZone.YMin, 1e-5f);
+                if (left)
+                {
+                    Assert.AreEqual(1f, l.StickZone.XMax, 1e-5f);
+                    Assert.AreEqual(l.SafeArea.XMax - 0.40f, l.StickZone.XMin, 1e-5f);
+                }
+                else
+                {
+                    Assert.AreEqual(0f, l.StickZone.XMin, 1e-5f);
+                    Assert.AreEqual(l.SafeArea.XMin + 0.40f, l.StickZone.XMax, 1e-5f);
+                }
+            }
+        }
+
+        [Test]
+        public void ForScreen_IPhone_TouchInEdgeStripOutsideSafeArea_SpawnsStick()
+        {
+            foreach (bool left in new[] { false, true })
+            {
+                var l = IPhone15Pro(left);
+                // 0.02 across from the outer edge and 0.02 up from the bottom: both outside the safe area (0.069 / 0.053).
+                Assert.IsTrue(l.StickZone.Contains(new ControlVec2(left ? 0.98f : 0.02f, 0.3f)), "outer edge strip");
+                Assert.IsTrue(l.StickZone.Contains(new ControlVec2(left ? 0.8f : 0.2f, 0.02f)), "bottom strip");
             }
         }
 
@@ -363,14 +384,27 @@ namespace OpenFifa.Tests.Editor
         public void ForScreen_IPhone_SmallestButtonMeetsAppleMinimumTarget()
         {
             // Apple HIG: 44 pt minimum hit target. Landscape heights in points: iPhone 15 Pro 393, iPhone SE (3rd gen) 375.
-            foreach (float heightPt in new[] { 393f, 375f })
+            // iPhone 15 Pro (2556x1179 px, safe-area insets) and iPhone SE 3rd gen (1334x750 px, no insets).
+            var heightsPt = new[] { 393f, 375f };
+            var layouts = new[] { IPhone15Pro(false), TouchLayout.ForScreen(1334f, 750f, 0f, 0f, 1334f, 750f) };
+            for (int p = 0; p < layouts.Length; p++)
             {
-                var l = TouchLayout.ForAspect(2.17f);
+                float heightPt = heightsPt[p];
+                var l = layouts[p];
                 foreach (var b in l.Buttons)
                 {
                     Assert.GreaterOrEqual(2f * b.Radius * heightPt, 44f, $"{b.Slot} at {heightPt} pt");
                 }
             }
+        }
+
+        [Test]
+        public void ForScreen_NaNSafeArea_FallsBackToFullScreen()
+        {
+            var l = TouchLayout.ForScreen(2556f, 1179f, float.NaN, 0f, 2556f, 1179f);
+            Assert.AreEqual(0f, l.SafeArea.XMin);
+            Assert.AreEqual(1f, l.SafeArea.XMax);
+            foreach (var b in l.Buttons) Assert.IsFalse(float.IsNaN(b.Center.X), $"{b.Slot} X is NaN");
         }
 
         [Test]
