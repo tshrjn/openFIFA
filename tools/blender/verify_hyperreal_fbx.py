@@ -19,7 +19,7 @@ ART = os.path.join(REPO, "OpenFifa", "Assets", "Resources", "Art", "Stadium")   
 ART_SRC = os.path.join(REPO, "OpenFifa", "Assets", "Art", "Hyperreal", "Stadium")  # authoring-only props
 ASSETS = [(ART_SRC, "GoalFrame_Pro.fbx", "GoalFrame"),
           (ART_SRC, "CornerFlag_Pro.fbx", "CornerFlag"), (ART, "Dugout_Pro.fbx", "Dugout"),
-          (ART, "BroadcastCamera_Pro.fbx", "BroadcastCamera")]
+          (ART_SRC, "BroadcastCamera_Pro.fbx", "BroadcastCamera")]
 
 
 def uv_overlap_ratio(me, res=1024):

@@ -325,7 +325,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
         }
 
         /// <summary>
-        /// URP/Lit templates for HyperrealAssetBinder's stadium hero props (goal frame, dugout, broadcast camera):
+        /// URP/Lit templates for HyperrealAssetBinder's stadium hero props (the dugout):
         /// opaque PBR (_NORMALMAP, _METALLICSPECGLOSSMAP, _OCCLUSIONMAP) and the transparent dugout polycarbonate.
         /// </summary>
         private static void EnsureHeroPropShaderKeep()

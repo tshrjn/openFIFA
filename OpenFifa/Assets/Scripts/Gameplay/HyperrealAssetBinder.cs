@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 namespace OpenFifa.Gameplay
 {
     /// <summary>
-    /// Loads and caches Blender-authored hyperreal stadium hero meshes (dugout, broadcast camera) and Cycles-baked PBR maps from
+    /// Loads and caches Blender-authored hyperreal stadium hero meshes (dugout) and Cycles-baked PBR maps from
     /// <c>Resources/Art/</c>, binding them to URP/Lit materials with graceful fallback when any asset is absent
     /// (e.g. stripped headless builds or unit tests).
     /// </summary>
@@ -17,12 +17,13 @@ namespace OpenFifa.Gameplay
     /// Mesh extents (the dugout back wall) are read from the imported meshes, not copied from the Blender script, so a
     /// re-export cannot silently drift from the placement code. GoalFrame_Pro is not wired: its curved rear
     /// D-stanchions do not follow the flat net / sim net box (NetTopDepth 1.0 m, NetBottomDepth 2.0 m), so it waits in
-    /// Assets/Art/Hyperreal for a re-export with a matching rear profile.
+    /// Assets/Art/Hyperreal for a re-export with a matching rear profile. BroadcastCamera_Pro is not wired either: no
+    /// spot behind the goal line clears both the sim's dead-ball containment (HalfLength + 6 m) and the end-stand
+    /// fascia with its ~2 m footprint, so it waits for a placement on a stand platform.
     /// </remarks>
     public static class HyperrealAssetBinder
     {
         public const string DugoutResource = "Art/Stadium/Dugout_Pro";
-        public const string BroadcastCameraResource = "Art/Stadium/BroadcastCamera_Pro";
         public const string TurfBladeNormalResource = "Art/Turf/Turf_Blades_Normal";
         public const string PropLitTemplateResource = "OpenFootball/ShaderKeep/KeepHeroPropLit";
         public const string PropTransparentTemplateResource = "OpenFootball/ShaderKeep/KeepHeroPropLitTransparent";
@@ -69,25 +70,7 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
-        /// Instantiates the Blender pitchside broadcast box-lens camera on its carbon-fibre tripod (lens along local +Z).
-        /// </summary>
-        public static GameObject TryInstantiateBroadcastCamera(Transform parent, string name, Vector3 position, Quaternion rotation)
-        {
-            var prefab = Load<GameObject>(BroadcastCameraResource);
-            if (prefab == null) return null;
-
-            var go = UnityEngine.Object.Instantiate(prefab, parent, false);
-            go.name = name;
-            go.transform.localPosition = position;
-            go.transform.localRotation = rotation;
-
-            var mat = GetOrBuildPbrMaterial("Art/Stadium/BroadcastCamera", defaultSmoothness: 0.55f, bumpScale: 0.9f);
-            if (mat != null) ApplyMaterial(go, mat, polycarbSlotName: null, ShadowCastingMode.On);
-            return go;
-        }
-
-        /// <summary>
-        /// Loads the Cycles-baked 2K physical 3D ryegrass blade normal map (tangent space, <see cref="TurfBladeTileMetres"/>
+        /// Loads the Cycles-baked (2048 source, imported at 1024) physical 3D ryegrass blade normal map (tangent space, <see cref="TurfBladeTileMetres"/>
         /// per tile) when present. The baked albedo is not offered: it is a full-colour map, not a neutral x2 detail albedo.
         /// </summary>
         public static bool TryLoadTurfBladeDetailNormal(out Texture2D normal)

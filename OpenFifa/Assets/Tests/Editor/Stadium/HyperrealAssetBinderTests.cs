@@ -8,13 +8,12 @@ namespace OpenFifa.Tests.Editor.Stadium
     /// <summary>
     /// Contract between the Blender hero props in Resources/Art/Stadium and the placement code in
     /// <see cref="HyperrealAssetBinder"/>: the tests read the imported meshes, so a re-export that flips an axis or
-    /// changes a depth fails here instead of standing the dugout in the stand or the camera backwards.
+    /// changes a depth fails here instead of standing the dugout in the stand.
     /// </summary>
     [Category("FID_STADIUM")]
     public class HyperrealAssetBinderTests
     {
         private const string DugoutPath = "Assets/Resources/" + HyperrealAssetBinder.DugoutResource + ".fbx";
-        private const string CameraPath = "Assets/Resources/" + HyperrealAssetBinder.BroadcastCameraResource + ".fbx";
         private const string TurfNormalPath = "Assets/Resources/" + HyperrealAssetBinder.TurfBladeNormalResource + ".png";
 
         private static Bounds ModelBounds(string path)
@@ -35,14 +34,6 @@ namespace OpenFifa.Tests.Editor.Stadium
         }
 
         [Test]
-        public void BroadcastCamera_ImportedModel_LensPointsAlongLocalPlusZ()
-        {
-            var b = ModelBounds(CameraPath);
-            // Lens + sun hood reach ~0.86 m forward of the tripod axis; the operator side is behind.
-            Assert.That(b.max.z, Is.GreaterThan(0.6f), $"BroadcastCamera_Pro lens should face local +Z, bounds {b}.");
-        }
-
-        [Test]
         public void TurfBladeNormal_Imported_IsNormalMapWithRepeatWrap()
         {
             var importer = AssetImporter.GetAtPath(TurfNormalPath) as TextureImporter;
@@ -51,35 +42,6 @@ namespace OpenFifa.Tests.Editor.Stadium
             Assert.That(importer.wrapMode, Is.EqualTo(TextureWrapMode.Repeat));
             Assert.That(importer.maxTextureSize, Is.LessThanOrEqualTo(1024),
                 "Turf_Blades_Normal above 1024 exceeds the detail-normal bytes RenderQualityTiers.TurfBytes counts.");
-        }
-
-        [Test]
-        public void PitchsideCameraSetback_Default_StandsBehindBoardsBeforeEndStand()
-        {
-            var spec = new OpenFifa.Core.StadiumLayoutSpec();
-            var pitch = OpenFifa.Core.PitchSpec.Standard;
-            var b = ModelBounds(CameraPath);
-            // Same placement as ProceduralStadium.BuildPitchsideBroadcastCameras, in (lateral, depth behind goal line)
-            // coordinates; the prop is yawed towards the aim point, so test its rotated footprint (both mirrorings).
-            float s = spec.PitchsideCameraSetback;
-            float lateral = (pitch.HalfWidth + spec.SideSetback) * spec.PitchsideCameraLateralFraction;
-            var fwd = new Vector2(-lateral, -(s + spec.PitchsideCameraAimDistance)).normalized;
-            foreach (float mirror in new[] { 1f, -1f })
-            {
-                var right = new Vector2(fwd.y, -fwd.x) * mirror;
-                float near = float.MaxValue, far = float.MinValue;
-                foreach (float x in new[] { b.min.x, b.max.x })
-                foreach (float z in new[] { b.min.z, b.max.z })
-                {
-                    float d = s + x * right.y + z * fwd.y;
-                    near = Mathf.Min(near, d);
-                    far = Mathf.Max(far, d);
-                }
-                // The prop has no collider: the boards must stop the ball before it could reach the tripod.
-                Assert.That(near, Is.GreaterThan(spec.BoardSetback + spec.BoardThickness),
-                    $"Camera prop reaches {near:F2} m behind the line, in front of the boards (bounds {b}).");
-                Assert.That(far, Is.LessThan(spec.EndSetback), $"Camera prop reaches {far:F2} m, into the end stand (bounds {b}).");
-            }
         }
 
         [TestCase(HyperrealAssetBinder.PropLitTemplateResource, "_METALLICSPECGLOSSMAP")]

@@ -383,7 +383,6 @@ namespace OpenFifa.Gameplay
                 var go = Emit(_nearNames[i], ShadowCastingMode.Off, true, (_nearParts[i], _structure));
                 _nearOccluders.Add(go != null ? go.GetComponent<Renderer>() : null);
             }
-            BuildPitchsideBroadcastCameras();
             var ledParts = new (StadiumMeshBuffer, Material)[_led.Length];
             for (int g = 0; g < _led.Length; g++) ledParts[g] = (_ledBufs[g], _led[g]);
             Emit("LED Boards", ShadowCastingMode.Off, false, ledParts);
@@ -857,23 +856,6 @@ namespace OpenFifa.Gameplay
             Box(canopy, s, c0, c1, t1, t1 + 0.15f, 0f, th, glass, back: false);
             // The tunnel floor stays: it is flat and never in the way.
             FaceH(_misc, s, 0.015f, c0, c1, t0, t1, true, C(StadiumCell.ConcreteDark));
-        }
-
-        private void BuildPitchsideBroadcastCameras()
-        {
-            // One pitchside broadcast box-lens camera per end, behind the goal line to one side of the goal, panned
-            // (yaw only) towards a point on the centre line in front of that goal.
-            var sp = Layout.Spec;
-            var ends = new[] { StandSide.HomeEnd, StandSide.AwayEnd };
-            for (int i = 0; i < ends.Length; i++)
-            {
-                var end = ends[i];
-                var camPos = W(end, sp.PitchsideCameraSetback, Layout.HalfExtent(end) * sp.PitchsideCameraLateralFraction, 0f);
-                var dir = W(end, -sp.PitchsideCameraAimDistance, 0f, 0f) - camPos;
-                dir.y = 0f;
-                var rot = dir.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : Quaternion.identity;
-                CountProp(HyperrealAssetBinder.TryInstantiateBroadcastCamera(transform, "BroadcastCamera_" + end, camPos, rot));
-            }
         }
 
         /// <summary>Adds an instantiated hero prop's triangles and submeshes to the stadium budget diagnostics.</summary>

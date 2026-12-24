@@ -26,7 +26,7 @@ import hyperreal_lib as H  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Runtime-loaded props/maps go under Resources/ (it ships whole in the player); authoring-only outputs
-# (the not-yet-wired goal frame and corner flag, and Roughness maps already packed into MetallicSmoothness.a) go to
+# (the not-yet-wired goal frame, corner flag and broadcast camera, and Roughness maps already packed into MetallicSmoothness.a) go to
 # ART_SRC. The goal frame waits for a rear profile matching the game's net box (top 1.0 m, ground 2.0 m deep).
 ART = os.path.join(REPO, "OpenFifa", "Assets", "Resources", "Art", "Stadium")
 ART_SRC = os.path.join(REPO, "OpenFifa", "Assets", "Art", "Hyperreal", "Stadium")
@@ -1200,7 +1200,7 @@ PROPS = {
                  slots={"default": "M_CornerFlag"}, ext=0.006, ray=0.012, blend="stadium_kit.blend", out=ART_SRC),
     "camera": dict(builder=build_camera, prefix="BroadcastCamera", fbx="BroadcastCamera_Pro.fbx", tex=1024,
                    budget=10000, slots={"default": "M_BroadcastCamera"}, ext=0.006, ray=0.015,
-                   blend="stadium_kit.blend"),
+                   blend="stadium_kit.blend", out=ART_SRC),
     "dugout": dict(builder=build_dugout, prefix="Dugout", fbx="Dugout_Pro.fbx", tex=2048, budget=20000,
                    slots={"default": "M_Dugout", "MAT_Dugout_Polycarb": "M_Dugout_Polycarb"}, ext=0.01, ray=0.03,
                    blend="stadium_dugout.blend"),
