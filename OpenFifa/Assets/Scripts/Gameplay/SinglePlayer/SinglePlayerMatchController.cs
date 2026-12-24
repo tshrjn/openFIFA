@@ -1057,7 +1057,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
             root.SetParent(transform, false);
             float z = side * pitch.HalfLength;
             float hw = pitch.GoalWidth * 0.5f, h = pitch.GoalHeight, r = 0.06f;
-            bool hasProGoal = HyperrealAssetBinder.TryInstantiateGoalFrame(root, side, z, pitch.GoalWidth, pitch.GoalHeight) != null;
+            // The Blender frame's rear D-stanchions replace the procedural back bars; its depth is fitted so the rear
+            // ground bar meets the net's bottom edge at NetBottomDepth.
+            bool hasProGoal = HyperrealAssetBinder.TryInstantiateGoalFrame(root, side, z, pitch.GoalWidth, pitch.GoalHeight,
+                NetBottomDepth) != null;
             if (!hasProGoal)
             {
                 Post(root, new Vector3(-hw, h * 0.5f, z), new Vector3(r * 2f, h * 0.5f, r * 2f), Quaternion.identity);

@@ -6,7 +6,8 @@ namespace OpenFifa.Editor
 {
     /// <summary>
     /// Enforces deterministic PBR texture and FBX import settings for Blender-authored hyperreal assets
-    /// under <c>Assets/Resources/Art/{Stadium,Turf,Hair}/</c> (stadium props, Cycles-baked turf &amp; hair maps).
+    /// under <c>Assets/Resources/Art/{Stadium,Turf}/</c> (runtime-loaded) and <c>Assets/Art/Hyperreal/</c>
+    /// (authoring-only outputs kept out of the player build: hair grooms, corner flag, concrete, raw roughness).
     /// <c>Art/Ball/</c> is deliberately excluded: the 12-panel MatchBall_Pro owns its import settings in its
     /// .meta files (4K maps, URP material asset) and must not be clamped or re-wrapped here.
     /// </summary>
@@ -16,10 +17,10 @@ namespace OpenFifa.Editor
         {
             "Assets/Resources/Art/Stadium/",
             "Assets/Resources/Art/Turf/",
-            "Assets/Resources/Art/Hair/",
+            "Assets/Art/Hyperreal/",
         };
 
-        public override uint GetVersion() => 2u;
+        public override uint GetVersion() => 3u;
 
         private bool IsHyperrealAsset
         {
@@ -63,8 +64,7 @@ namespace OpenFifa.Editor
             }
             else if (assetPath.EndsWith("_Roughness.png", StringComparison.OrdinalIgnoreCase)
                   || assetPath.EndsWith("_AO.png", StringComparison.OrdinalIgnoreCase)
-                  || assetPath.EndsWith("_MetallicSmoothness.png", StringComparison.OrdinalIgnoreCase)
-                  || assetPath.EndsWith("_ID_AO.png", StringComparison.OrdinalIgnoreCase))
+                  || assetPath.EndsWith("_MetallicSmoothness.png", StringComparison.OrdinalIgnoreCase))
             {
                 ti.textureType = TextureImporterType.Default;
                 ti.sRGBTexture = false;

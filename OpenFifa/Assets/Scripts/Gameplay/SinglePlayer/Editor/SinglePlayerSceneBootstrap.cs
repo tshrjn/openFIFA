@@ -316,11 +316,46 @@ namespace OpenFifa.Gameplay.SinglePlayer.Editor
                 m.renderQueue = (int)RenderQueue.Transparent;
                 AssetDatabase.CreateAsset(m, particlesPath);
             }
+            EnsureHeroPropShaderKeep();
             EnsureSimpleShaderKeep("OpenFifa/Eye", ShaderKeepFolder + "/KeepEye.mat", "KeepEye");
             EnsureSimpleShaderKeep("OpenFifa/Hair", ShaderKeepFolder + "/KeepHair.mat", "KeepHair");
             EnsureSimpleShaderKeep("OpenFifa/SkyDome", ShaderKeepFolder + "/KeepSkyDome.mat", "KeepSkyDome");
             EnsureSimpleShaderKeep("OpenFifa/Turf", ShaderKeepFolder + "/KeepTurfCustom.mat", "KeepTurfCustom");
             AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>
+        /// URP/Lit templates for HyperrealAssetBinder's stadium hero props (goal frame, dugout, broadcast camera):
+        /// opaque PBR (_NORMALMAP, _METALLICSPECGLOSSMAP, _OCCLUSIONMAP) and the transparent dugout polycarbonate.
+        /// </summary>
+        private static void EnsureHeroPropShaderKeep()
+        {
+            var lit = Shader.Find("Universal Render Pipeline/Lit");
+            if (lit == null) return;
+            string opaquePath = ShaderKeepFolder + "/KeepHeroPropLit.mat";
+            if (AssetDatabase.LoadAssetAtPath<Material>(opaquePath) == null)
+            {
+                var m = new Material(lit) { name = "KeepHeroPropLit" };
+                m.EnableKeyword("_NORMALMAP");
+                m.EnableKeyword("_METALLICSPECGLOSSMAP");
+                m.EnableKeyword("_OCCLUSIONMAP");
+                AssetDatabase.CreateAsset(m, opaquePath);
+            }
+            string transparentPath = ShaderKeepFolder + "/KeepHeroPropLitTransparent.mat";
+            if (AssetDatabase.LoadAssetAtPath<Material>(transparentPath) == null)
+            {
+                var m = new Material(lit) { name = "KeepHeroPropLitTransparent" };
+                m.SetFloat("_Surface", 1f);
+                m.SetFloat("_Blend", 0f);
+                m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_ZWrite", 0f);
+                m.SetFloat("_Cull", (float)CullMode.Off);
+                m.SetOverrideTag("RenderType", "Transparent");
+                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.renderQueue = (int)RenderQueue.Transparent;
+                AssetDatabase.CreateAsset(m, transparentPath);
+            }
         }
 
         private static void EnsureSimpleShaderKeep(string shaderName, string assetPath, string matName)

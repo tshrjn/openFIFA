@@ -16,8 +16,9 @@ expansion joint on the tile edge, bug holes, rain/dirt streaks) built as a displ
 Designed to be mapped at ~1.0-1.2 m per tile (boards 125-150 mm, one joint per tile).
 
 Outputs (repo-relative)
-  OpenFifa/Assets/Resources/Art/Turf/Turf_Blades_{Albedo,Normal,Roughness,AO}.png        2048^2
-  OpenFifa/Assets/Resources/Art/Stadium/StadiumConcrete_{Albedo,Normal,Roughness}.png      1024^2
+  OpenFifa/Assets/Resources/Art/Turf/Turf_Blades_Normal.png                              2048^2 (runtime)
+  OpenFifa/Assets/Art/Hyperreal/Turf/Turf_Blades_{Albedo,Roughness,AO}.png              2048^2
+  OpenFifa/Assets/Art/Hyperreal/Stadium/StadiumConcrete_{Albedo,Normal,Roughness}.png   1024^2
   <review>/turf_macro_and_tiled.png, <review>/concrete_preview.png, <review>/*.blend
 
 Normal maps are tangent space, OpenGL (+Y up / green = +V), which is what Unity expects.
@@ -40,9 +41,11 @@ import hyperreal_capture as hc  # noqa: E402
 from hyperreal_capture import NB, coll, log, periodic_noise, sample_periodic  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-TURF_DIR = os.path.join(REPO, "OpenFifa/Assets/Resources/Art/Turf")
-STADIUM_DIR = os.path.join(REPO, "OpenFifa/Assets/Resources/Art/Stadium")
-REVIEW_DEFAULT = "/home/linuxuser/GameDev/review/blender-hyperreal/track_b"
+# Only maps the game loads at runtime go under Resources/ (everything there ships in the player build).
+TURF_DIR = os.path.join(REPO, "OpenFifa/Assets/Resources/Art/Turf")          # Turf_Blades_Normal (runtime)
+TURF_SRC_DIR = os.path.join(REPO, "OpenFifa/Assets/Art/Hyperreal/Turf")      # albedo/roughness/AO (authoring)
+STADIUM_DIR = os.path.join(REPO, "OpenFifa/Assets/Art/Hyperreal/Stadium")    # concrete (not wired yet)
+REVIEW_DEFAULT = os.path.expanduser("~/GameDev/review/blender-hyperreal/track_b")
 TURF_AO_DIST = 0.012   # inter-blade cavity radius (m); larger radii measure canopy-wide shading instead
 
 
@@ -369,6 +372,25 @@ def preview_render(sc, path, samples, res=(960, 540)):
     log(f"rendered {path} in {time.time() - t0:.0f}s")
 
 
+def recentre_normal_map(nrm):
+    """Rotate every texel so the map's mean normal is +Z. The blades all lean toward +V (mowing lay), which would
+    otherwise tilt the whole pitch ~35 deg at every mip in Unity's detail-normal slot; the per-stripe lean lives in
+    the game's base normal map. A single global rotation keeps the blade detail and the tile's periodic edges."""
+    n = nrm[..., :3] * 2.0 - 1.0
+    n = n / np.linalg.norm(n, axis=-1, keepdims=True)
+    m = n.reshape(-1, 3).mean(0)
+    m = m / np.linalg.norm(m)
+    v = np.cross(m, (0.0, 0.0, 1.0))
+    s, c = np.linalg.norm(v), m[2]
+    if s < 1e-6:
+        return nrm
+    k = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    r = n @ (np.eye(3) + k + k @ k * ((1 - c) / (s * s))).T
+    r = r / np.linalg.norm(r, axis=-1, keepdims=True)
+    log(f"turf normal recentred: mean {m.round(3)} -> {r.reshape(-1, 3).mean(0).round(3)}")
+    return (r + 1.0) * 0.5
+
+
 def run_turf(args):
     t0 = time.time()
     sc = hc.reset_scene()
@@ -376,15 +398,17 @@ def run_turf(args):
     caps = hc.ortho_capture(["albedo", "normal", "rough", "ao"], args.res, 0.0, 0.0, 1.0, 0.5, args.samples,
                             "/tmp/hyperreal_capture/turf")
     alb = caps["albedo"][..., :3]
-    nrm = hc.normalize_normal_map(caps["normal"])
+    nrm = recentre_normal_map(hc.normalize_normal_map(caps["normal"]))
     rough = caps["rough"][..., 0]
     ao = np.clip(caps["ao"][..., 0], 0, 1)
     for name, arr in (("Albedo", alb), ("Normal", nrm), ("Roughness", rough), ("AO", ao)):
         hc.seam_report(arr if arr.ndim == 3 else arr[..., None].repeat(3, -1), f"Turf {name}")
-    hc.save_png(alb, os.path.join(TURF_DIR, "Turf_Blades_Albedo.png"), srgb=True)
+    os.makedirs(TURF_DIR, exist_ok=True)
+    os.makedirs(TURF_SRC_DIR, exist_ok=True)
+    hc.save_png(alb, os.path.join(TURF_SRC_DIR, "Turf_Blades_Albedo.png"), srgb=True)
     hc.save_png(nrm, os.path.join(TURF_DIR, "Turf_Blades_Normal.png"))
-    hc.save_png(rough, os.path.join(TURF_DIR, "Turf_Blades_Roughness.png"))
-    hc.save_png(ao, os.path.join(TURF_DIR, "Turf_Blades_AO.png"))
+    hc.save_png(rough, os.path.join(TURF_SRC_DIR, "Turf_Blades_Roughness.png"))
+    hc.save_png(ao, os.path.join(TURF_SRC_DIR, "Turf_Blades_AO.png"))
     log(f"normal mean (decoded) {(nrm.reshape(-1, 3).mean(0) * 2 - 1)}")
     log(f"albedo mean linear {alb.reshape(-1, 3).mean(0)}, rough mean {rough.mean():.3f}, ao mean {ao.mean():.3f}")
     if not args.skip_macro:
@@ -529,6 +553,7 @@ def run_concrete(args):
     alb, nrm, rough = caps["albedo"][..., :3], hc.normalize_normal_map(caps["normal"]), caps["rough"][..., 0]
     for name, arr in (("Albedo", alb), ("Normal", nrm)):
         hc.seam_report(arr, f"Concrete {name}")
+    os.makedirs(STADIUM_DIR, exist_ok=True)
     hc.save_png(alb, os.path.join(STADIUM_DIR, "StadiumConcrete_Albedo.png"), srgb=True)
     hc.save_png(nrm, os.path.join(STADIUM_DIR, "StadiumConcrete_Normal.png"))
     hc.save_png(rough, os.path.join(STADIUM_DIR, "StadiumConcrete_Roughness.png"))
@@ -538,7 +563,7 @@ def run_concrete(args):
 
 
 # ================================================================================================== PREVIEW
-def pbr_material(name, folder, prefix, tiles, ao=False, normal_strength=1.0):
+def pbr_material(name, folder, prefix, tiles, ao=False, normal_strength=1.0, normal_folder=None):
     """Unity-equivalent PBR material from the baked PNGs (albedo sRGB, others Non-Color, OpenGL normal)."""
     m = bpy.data.materials.new(name)
     nb = NB(m)
@@ -550,7 +575,8 @@ def pbr_material(name, folder, prefix, tiles, ao=False, normal_strength=1.0):
     nb.link(nb.n("ShaderNodeTexCoord").outputs["UV"], mapping.inputs["Vector"])
 
     def tex(suffix, cs):
-        img = bpy.data.images.load(os.path.join(folder, f"{prefix}_{suffix}.png"), check_existing=True)
+        src = normal_folder if (suffix == "Normal" and normal_folder) else folder
+        img = bpy.data.images.load(os.path.join(src, f"{prefix}_{suffix}.png"), check_existing=True)
         img.colorspace_settings.name = cs
         t = nb.n("ShaderNodeTexImage", _image=img, _interpolation='Cubic')
         nb.link(mapping.outputs["Vector"], t.inputs["Vector"])
@@ -574,7 +600,8 @@ def run_preview(args):
     verts = [(-1.5, -1.5, 0), (1.5, -1.5, 0), (1.5, 1.5, 0), (-1.5, 1.5, 0)]
     ob = hc.new_mesh_object("TURF_Tiled3x3", verts, [(0, 1, 2, 3)], coll("Hero"),
                             uvs=[(0, 0), (1, 0), (1, 1), (0, 1)], smooth=False)
-    ob.data.materials.append(pbr_material("MAT_TurfBaked", TURF_DIR, "Turf_Blades", (3, 3), ao=0.35))
+    ob.data.materials.append(pbr_material("MAT_TurfBaked", TURF_SRC_DIR, "Turf_Blades", (3, 3), ao=0.35,
+                                          normal_folder=TURF_DIR))
     add_daylight(sc, 10.0, 25.0, sun_energy=4.0, sky_strength=0.35)       # low sun ahead: grazing sheen
     add_camera(sc, (0.0, -1.45, 2.55), (0.0, 0.12, 0.0), 35, 0)
     tiled = os.path.join(args.review, "_turf_tiled.png")

@@ -25,7 +25,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hyperreal_lib as H  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Runtime-loaded props/maps go under Resources/ (it ships whole in the player); authoring-only outputs
+# (the not-yet-wired corner flag, and Roughness maps already packed into MetallicSmoothness.a) go to ART_SRC.
 ART = os.path.join(REPO, "OpenFifa", "Assets", "Resources", "Art", "Stadium")
+ART_SRC = os.path.join(REPO, "OpenFifa", "Assets", "Art", "Hyperreal", "Stadium")
 
 HIGH = dict(name="high", seg=32, seg_s=16, bev=3, curve=48, high=True)
 LOW = dict(name="low", seg=16, seg_s=8, bev=1, curve=20, high=False)
@@ -34,7 +37,7 @@ LOW = dict(name="low", seg=16, seg_s=8, bev=1, curve=20, high=False)
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     a = {"stage": "all", "only": "goal,flag,dugout,camera", "samples": 64, "threads": 6, "pct": 100, "shot": "",
-         "review": "/home/linuxuser/GameDev/review/blender-hyperreal/track_a"}
+         "review": os.path.expanduser("~/GameDev/review/blender-hyperreal/track_a")}
     i = 0
     while i < len(argv):
         k = argv[i].lstrip("-").replace("-", "_")
@@ -1193,7 +1196,7 @@ PROPS = {
     "goal": dict(builder=build_goal, prefix="GoalFrame", fbx="GoalFrame_Pro.fbx", tex=2048, budget=18000,
                  slots={"default": "M_GoalFrame"}, ext=0.008, ray=0.02, blend="stadium_goal.blend"),
     "flag": dict(builder=build_flag, prefix="CornerFlag", fbx="CornerFlag_Pro.fbx", tex=1024, budget=3000,
-                 slots={"default": "M_CornerFlag"}, ext=0.006, ray=0.012, blend="stadium_kit.blend"),
+                 slots={"default": "M_CornerFlag"}, ext=0.006, ray=0.012, blend="stadium_kit.blend", out=ART_SRC),
     "camera": dict(builder=build_camera, prefix="BroadcastCamera", fbx="BroadcastCamera_Pro.fbx", tex=1024,
                    budget=10000, slots={"default": "M_BroadcastCamera"}, ext=0.006, ray=0.015,
                    blend="stadium_kit.blend"),
@@ -1201,6 +1204,11 @@ PROPS = {
                    slots={"default": "M_Dugout", "MAT_Dugout_Polycarb": "M_Dugout_Polycarb"}, ext=0.01, ray=0.03,
                    blend="stadium_dugout.blend"),
 }
+
+
+def prop_dir(spec):
+    """Output folder of a prop's FBX and runtime maps: Resources/Art/Stadium unless the spec says otherwise."""
+    return spec.get("out", ART)
 
 
 def set_slots(spec):
@@ -1412,12 +1420,16 @@ def stage_bake(a):
             spec = PROPS[key]
             high = [o for o in bpy.data.collections[f"Hero_{key}"].objects if o.type == 'MESH']
             low = bpy.data.objects[f"{spec['prefix']}_Low"]
-            maps = H.bake_maps(high, low, ART, spec["prefix"], size=spec["tex"],
+            out = prop_dir(spec)
+            maps = H.bake_maps(high, low, out, spec["prefix"], size=spec["tex"],
                                maps=('Albedo', 'Normal', 'Roughness', 'AO', 'Metallic'),
                                extrusion=spec["ext"], max_ray=spec["ray"], ao_samples=48)
             H.pack_metallic_smoothness(maps['Metallic'], maps['Roughness'],
-                                       os.path.join(ART, f"{spec['prefix']}_MetallicSmoothness.png"))
+                                       os.path.join(out, f"{spec['prefix']}_MetallicSmoothness.png"))
             os.remove(maps['Metallic'])
+            # Roughness is already in MetallicSmoothness.a: keep the raw map out of Resources/.
+            os.makedirs(ART_SRC, exist_ok=True)
+            os.replace(maps['Roughness'], os.path.join(ART_SRC, f"{spec['prefix']}_Roughness.png"))
             tmp = bpy.data.images.get(f"{spec['prefix']}_Metallic")
             if tmp:
                 bpy.data.images.remove(tmp)
@@ -1437,7 +1449,7 @@ def stage_export(a):
             ex = bpy.data.objects.new(spec["fbx"][:-4], low.data.copy())
             scene.collection.objects.link(ex)
             ex.data.name = spec["fbx"][:-4] + "_Mesh"
-            path = H.export_fbx(ex, os.path.join(ART, spec["fbx"]))
+            path = H.export_fbx(ex, os.path.join(prop_dir(spec), spec["fbx"]))
             bpy.data.objects.remove(ex)
             rep = H.verify_fbx(path)
             rep["tri_budget"] = spec["budget"]
@@ -1446,11 +1458,12 @@ def stage_export(a):
         for key in SCENES[sk][1]:
             spec = PROPS[key]
             low = bpy.data.objects[f"{spec['prefix']}_Low"]
-            maps = {k: os.path.join(ART, f"{spec['prefix']}_{k}.png") for k in ("Albedo", "Normal", "Roughness", "AO")}
+            maps = {k: os.path.join(prop_dir(spec), f"{spec['prefix']}_{k}.png") for k in ("Albedo", "Normal", "AO")}
+            maps["Roughness"] = os.path.join(ART_SRC, f"{spec['prefix']}_Roughness.png")
             pm = H.baked_preview_material(f"MAT_BakeCheck_{key}", maps)
             nt = pm.node_tree
             msn = H.nd(nt, "ShaderNodeTexImage", (-600, -900))
-            msn.image = bpy.data.images.load(os.path.join(ART, f"{spec['prefix']}_MetallicSmoothness.png"))
+            msn.image = bpy.data.images.load(os.path.join(prop_dir(spec), f"{spec['prefix']}_MetallicSmoothness.png"))
             msn.image.colorspace_settings.name = 'Non-Color'
             H.lk(nt, msn.outputs['Color'], H.bsdf_of(pm).inputs['Metallic'])
             for i in range(len(low.material_slots)):

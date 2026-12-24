@@ -83,12 +83,19 @@ blender -b --factory-startup --python tools/blender/build_stadium_hero_props.py 
     --stage all [--only goal,flag,dugout,camera] [--samples 64] [--pct 50]
 ```
 
+Only what the game loads at runtime goes under `Resources/` (Unity ships that folder whole in the player). Authoring
+outputs nothing loads yet go to `Assets/Art/Hyperreal/` (imported, kept out of the build).
+
 | Asset | FBX | Maps | Notes |
 |---|---|---|---|
-| Goal frame | `Resources/Art/Stadium/GoalFrame_Pro.fbx` | `GoalFrame_*` 2048 | inner opening 7.32 x 2.44 m, depth 2.20 m |
-| Corner flag | `Resources/Art/Stadium/CornerFlag_Pro.fbx` | `CornerFlag_*` 1024 | pole 1.55 m |
-| Dugout | `Resources/Art/Stadium/Dugout_Pro.fbx` | `Dugout_*` 2048 | slots `M_Dugout` + `M_Dugout_Polycarb` (transparent) |
+| Goal frame | `Resources/Art/Stadium/GoalFrame_Pro.fbx` | `GoalFrame_{Albedo,Normal,MetallicSmoothness,AO}` 2048 | inner opening 7.32 x 2.44 m, depth 2.255 m; the game scales depth so the rear bar meets the net bottom (2.0 m) |
+| Dugout | `Resources/Art/Stadium/Dugout_Pro.fbx` | `Dugout_*` 2048 | slots `M_Dugout` + `M_Dugout_Polycarb` (transparent); opens toward Unity +Z, back wall at z = -1.5 |
 | Broadcast camera | `Resources/Art/Stadium/BroadcastCamera_Pro.fbx` | `BroadcastCamera_*` 1024 | lens faces Unity +Z (forward) |
+| Corner flag | `Art/Hyperreal/Stadium/CornerFlag_Pro.fbx` | `CornerFlag_*` 1024 | pole 1.55 m; not wired yet |
+| Raw roughness | | `Art/Hyperreal/Stadium/*_Roughness.png` | already packed into `*_MetallicSmoothness.png` alpha |
+
+Runtime materials clone the URP/Lit templates in `Resources/OpenFootball/ShaderKeep/KeepHeroPropLit*.mat` so the player
+build keeps their keyword variants; add a keep material if you bind a new keyword set.
 
 - Normal maps are tangent space, OpenGL (+Y): set the Unity texture type to *Normal map*; no green flip.
 - `*_MetallicSmoothness.png` is the URP Lit metallic map: R = metallic, A = smoothness (1 - roughness). Albedo is
@@ -100,3 +107,17 @@ blender -b --factory-startup --python tools/blender/build_stadium_hero_props.py 
 - The goal net, grass, stands and LED boards in the renders are render-only set dressing; they are not exported.
 - Verify the exports the way Unity sees them (identity transform, tris, UV overlap, manifold, sizes):
   `blender -b --factory-startup --python tools/blender/verify_hyperreal_fbx.py -- --out report.json`
+
+### Turf, concrete and hair bakes
+
+```bash
+blender -b --factory-startup --python tools/blender/bake_hyperreal_turf.py -- --stage all          # turf + concrete
+blender -b --factory-startup --python tools/blender/build_hyperreal_hair_grooms.py -- --stage all  # hair atlas + grooms
+```
+
+- `Resources/Art/Turf/Turf_Blades_Normal.png` is the only runtime turf map: a 1 m periodic tile used as the pitch
+  detail normal (`TurfTextures`, tiers with `TurfDetailSize >= 512`). The bake re-centres it so its mean normal is +Z
+  (the mowing lean comes from the game's per-stripe base normal). The baked albedo is full-colour, not a neutral x2
+  detail albedo, so it stays in `Art/Hyperreal/Turf/` with the AO and roughness.
+- Concrete (`Art/Hyperreal/Stadium/StadiumConcrete_*`) and the hair grooms (`Art/Hyperreal/Hair/`) are not wired into
+  the game yet.

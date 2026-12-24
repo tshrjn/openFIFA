@@ -38,9 +38,10 @@ import hyperreal_capture as hc  # noqa: E402
 from hyperreal_capture import NB, coll, log  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-HAIR_DIR = os.path.join(REPO, "OpenFifa/Assets/Resources/Art/Hair")
+# Not under Resources/: nothing loads the grooms at runtime yet, and Resources/ ships whole in the player.
+HAIR_DIR = os.path.join(REPO, "OpenFifa/Assets/Art/Hyperreal/Hair")
 ATHLETE = os.path.join(REPO, "OpenFifa/Assets/Art/Characters/Athlete/Athlete.fbx")
-REVIEW_DEFAULT = "/home/linuxuser/GameDev/review/blender-hyperreal/track_b"
+REVIEW_DEFAULT = os.path.expanduser("~/GameDev/review/blender-hyperreal/track_b")
 STRIP_W = 0.25
 STRIP_MARGIN = 0.006          # 12 px gutter per side so mip levels never bleed between strips
 

@@ -826,13 +826,13 @@ namespace OpenFifa.Gameplay
             foreach (var ac in Layout.DugoutCentres)
             {
                 string dName = "Dugout " + n++;
-                // Dugout_Pro.fbx: back wall at local z = -1.5 (Blender +Y), open canopy front at z = +0.5. Face the
-                // opening towards the pitch (-Out) and sit the back wall on the procedural dugout's back plane d1.
+                // Dugout_Pro opens along its local +Z: face it at the pitch (-Out) with its back wall on the procedural
+                // dugout's back plane d1, at native scale (6 m mesh centred in the DugoutWidth slot).
                 var proDugout = HyperrealAssetBinder.TryInstantiateDugout(
-                    transform, dName, W(s, d1 - HyperrealAssetBinder.DugoutBackDepth, ac, 0f),
-                    Quaternion.LookRotation(-Out(s), Vector3.up), sp.DugoutWidth);
+                    transform, dName, W(s, d1, ac, 0f), Quaternion.LookRotation(-Out(s), Vector3.up));
                 if (proDugout != null)
                 {
+                    CountProp(proDugout);
                     _nearParts.Add(null);
                     _nearNames.Add(dName);
                     _nearOccluders.Add(proDugout.GetComponentInChildren<Renderer>());
@@ -861,17 +861,31 @@ namespace OpenFifa.Gameplay
 
         private void BuildPitchsideBroadcastCameras()
         {
-            // Place pitchside broadcast box-lens cameras behind each goal corner aiming toward the penalty spot.
+            // One pitchside broadcast box-lens camera per end, behind the goal line to one side of the goal, panned
+            // (yaw only) towards a point on the centre line in front of that goal.
+            var sp = Layout.Spec;
             var ends = new[] { StandSide.HomeEnd, StandSide.AwayEnd };
             for (int i = 0; i < ends.Length; i++)
             {
                 var end = ends[i];
-                var camPos = W(end, 2.8f, Layout.HalfExtent(end) * 0.45f, 0f);
-                var lookTarget = W(end, -8.0f, 0f, 1.2f);
-                var dir = lookTarget - camPos;
+                var camPos = W(end, sp.PitchsideCameraSetback, Layout.HalfExtent(end) * sp.PitchsideCameraLateralFraction, 0f);
+                var dir = W(end, -sp.PitchsideCameraAimDistance, 0f, 0f) - camPos;
                 dir.y = 0f;
                 var rot = dir.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(dir.normalized, Vector3.up) : Quaternion.identity;
-                HyperrealAssetBinder.TryInstantiateBroadcastCamera(transform, "BroadcastCamera_" + end, camPos, rot);
+                CountProp(HyperrealAssetBinder.TryInstantiateBroadcastCamera(transform, "BroadcastCamera_" + end, camPos, rot));
+            }
+        }
+
+        /// <summary>Adds an instantiated hero prop's triangles and submeshes to the stadium budget diagnostics.</summary>
+        private void CountProp(GameObject prop)
+        {
+            if (prop == null) return;
+            foreach (var mf in prop.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var m = mf.sharedMesh;
+                if (m == null) continue;
+                for (int sub = 0; sub < m.subMeshCount; sub++) TriangleCount += (int)(m.GetIndexCount(sub) / 3);
+                DrawCalls += m.subMeshCount;
             }
         }
 

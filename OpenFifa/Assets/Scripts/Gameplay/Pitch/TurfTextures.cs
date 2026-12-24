@@ -23,6 +23,9 @@ namespace OpenFifa.Gameplay
         public const string CustomTemplateResource = "OpenFootball/ShaderKeep/KeepTurfCustom";
         public const string CustomShaderName = "OpenFifa/Turf";
         public const string TemplateResource = "OpenFootball/ShaderKeep/KeepTurfLit";
+
+        /// <summary>Smallest quality-tier TurfDetailSize that uses the 2K baked blade normal instead of the procedural one.</summary>
+        public const int BakedDetailNormalMinSize = 512;
         public const int BaseWidth = 1024, BaseHeight = 512, NormalWidth = 512, NormalHeight = 256, DetailSize = 512;
 
         private static readonly Dictionary<string, Material> Cache = new Dictionary<string, Material>();
@@ -77,12 +80,13 @@ namespace OpenFifa.Gameplay
             byte[] detailBytes = TurfMath.DetailAlbedo(ds, eff);
             ApplyMicroBladeSpeckle(detailBytes, ds, eff.Seed);
             var detail = MakeTexture("TurfDetail", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, compress, detailBytes);
+            // The 2K baked blade normal is skipped on low-detail tiers to keep their memory budget.
             Texture2D detailN;
-            float detailTileMetres = eff.DetailTileMetres;
-            if (HyperrealAssetBinder.TryLoadTurfBladeDetailNormal(out var bakedDetailN))
+            float normalTileMetres = eff.DetailTileMetres;
+            if (ds >= BakedDetailNormalMinSize && HyperrealAssetBinder.TryLoadTurfBladeDetailNormal(out var bakedDetailN))
             {
                 detailN = bakedDetailN;
-                detailTileMetres = 1.6f; // 1m x 1m physical 3D ryegrass Cycles bake tiled crisply without repetition
+                normalTileMetres = HyperrealAssetBinder.TurfBladeTileMetres; // physical size of the periodic bake
             }
             else
             {
@@ -101,9 +105,12 @@ namespace OpenFifa.Gameplay
             SetTex(mat, "_DetailNormalMap", detailN);
             SetFloat(mat, "_DetailAlbedoMapScale", 1.25f);
             SetFloat(mat, "_DetailNormalMapScale", 0.85f);
-            TurfMath.DetailTiling(surfaceLength, surfaceWidth, detailTileMetres, out float tx, out float ty);
+            // Albedo speckle keeps the configured DetailTileMetres; the normal uses its own tile (OpenFifa/Turf samples
+            // each with its own _ST; URP Lit reuses the albedo _ST for both, so there the albedo tiling wins).
+            TurfMath.DetailTiling(surfaceLength, surfaceWidth, eff.DetailTileMetres, out float tx, out float ty);
+            TurfMath.DetailTiling(surfaceLength, surfaceWidth, normalTileMetres, out float nx, out float ny);
             if (mat.HasProperty("_DetailAlbedoMap")) mat.SetTextureScale("_DetailAlbedoMap", new Vector2(tx, ty));
-            if (mat.HasProperty("_DetailNormalMap")) mat.SetTextureScale("_DetailNormalMap", new Vector2(tx, ty));
+            if (mat.HasProperty("_DetailNormalMap")) mat.SetTextureScale("_DetailNormalMap", new Vector2(nx, ny));
             SetFloat(mat, "_Metallic", 0f);
             SetFloat(mat, "_Smoothness", 1f);               // multiplier on the base-map alpha
             SetFloat(mat, "_SmoothnessTextureChannel", 1f); // albedo alpha

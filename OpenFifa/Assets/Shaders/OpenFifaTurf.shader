@@ -211,6 +211,7 @@ Shader "OpenFifa/Turf"
                 float2 baseUV = TRANSFORM_TEX(input.uv, _BaseMap);
                 float2 bumpUV = TRANSFORM_TEX(input.uv, _BumpMap);
                 float2 detailUV = TRANSFORM_TEX(input.uv, _DetailAlbedoMap);
+                float2 detailNormalUV = TRANSFORM_TEX(input.uv, _DetailNormalMap); // own tile: baked blade normal is 1 m
 
                 half4 baseSample = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, baseUV);
                 half3 baseAlbedo = baseSample.rgb * _BaseColor.rgb;
@@ -222,7 +223,7 @@ Shader "OpenFifa/Turf"
 
                 half3 detailAlbedo = SAMPLE_TEXTURE2D(_DetailAlbedoMap, sampler_DetailAlbedoMap, detailUV).rgb;
                 half3 detailMod = half(2.0) * detailAlbedo * _DetailAlbedoMapScale - _DetailAlbedoMapScale + half(1.0);
-                half3 detailNormalTS = normalize(UnpackNormalScale(SAMPLE_TEXTURE2D(_DetailNormalMap, sampler_DetailNormalMap, detailUV), _DetailNormalMapScale));
+                half3 detailNormalTS = normalize(UnpackNormalScale(SAMPLE_TEXTURE2D(_DetailNormalMap, sampler_DetailNormalMap, detailNormalUV), _DetailNormalMapScale));
                 half3 normalTS = BlendNormalRNM(baseNormalTS, detailNormalTS);
 
                 // World-space anti-aliased multi-scale grass micro-relief

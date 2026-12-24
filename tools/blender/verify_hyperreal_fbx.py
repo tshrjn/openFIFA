@@ -15,10 +15,11 @@ import bpy
 import numpy as np
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ART = os.path.join(REPO, "OpenFifa", "Assets", "Resources", "Art")
-ASSETS = [("Stadium", "GoalFrame_Pro.fbx", "GoalFrame"),
-          ("Stadium", "CornerFlag_Pro.fbx", "CornerFlag"), ("Stadium", "Dugout_Pro.fbx", "Dugout"),
-          ("Stadium", "BroadcastCamera_Pro.fbx", "BroadcastCamera")]
+ART = os.path.join(REPO, "OpenFifa", "Assets", "Resources", "Art", "Stadium")       # runtime-loaded props
+ART_SRC = os.path.join(REPO, "OpenFifa", "Assets", "Art", "Hyperreal", "Stadium")  # authoring-only props
+ASSETS = [(ART, "GoalFrame_Pro.fbx", "GoalFrame"),
+          (ART_SRC, "CornerFlag_Pro.fbx", "CornerFlag"), (ART, "Dugout_Pro.fbx", "Dugout"),
+          (ART, "BroadcastCamera_Pro.fbx", "BroadcastCamera")]
 
 
 def uv_overlap_ratio(me, res=1024):
@@ -52,7 +53,7 @@ def main():
     out = argv[argv.index("--out") + 1] if "--out" in argv else None
     report = {}
     for folder, fbx, prefix in ASSETS:
-        path = os.path.join(ART, folder, fbx)
+        path = os.path.join(folder, fbx)
         if not os.path.exists(path):
             report[fbx] = {"missing": True}
             continue
@@ -83,8 +84,8 @@ def main():
                 "bounds_min": [round(float(v), 4) for v in co.min(0)], "bounds_max": [round(float(v), 4) for v in co.max(0)],
                 "size": [round(float(v), 4) for v in co.max(0) - co.min(0)],
             })
-        tex = sorted(f for f in os.listdir(os.path.join(ART, folder)) if f.startswith(prefix + "_") and f.endswith(".png"))
-        rep["textures"] = {f: round(os.path.getsize(os.path.join(ART, folder, f)) / 1e6, 2) for f in tex}
+        tex = sorted(f for f in os.listdir(folder) if f.startswith(prefix + "_") and f.endswith(".png"))
+        rep["textures"] = {f: round(os.path.getsize(os.path.join(folder, f)) / 1e6, 2) for f in tex}
         report[fbx] = rep
         print(fbx, json.dumps(rep))
     if out:
