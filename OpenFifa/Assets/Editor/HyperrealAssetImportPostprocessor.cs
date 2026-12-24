@@ -6,15 +6,30 @@ namespace OpenFifa.Editor
 {
     /// <summary>
     /// Enforces deterministic PBR texture and FBX import settings for Blender-authored hyperreal assets
-    /// under <c>Assets/Resources/Art/</c> (match ball, stadium props, Cycles-baked turf &amp; hair maps).
+    /// under <c>Assets/Resources/Art/{Stadium,Turf,Hair}/</c> (stadium props, Cycles-baked turf &amp; hair maps).
+    /// <c>Art/Ball/</c> is deliberately excluded: the 12-panel MatchBall_Pro owns its import settings in its
+    /// .meta files (4K maps, URP material asset) and must not be clamped or re-wrapped here.
     /// </summary>
     public sealed class HyperrealAssetImportPostprocessor : AssetPostprocessor
     {
-        private const string ArtRoot = "Assets/Resources/Art/";
+        private static readonly string[] Roots =
+        {
+            "Assets/Resources/Art/Stadium/",
+            "Assets/Resources/Art/Turf/",
+            "Assets/Resources/Art/Hair/",
+        };
 
-        public override uint GetVersion() => 1u;
+        public override uint GetVersion() => 2u;
 
-        private bool IsHyperrealAsset => assetPath.StartsWith(ArtRoot, StringComparison.OrdinalIgnoreCase);
+        private bool IsHyperrealAsset
+        {
+            get
+            {
+                foreach (var root in Roots)
+                    if (assetPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
+            }
+        }
 
         private void OnPreprocessModel()
         {

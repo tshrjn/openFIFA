@@ -16,7 +16,7 @@ import numpy as np
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ART = os.path.join(REPO, "OpenFifa", "Assets", "Resources", "Art")
-ASSETS = [("Ball", "MatchBall_Pro.fbx", "MatchBall"), ("Stadium", "GoalFrame_Pro.fbx", "GoalFrame"),
+ASSETS = [("Stadium", "GoalFrame_Pro.fbx", "GoalFrame"),
           ("Stadium", "CornerFlag_Pro.fbx", "CornerFlag"), ("Stadium", "Dugout_Pro.fbx", "Dugout"),
           ("Stadium", "BroadcastCamera_Pro.fbx", "BroadcastCamera")]
 

@@ -826,10 +826,11 @@ namespace OpenFifa.Gameplay
             foreach (var ac in Layout.DugoutCentres)
             {
                 string dName = "Dugout " + n++;
-                float dMid = d0 + sp.DugoutDepth * 0.5f;
+                // Dugout_Pro.fbx: back wall at local z = -1.5 (Blender +Y), open canopy front at z = +0.5. Face the
+                // opening towards the pitch (-Out) and sit the back wall on the procedural dugout's back plane d1.
                 var proDugout = HyperrealAssetBinder.TryInstantiateDugout(
-                    transform, dName, W(s, dMid, ac, 0f),
-                    Quaternion.LookRotation(Out(s), Vector3.up), sp.DugoutWidth);
+                    transform, dName, W(s, d1 - HyperrealAssetBinder.DugoutBackDepth, ac, 0f),
+                    Quaternion.LookRotation(-Out(s), Vector3.up), sp.DugoutWidth);
                 if (proDugout != null)
                 {
                     _nearParts.Add(null);

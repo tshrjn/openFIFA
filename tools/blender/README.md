@@ -70,16 +70,14 @@ The script takes about 7 s and is deterministic. It runs these steps:
 - **Licences**: MakeHuman / MPFB assets (base mesh, targets, rigs, weights) are CC0. The MPFB code is GPL-3 but
   it never ships in the game; only its output does.
 
-## Hyperreal props: match ball + stadium hero props
+## Hyperreal props: stadium hero props
 
 Shared helpers live in `hyperreal_lib.py` (Cycles/AgX setup, blender-assembly sweeps and checks, high-to-low baking,
-Unity FBX export and re-import verification, numpy grass). Both scripts run in stages so a single stage can be
+Unity FBX export and re-import verification, numpy grass). The scripts run in stages so a single stage can be
 re-run. Editable `.blend` files and inspection renders go to the review directory (default
 `~/GameDev/review/blender-hyperreal/track_a`, override with `--review`), never into git.
 
 ```bash
-# match ball: build -> render (ball_hero.png, ball_macro.png) -> bake 2K maps -> export + bake-check render
-blender -b --factory-startup --python tools/blender/build_match_ball_pro.py -- --stage all --samples 64
 # goal frame, corner flag, dugout, broadcast camera (scenes: goal, dugout, kit = flag + camera)
 blender -b --factory-startup --python tools/blender/build_stadium_hero_props.py -- \
     --stage all [--only goal,flag,dugout,camera] [--samples 64] [--pct 50]
@@ -87,7 +85,6 @@ blender -b --factory-startup --python tools/blender/build_stadium_hero_props.py 
 
 | Asset | FBX | Maps | Notes |
 |---|---|---|---|
-| Match ball | `Resources/Art/Ball/MatchBall_Pro.fbx` | `MatchBall_{Albedo,Normal,Roughness,AO}.png` 2048 | radius 0.500 m, drop-in for `PrimitiveType.Sphere` |
 | Goal frame | `Resources/Art/Stadium/GoalFrame_Pro.fbx` | `GoalFrame_*` 2048 | inner opening 7.32 x 2.44 m, depth 2.20 m |
 | Corner flag | `Resources/Art/Stadium/CornerFlag_Pro.fbx` | `CornerFlag_*` 1024 | pole 1.55 m |
 | Dugout | `Resources/Art/Stadium/Dugout_Pro.fbx` | `Dugout_*` 2048 | slots `M_Dugout` + `M_Dugout_Polycarb` (transparent) |
@@ -98,6 +95,8 @@ blender -b --factory-startup --python tools/blender/build_stadium_hero_props.py 
   sRGB. Normal, Roughness, AO and MetallicSmoothness are linear: untick *sRGB* on import.
 - Axes: exported with -Z forward / Y up and the space transform baked, so the Unity import has rotation 0 and scale 1.
   Blender +Y (goal depth, dugout back) becomes Unity -Z, and Blender +X becomes Unity -X.
+- The match ball is not built here: `Resources/Art/Ball/` holds the 12-panel `MatchBall_Pro` (r = 0.11 m) from the
+  ball-physics work, with its own URP material and import settings.
 - The goal net, grass, stands and LED boards in the renders are render-only set dressing; they are not exported.
 - Verify the exports the way Unity sees them (identity transform, tris, UV overlap, manifold, sizes):
   `blender -b --factory-startup --python tools/blender/verify_hyperreal_fbx.py -- --out report.json`

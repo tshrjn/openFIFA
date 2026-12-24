@@ -1,6 +1,6 @@
 """Shared helpers for the hyperreal prop pipeline (headless Blender 5.2, Cycles CPU).
 
-Used by build_match_ball_pro.py and build_stadium_hero_props.py. Covers:
+Used by build_stadium_hero_props.py. Covers:
   * scene / Cycles / AgX setup and a numpy post pass (grain + vignette, no compositor API dependency)
   * blender-assembly helpers: size=2 boxes, make_beam, swept tubes with mitred corners, verify_bounds/overlap, audit
   * Principled material + node helpers (Blender 4.x/5.x socket names)

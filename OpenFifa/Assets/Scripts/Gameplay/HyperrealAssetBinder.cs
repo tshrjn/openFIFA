@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 namespace OpenFifa.Gameplay
 {
     /// <summary>
-    /// Loads and caches Blender-authored hyperreal hero meshes and Cycles-baked 2K PBR maps from
+    /// Loads and caches Blender-authored hyperreal stadium hero meshes and Cycles-baked 2K PBR maps from
     /// <c>Resources/Art/</c>, binding them cleanly to URP/Lit materials with graceful fallback when
     /// any asset is absent (e.g. stripped headless builds or unit tests).
     /// </summary>
@@ -28,22 +28,6 @@ namespace OpenFifa.Gameplay
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
 
         /// <summary>
-        /// Instantiates the 1.0m-diameter thermally-bonded 32-panel Blender pro match ball with 2K PBR maps.
-        /// Returns null if the asset is not present so callers can fall back to the procedural sphere.
-        /// </summary>
-        public static GameObject TryInstantiateMatchBall()
-        {
-            var prefab = Resources.Load<GameObject>("Art/Ball/MatchBall_Pro");
-            if (prefab == null) return null;
-
-            var go = UnityEngine.Object.Instantiate(prefab);
-            go.name = "Ball";
-            var mat = GetOrBuildPbrMaterial("Art/Ball/MatchBall", defaultSmoothness: 0.68f, bumpScale: 1.0f);
-            if (mat != null) ApplyMaterial(go, mat, polycarbSlotName: null);
-            return go;
-        }
-
-        /// <summary>
         /// Instantiates the FIFA-regulation (7.32m x 2.44m) Blender goal frame with curved rear stanchions and 2K PBR maps.
         /// Returns null if the asset is not present.
         /// </summary>
@@ -55,8 +39,10 @@ namespace OpenFifa.Gameplay
             var go = UnityEngine.Object.Instantiate(prefab, parent, false);
             go.name = "GoalFrame_Pro";
             go.transform.localPosition = new Vector3(0f, 0f, goalLineZ);
-            // Exported with axis_forward=-Z, axis_up=Y: Blender +Y (behind goal line) maps to Unity +Z.
-            go.transform.localRotation = side > 0 ? Quaternion.identity : Quaternion.Euler(0f, 180f, 0f);
+            // Exported with axis_forward=-Z, axis_up=Y: Blender +Y (behind the goal line) imports as Unity local -Z
+            // (the FBX spans z = -2.25..+0.12), so the +Z goal (side > 0) is turned 180 degrees to put the frame
+            // behind its goal line and the -Z goal keeps the import orientation.
+            go.transform.localRotation = GoalFrameRotation(side);
             float sx = goalWidth / 7.32f;
             float sy = goalHeight / 2.44f;
             go.transform.localScale = new Vector3(sx, sy, 1f);
@@ -67,7 +53,18 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
+        /// Rotation that puts the goal frame's depth (FBX local -Z) behind the goal line of the goal at
+        /// <c>side * HalfLength</c>, i.e. pointing away from the pitch centre.
+        /// </summary>
+        public static Quaternion GoalFrameRotation(int side) =>
+            side > 0 ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+
+        /// <summary>Distance from the Dugout_Pro origin to its back wall (FBX local -Z), in metres.</summary>
+        public const float DugoutBackDepth = 1.5f;
+
+        /// <summary>
         /// Instantiates the 6.0m Blender technical-area dugout with translucent polycarbonate canopy and 8 Recaro seats.
+        /// The opening faces local +Z, so pass a rotation whose forward points at the pitch.
         /// </summary>
         public static GameObject TryInstantiateDugout(Transform parent, string name, Vector3 position, Quaternion rotation, float targetWidth)
         {
@@ -105,13 +102,13 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
-        /// Loads Cycles-baked 2K physical 3D ryegrass blade Albedo &amp; Normal detail maps when present.
+        /// Loads the Cycles-baked 2K physical 3D ryegrass blade normal map (tangent space, 1 m tile) when present.
+        /// The baked albedo is not offered: it is a full-colour map, not a neutral x2 detail albedo.
         /// </summary>
-        public static bool TryLoadTurfBladeDetailMaps(out Texture2D albedo, out Texture2D normal)
+        public static bool TryLoadTurfBladeDetailNormal(out Texture2D normal)
         {
-            albedo = Resources.Load<Texture2D>("Art/Turf/Turf_Blades_Albedo");
             normal = Resources.Load<Texture2D>("Art/Turf/Turf_Blades_Normal");
-            return albedo != null && normal != null;
+            return normal != null;
         }
 
         private static Material GetOrBuildPbrMaterial(string resourcePrefix, float defaultSmoothness, float bumpScale)

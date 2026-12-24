@@ -71,19 +71,21 @@ namespace OpenFifa.Gameplay
             var normal = MakeTexture("TurfNormal", nw, nh, true, TextureWrapMode.Clamp, q.TurfBaseAniso, false,
                 TurfMath.BaseNormalMap(nw, nh, surfaceLength, surfaceWidth, fieldLength, fieldWidth, eff, ax));
 
-            Texture2D detail, detailN;
+            // The x2 detail albedo must stay the neutral (mean ~0.5, linear) procedural speckle: the Cycles bake's
+            // Turf_Blades_Albedo is a full-colour sRGB green (mean ~0.22/0.35/0.14) and would multiply the pitch
+            // several times darker. Only the baked blade normal map replaces its procedural counterpart.
+            byte[] detailBytes = TurfMath.DetailAlbedo(ds, eff);
+            ApplyMicroBladeSpeckle(detailBytes, ds, eff.Seed);
+            var detail = MakeTexture("TurfDetail", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, compress, detailBytes);
+            Texture2D detailN;
             float detailTileMetres = eff.DetailTileMetres;
-            if (HyperrealAssetBinder.TryLoadTurfBladeDetailMaps(out var bakedDetail, out var bakedDetailN))
+            if (HyperrealAssetBinder.TryLoadTurfBladeDetailNormal(out var bakedDetailN))
             {
-                detail = bakedDetail;
                 detailN = bakedDetailN;
                 detailTileMetres = 1.6f; // 1m x 1m physical 3D ryegrass Cycles bake tiled crisply without repetition
             }
             else
             {
-                byte[] detailBytes = TurfMath.DetailAlbedo(ds, eff);
-                ApplyMicroBladeSpeckle(detailBytes, ds, eff.Seed);
-                detail = MakeTexture("TurfDetail", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, compress, detailBytes);
                 detailN = MakeTexture("TurfDetailNormal", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, false,
                     TurfMath.DetailNormal(ds, eff, ax, 2.6f));
             }
