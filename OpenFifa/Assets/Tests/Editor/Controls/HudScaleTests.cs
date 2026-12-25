@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 using NUnit.Framework;
 using OpenFifa.Core;
+using OpenFifa.Gameplay.SinglePlayer;
 
 namespace OpenFifa.Tests.Editor
 {
@@ -32,19 +34,35 @@ namespace OpenFifa.Tests.Editor
             Assert.GreaterOrEqual(11f * 393f / refH, 8.5f);
         }
 
-        [Test]
-        public void IphoneSe_BottomRowFitsAtMaxScale()
+        [TestCase(1334, 750, 326f, 0f, TestName = "BottomRow_IphoneSe_Fits")]
+        [TestCase(2556, 1179, 460f, 177f, TestName = "BottomRow_Iphone16_FitsInsideSafeArea")]
+        [TestCase(2340, 1080, 476f, 150f, TestName = "BottomRow_Iphone13Mini_FitsInsideSafeArea")]
+        public void BottomRow_OnPhone_Fits(int widthPx, int heightPx, float dpi, float sideInsetPx)
         {
-            // SinglePlayerOffsideBanner plate: x SideInset(16)..16+Width(324). Radar: RadarWidth(190) centred.
-            float canvasH = HudScale.ReferenceHeight(720f, HudScale.ForScreen(1334, 750, 326f, true));
-            float canvasW = canvasH * 1334f / 750f;
-            float radarLeft = canvasW * 0.5f - 95f;
-            Assert.Greater(radarLeft, 16f + 324f, $"Offside plate overlaps the radar: canvas {canvasW:F0}x{canvasH:F0}");
-            Assert.Greater(radarLeft, 16f + 230f, "Nameplate overlaps the radar");
+            // Offside plate and nameplate sit bottom-left, the radar bottom-centre, all inside the safe area.
+            float canvasH = HudScale.ReferenceHeight(SinglePlayerHudCanvas.RefHeight, HudScale.ForScreen(widthPx, heightPx, dpi, true));
+            float safeW = canvasH * (widthPx - 2f * sideInsetPx) / heightPx;
+            float radarLeft = (safeW - SinglePlayerHudCanvas.RadarWidth) * 0.5f;
+            Assert.Greater(radarLeft, SinglePlayerHudCanvas.SideInset + SinglePlayerOffsideBanner.Width,
+                $"Offside plate overlaps the radar: safe area {safeW:F0}x{canvasH:F0}");
+            Assert.Greater(radarLeft, SinglePlayerHudCanvas.SideInset + SinglePlayerHudCanvas.PanelWidth, "Nameplate overlaps the radar");
         }
 
-        // Subtitle band: BottomInset(20) + RadarHeight(105) + 6, height 34.
-        private const float SubBottom = 131f, SubTop = 165f, SubW = 520f, Gap = 8f;
+        // The broadcast overlay canvas is not enlarged, so its plates below the scorebug must move down with the scaled HUD.
+        [TestCase(1f)]
+        [TestCase(1.2f)]
+        [TestCase(HudScale.MaxScale)]
+        public void OverlayOffsetBelow_Scorebug_KeepsDesignedGap(float scale)
+        {
+            const float design = 64f, bottom = SinglePlayerHudCanvas.ScorebugBottom;
+            float top = HudScale.OverlayOffsetBelow(design, bottom, scale);
+            Assert.AreEqual(design - bottom, top - bottom * scale, 1e-3f, $"Plate at {top:F1}, scorebug ends at {bottom * scale:F1}");
+        }
+
+        [Test] public void OverlayOffsetBelow_Unscaled_IsDesignOffset() => Assert.AreEqual(64f, HudScale.OverlayOffsetBelow(64f, 53f, 1f), 0f);
+
+        private const float SubBottom = SinglePlayerHudCanvas.BottomInset + SinglePlayerHudCanvas.RadarHeight + 6f;
+        private const float SubTop = SubBottom + SinglePlayerHudCanvas.SubtitleHeight, SubW = SinglePlayerHudCanvas.SubtitleWidth, Gap = 8f;
 
         private static void AssertClear(float width, float canvasH, TouchLayout layout, float bandBottom = SubBottom, float bandTop = SubTop)
         {

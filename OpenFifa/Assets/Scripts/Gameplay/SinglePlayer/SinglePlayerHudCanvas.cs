@@ -30,8 +30,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public Canvas Canvas { get; private set; }
         public SafeAreaRoot SafeArea { get; private set; }
 
+        /// <summary>How much larger than its 720-unit design the HUD is drawn (1 on iPad, desktop and external displays).</summary>
+        public float Scale => RefHeight / _canvasRefHeight;
+
         // Layout (canvas units).
-        public const float ScorebugHeight = 34f;
+        public const float ScorebugHeight = 34f, ScorebugTopInset = 16f, ScorebugFrame = 3f;
+        /// <summary>Bottom edge of the scorebug's backing frame, from the top of the safe area.</summary>
+        public const float ScorebugBottom = ScorebugTopInset + ScorebugHeight + ScorebugFrame;
         public const float PanelWidth = 230f, PanelHeight = 46f, SideInset = 16f, BottomInset = 20f;
         public const float RadarWidth = 190f, RadarHeight = 105f, RadarOpacity = 0.65f;
         public const float SubtitleHeight = 34f, SubtitleWidth = 520f;
@@ -235,9 +240,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
             float mainW = chip + crest + team + score + team + crest + chip;
             float totalW = mainW + halfW + clockW;
 
-            var bug = MakeRect(root, "Scorebug", new Vector2(0f, 1f), new Vector2(20f, -16f), new Vector2(totalW, ScorebugHeight));
+            var bug = MakeRect(root, "Scorebug", new Vector2(0f, 1f), new Vector2(20f, -ScorebugTopInset), new Vector2(totalW, ScorebugHeight));
             // Opaque dark broadcast backing frame so the scorebug & clock never bleed into pitchside LED ribbons behind it.
-            Img(bug, "OuterBackdrop", new Vector2(-4f, -3f), new Vector2(totalW + 8f, ScorebugHeight + 6f), new Color(0.03f, 0.04f, 0.06f, 0.96f));
+            Img(bug, "OuterBackdrop", new Vector2(-4f, -ScorebugFrame), new Vector2(totalW + 8f, ScorebugHeight + 2f * ScorebugFrame), new Color(0.03f, 0.04f, 0.06f, 0.96f));
             var back = Img(bug, "Back", Vector2.zero, new Vector2(mainW, ScorebugHeight), EaFcTheme.PanelDark);
             back.sprite = EaFcTheme.ChamferFillSprite;
             back.type = Image.Type.Sliced;

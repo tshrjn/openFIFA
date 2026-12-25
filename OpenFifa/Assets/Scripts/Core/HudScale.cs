@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 using System;
 
 namespace OpenFifa.Core
@@ -35,6 +36,14 @@ namespace OpenFifa.Core
 
         /// <summary>Canvas reference height to use for a given base height and scale factor.</summary>
         public static float ReferenceHeight(float baseHeight, float scale) => scale > 1f ? baseHeight / scale : baseHeight;
+
+        /// <summary>
+        /// Top offset for something drawn on an unscaled overlay canvas just below a HUD element. Moves
+        /// <paramref name="designOffset"/> down by however much the element's bottom edge (HUD canvas units from the top)
+        /// grew at <paramref name="scale"/>, so the designed gap between the two is kept.
+        /// </summary>
+        public static float OverlayOffsetBelow(float designOffset, float elementBottom, float scale) =>
+            designOffset + elementBottom * Math.Max(0f, scale - 1f);
 
         /// <summary>
         /// Width for a bar centred on the screen whose vertical band (canvas units from the screen's bottom edge) must not

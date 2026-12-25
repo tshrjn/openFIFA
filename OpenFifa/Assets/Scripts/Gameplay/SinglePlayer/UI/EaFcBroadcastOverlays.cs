@@ -20,6 +20,10 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
     {
         private readonly SinglePlayerMatchController _c;
         private readonly RectTransform _root;
+        private SinglePlayerHudCanvas _hud;
+
+        // Top offset of the goal splash and the tactic toast: just below the scorebug at its design size.
+        private const float BelowScorebugTop = 64f;
 
         // Matchday intro
         private RectTransform _introPlate;
@@ -310,6 +314,18 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             _introPlate.anchoredPosition = new Vector2(0f, y);
         }
 
+        /// <summary>
+        /// Keeps a top-anchored plate below the scorebug. This canvas is not enlarged on small phones but the HUD's is
+        /// (<see cref="SinglePlayerHudCanvas.Scale"/>), so at a fixed offset the plate would cover the scorebug's lower edge.
+        /// </summary>
+        private void PlaceBelowScorebug(RectTransform plate)
+        {
+            if (_hud == null) _hud = _c.GetComponent<SinglePlayerHudCanvas>();
+            float top = HudScale.OverlayOffsetBelow(BelowScorebugTop, SinglePlayerHudCanvas.ScorebugBottom, _hud != null ? _hud.Scale : 1f);
+            var pos = new Vector2(plate.anchoredPosition.x, -top);
+            if (plate.anchoredPosition != pos) plate.anchoredPosition = pos;
+        }
+
         private void TickGoal(float dt, EaFcScreenState state)
         {
             if (_goalBanner == null) return;
@@ -328,6 +344,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             float inEase = 1f - Mathf.Pow(1f - Mathf.Clamp01(elapsed / 0.12f), 3f);
             float outAlpha = Mathf.Clamp01(_goalTimer / 0.35f);
             float alpha = Mathf.Min(inEase, outAlpha);
+            PlaceBelowScorebug(_goalBanner);
             _goalBannerGroup.alpha = alpha;
             _goalLowerGroup.alpha = alpha;
             _goalBanner.localScale = new Vector3(Mathf.Lerp(0.90f, 1f, inEase), 1f, 1f);
@@ -372,6 +389,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                 _tacticSub.text = "D-PAD QUICK TACTIC";
                 _tacticAccent.color = trap ? EaFcTheme.AccentCyan : EaFcTheme.AccentVolt;
             }
+            PlaceBelowScorebug(_tacticPlate);
             _tacticGroup.alpha = 1f;
         }
 
@@ -451,7 +469,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         {
             // Top splash ribbon (subtle broadcast dark-glass styling, no arcade neon border)
             _goalBanner = EaFcTheme.MakeRect(_root, "GoalSplash", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-                new Vector2(0.5f, 1f), new Vector2(0f, -64f), new Vector2(360f, 48f));
+                new Vector2(0.5f, 1f), new Vector2(0f, -BelowScorebugTop), new Vector2(360f, 48f));
             _goalBannerGroup = _goalBanner.gameObject.AddComponent<CanvasGroup>();
             EaFcTheme.AddGlassCard(_goalBanner, "Card", EaFcTheme.PanelDark, EaFcTheme.BorderBright, true);
             _goalTitle = EaFcTheme.AddText(_goalBanner, "GoalText", "GOAL!", 26f, FontStyles.Bold, EaFcTheme.TextPrimary, TextAlignmentOptions.Center);
@@ -515,7 +533,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         private void BuildQuickTacticToast()
         {
             _tacticPlate = EaFcTheme.MakeRect(_root, "QuickTacticToast", new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(0f, 1f), new Vector2(20f, -64f), new Vector2(240f, 44f));
+                new Vector2(0f, 1f), new Vector2(20f, -BelowScorebugTop), new Vector2(240f, 44f));
             _tacticGroup = _tacticPlate.gameObject.AddComponent<CanvasGroup>();
             EaFcTheme.AddGlassCard(_tacticPlate, "Card", EaFcTheme.PanelDark, EaFcTheme.BorderSubtle, true);
             _tacticAccent = EaFcTheme.AddRectImage(_tacticPlate, "Accent", new Vector2(0f, 0f), new Vector2(0f, 1f),
