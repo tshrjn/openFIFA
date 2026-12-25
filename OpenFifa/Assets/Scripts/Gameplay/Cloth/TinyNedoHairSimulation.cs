@@ -28,6 +28,7 @@ namespace OpenFifa.Gameplay
         private static readonly int RibbonCountId = Shader.PropertyToID("_RibbonVertCount");
 
         private const float SegmentLength = 0.017f;
+        private const float RibbonWidth = 0.011f;
 
         [Header("Tiny-NeDO Hair Dynamics")]
         [SerializeField] private float _maxSimDistance = 14f;
@@ -202,6 +203,18 @@ namespace OpenFifa.Gameplay
             float dt = Mathf.Clamp(Time.deltaTime, 1e-4f, 0.033f);
 
             Vector3 headPos = _headBone.position;
+            if (Time.deltaTime <= 0f && _rodsBoundOnMat && (headPos - _prevHeadPos).sqrMagnitude < 1e-6f)
+            {
+                // Time is frozen (offside presentation, pause): hold the strands, but keep the ribbons facing the camera.
+                var frozenCam = Camera.main;
+                if (frozenCam != null)
+                {
+                    Vector3 eye = frozenCam.transform.position;
+                    _rodShader.SetVector("_CamPosWidth", new Vector4(eye.x, eye.y, eye.z, RibbonWidth));
+                    _rodShader.Dispatch(_kRib, (_numNodes + 63) / 64, 1, 1);
+                }
+                return;
+            }
             Vector3 instVel = (headPos - _prevHeadPos) / dt;
             _prevHeadPos = headPos;
             bool teleported = instVel.sqrMagnitude > 225f;
@@ -295,7 +308,7 @@ namespace OpenFifa.Gameplay
             _rodShader.SetVector("_HeadVel", _smoothedHeadVel);
             _rodShader.SetVector("_HeadCenterRadius", new Vector4(headPos.x, headPos.y + 0.06f, headPos.z, 0.095f));
             _rodShader.SetVector("_HeadAxesScale", new Vector4(0.95f, 1.12f, 1.18f, 0.35f));
-            _rodShader.SetVector("_CamPosWidth", new Vector4(camPos.x, camPos.y, camPos.z, 0.011f));
+            _rodShader.SetVector("_CamPosWidth", new Vector4(camPos.x, camPos.y, camPos.z, RibbonWidth));
 
             _rodShader.Dispatch(_kClear, (_numNodes * 4 + 63) / 64, 1, 1);
             _rodShader.Dispatch(_kGrad, (Mathf.Max(_numSegs, _numBends) + 63) / 64, 1, 1);

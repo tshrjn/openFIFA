@@ -59,7 +59,15 @@
 - The gait table is in athlete units, so the athlete's 1.05 stride scale is no longer applied a second time. Sprint is
   9.0 m/s, not 7.31: the polished clip has the library clip's legs, so its stride did not get shorter.
 - Beards, stubble and buzz cuts have a base density under the new sparse shaft tile, which alone covered ~6% of a beard.
-- Hair rods step after the animation driver, replay and camera, so a ponytail no longer lags the floor-clearance lift.
+- `Gen_GkDive_R` no longer carries its own 78 degree body roll: the animation driver already rolls every dive, and the
+  two together put the keeper head down. Do not key a root roll or drop into the dive clips.
+- Foot grounding had flattened the authored jumps. Jumps are now explicit (`ClipSpec.Hops`) and added on top of the
+  grounded curve. Known issue, older than this change: Volley, PowerShot, ThrowIn, Stumble, Shield, GkCatch, the
+  high/low dives, both new-style celebrations and the skill moves still use the opposite Front-Back signs from the ones
+  documented in `FootballAnimationBuilder.Poses`, so for example the kicking thigh is back at contact. Re-pose them in
+  the editor.
+- Sculpted hair uses normals of its own surface; before, almost every vertex fell back to a smooth skull normal.
+- Hair rods hold still while time is frozen, and step after the animation driver, replay and camera, so a ponytail no longer lags the floor-clearance lift.
 - Braids keep the cropped sculpt. The shipped cloth normal/AO maps are the ones baked with the shipped `Athlete.fbx`.
 
 **Decisions**: turning the cloth off is preferred over tuning it blind; none of it has ever run on a hardware GPU.

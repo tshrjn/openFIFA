@@ -75,7 +75,7 @@ shorts (elastic waistband, separated athletic thigh cuffs) meshes around the MPF
 and DAT contact truncation), bakes high-res tangent-space Normal (`1024x1024`) and smoothed AO (`512x512`) maps onto a
 standardized Kit UV0 atlas (front/back torso, left/right sleeves, shorts), transfers smooth `game_engine` skeleton
 weights with strict collar-yoke and per-leg shorts separation, encodes Vertex Color channels (`R=Tiny-NeDO pin`,
-`G=garment ID 0/0.65/1.0`, `B=AO`, `A=exterior`), prunes deep hidden interior torso faces, and exports skinned
+`G=garment ID 0/0.65/1.0` sRGB (shorts read as 0.38 linear), `B=AO`, `A=0 interior / 0.58 collar / 1 exterior`), prunes deep hidden interior torso faces, and exports skinned
 `Athlete_LOD0/1/2` (~17.0k / 7.7k / 3.4k tris) within iPad budgets.
 
 The maps go straight to `Resources/Cloth/`, where `AthleteBody.ApplyGarmentMaps` loads them. Commit them together with

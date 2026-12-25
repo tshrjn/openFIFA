@@ -10,9 +10,9 @@ plus optional Blender preview renders.
 
 Vertex Color (`Col`) channel convention read by OpenFifaKit.shader and TinyNedoJerseyCloth:
   R = Tiny-NeDO runtime pin weight (1.0 = pinned to collar/shoulders/waistband, 0.0 = free cloth)
-  G = Garment surface tag (0.0 = Body/Skin/Socks/Boots, 0.5 = 3D Shorts cloth, 1.0 = 3D Jersey cloth)
+  G = Garment surface tag (0.0 = Body/Skin/Socks/Boots, 0.65 sRGB = 0.38 linear = 3D Shorts cloth, 1.0 = 3D Jersey cloth)
   B = Cloth ambient occlusion / crease cavity (0.25..1.0)
-  A = Exterior (1.0) vs hem/cuff interior lip (0.0)
+  A = Exterior (1.0), crew collar (0.58) or hem/cuff interior lip (0.0)
 
 Usage (from the repo root):
   blender -b --factory-startup --python tools/blender/athlete_cloth.py -- \

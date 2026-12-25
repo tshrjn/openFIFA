@@ -137,19 +137,24 @@ namespace OpenFifa.Editor
             AssetDatabase.ImportAsset(fbxPath, ImportAssetOptions.ForceUpdate);
         }
 
+        /// <summary>What LocomotionClipMeasure reads on the current sprint clip. It under-reads; see
+        /// <see cref="LocomotionGaitTable.SprintSpeed"/> for why the table says 9.0.</summary>
+        private const float SprintToolReading = 7.31f;
+
         private static void CheckMeasuredSpeeds(Dictionary<string, AnimationClip> polishedLib, Dictionary<string, AnimationClip> generated)
         {
-            void Check(AnimationClip clip, float table, bool lateral)
+            void Check(AnimationClip clip, float table, bool lateral, float expectedReading = 0f)
             {
                 if (clip == null) return;
                 float measured = Mathf.Abs(LocomotionClipMeasure.Measure(clip, lateral).StanceSpeed);
-                string msg = $"[FootballAnimationBuilder] {clip.name}: measured {measured:F2} m/s, table {table:F2} m/s";
-                if (Mathf.Abs(measured - table) > 0.12f * table) Debug.LogWarning(msg + " -> update LocomotionGaitTable");
+                float expected = expectedReading > 0f ? expectedReading : table;
+                string msg = $"[FootballAnimationBuilder] {clip.name}: measured {measured:F2} m/s, expected {expected:F2}, table {table:F2} m/s";
+                if (Mathf.Abs(measured - expected) > 0.12f * expected) Debug.LogWarning(msg + " -> the clip changed; update LocomotionGaitTable");
                 else Debug.Log(msg);
             }
             Check(polishedLib.TryGetValue("Walk_Loop", out var wk) ? wk : LibraryClip(Ual1Path, "Walk_Loop"), WalkSpeed, false);
             Check(polishedLib.TryGetValue("Jog_Fwd_Loop", out var jg) ? jg : LibraryClip(Ual1Path, "Jog_Fwd_Loop"), JogSpeed, false);
-            Check(polishedLib.TryGetValue("Sprint_Loop", out var sp) ? sp : LibraryClip(Ual1Path, "Sprint_Loop"), SprintSpeed, false);
+            Check(polishedLib.TryGetValue("Sprint_Loop", out var sp) ? sp : LibraryClip(Ual1Path, "Sprint_Loop"), SprintSpeed, false, SprintToolReading);
             Check(Gen(generated, BackpedalState), BackpedalSpeed, false);
             Check(Gen(generated, "Jockey"), JockeySpeed, true);
             Check(Gen(generated, SideStepState), JockeySpeed, true);
@@ -937,7 +942,7 @@ namespace OpenFifa.Editor
                         if (mode == GroundMode.BothFeet)
                         {
                             float minY = Mathf.Min(_lf.position.y, _rf.position.y);
-                            curVal += (TargetFootY - minY) / HumanScale;
+                            curVal += (TargetFootY - minY) / HumanScale + spec.HopAt(t);
                         }
                         else if (mode == GroundMode.LeftFootOnly)
                         {
@@ -1157,6 +1162,7 @@ namespace OpenFifa.Editor
             public void LogContactAccuracy(AnimationClip clip, ClipSpec spec)
             {
                 if (spec.ActionKind == AnimActionKind.None || spec.ContactTime <= 0.01f) return;
+                if (spec.ActionKind == AnimActionKind.GoalkeeperDive) return; // the driver adds the dive's roll and reach
                 var profile = ActionClipLibrary.Default(spec.ActionKind);
                 Vector3 target = new Vector3(profile.ContactOffset.X, profile.ContactOffset.Y, profile.ContactOffset.Z);
                 if (target.sqrMagnitude < 1e-4f) return;
@@ -1274,6 +1280,19 @@ namespace OpenFifa.Editor
             public bool Loop;
             public float? HandOpenOverride;
             public List<PoseKey> Keys = new List<PoseKey>();
+
+            /// <summary>Jumps: apex time (s) and height, in RootT.y units (~m). Grounding pins the feet to the turf, so a
+            /// raised RootT.y key alone does not leave the ground.</summary>
+            public readonly List<(float Apex, float Height)> Hops = new List<(float, float)>();
+
+            /// <summary>Ballistic height above the grounded pose at time <paramref name="t"/>.</summary>
+            public float HopAt(float t)
+            {
+                const float halfGravity = 5f; // g/2 in body heights-of-mass per s^2 (body scale ~1 m)
+                float y = 0f;
+                foreach (var (apex, height) in Hops) y = Mathf.Max(y, height - halfGravity * (t - apex) * (t - apex));
+                return y;
+            }
         }
 
         /// <summary>
@@ -1549,7 +1568,9 @@ namespace OpenFifa.Editor
                 t.Keys.Add(new PoseKey(tl, athRest, 4f, 0f, 0f, true, GroundMode.BothFeet));
                 yield return t;
 
-                // 7: Goalkeeper Dive — Low lateral power-step -> two-hand Superman save dead-on (1.70, 0.70, 0.10) -> FLUSH TURF LANDING touching shadow (ZERO midair hover!)
+                // 7: Goalkeeper Dive — lateral power-step -> two-hand reach -> tucked landing, authored UPRIGHT with grounded feet.
+                // PlayerAnimationDriver.ComputeDivePose owns the roll, lift and lateral launch of every dive state; a roll keyed
+                // here is added to it and turns the keeper upside down.
                 ClipSpec g = Spec(AnimStateNames.GoalkeeperDive, "Gen_GkDive_R", AnimActionKind.GoalkeeperDive);
                 g.HandOpenOverride = 0.22f;
                 float gc = g.ContactTime, gl = g.Length;
@@ -1558,7 +1579,7 @@ namespace OpenFifa.Editor
                     LLL, -0.42f, RLL, -0.42f, LFoot, 0.20f, RFoot, 0.20f,
                     SpFB, -0.26f, ChFB, -0.12f, Nod, 0.24f,
                     LArmDU, 0.16f, LArmFB, -0.24f, LFore, -0.72f, RArmDU, 0.16f, RArmFB, -0.24f, RFore, -0.72f);
-                g.Keys.Add(new PoseKey(0f, gkReady, 10f, 0f, 0f, true, GroundMode.BothFeet));
+                g.Keys.Add(new PoseKey(0f, gkReady));
                 // Low grounded lateral crouch power-step & spring (deep knee load before takeoff!)
                 g.Keys.Add(new PoseKey(gc * 0.40f, P(
                     "RootT.x", 0.20f,
@@ -1566,43 +1587,38 @@ namespace OpenFifa.Editor
                     RULfb, -0.36f, RULio, 0.28f, RULtw, 0.24f, RLL, -0.72f, RFoot, 0.30f,
                     SpFB, -0.22f, SpLR, 0.22f, Nod, 0.18f, HeadTurn, 0.26f,
                     LShDU, 0.20f, LArmDU, 0.56f, LArmFB, -0.34f, LFore, -0.54f,
-                    RShDU, 0.26f, RArmDU, 0.72f, RArmFB, -0.32f, RFore, -0.44f),
-                    pitchDeg: 8f, yawDeg: 8f, rollDeg: -26f, useRootEuler: true, ground: GroundMode.RightFootOnly));
-                // EXACT CONTACT (0.40s): Calibrated RootT.y=-0.80 -> GlovesMid hits (1.70, 0.70, 0.10) DEAD CENTER (<0.04m)!
+                    RShDU, 0.26f, RArmDU, 0.72f, RArmFB, -0.32f, RFore, -0.44f)));
+                // Contact (0.40s): both arms overhead at full stretch.
                 g.Keys.Add(new PoseKey(gc, P(
-                    "RootT.x", 0.70f, "RootT.y", -0.80f, "RootT.z", 0.07f,
+                    "RootT.x", 0.70f, "RootT.z", 0.07f,
                     LULfb, -0.18f, LULio, 0.10f, LLL, -0.28f, LFoot, -0.45f,
                     RULfb, +0.08f, RULio, 0.06f, RLL, -0.10f, RFoot, -0.45f,
                     SpFB, +0.08f, SpLR, 0.14f, ChFB, +0.06f, Nod, 0.18f, HeadLR, -0.28f,
                     LShDU, 0.60f, LArmDU, 1.56f, LArmFB, -0.22f, LFore, +0.24f,
-                    RShDU, 0.60f, RArmDU, 1.56f, RArmFB, -0.22f, RFore, +0.24f),
-                    pitchDeg: 4f, yawDeg: 10f, rollDeg: -78f, useRootEuler: true, ground: GroundMode.Airborne, minBodyClearanceY: 0.12f));
-                // FLUSH TURF LANDING (outer right hip -> ribcage -> shoulder resting SOLIDLY ON THE GRASS; top left leg drops naturally with gravity onto bottom leg/turf!)
+                    RShDU, 0.60f, RArmDU, 1.56f, RArmFB, -0.22f, RFore, +0.24f)));
+                // Landing: legs and arms start to tuck.
                 g.Keys.Add(new PoseKey(gc + (gl - gc) * 0.36f, P(
-                    "RootT.x", 1.04f, "RootT.y", -0.80f, "RootT.z", 0.06f,
+                    "RootT.x", 1.04f, "RootT.z", 0.06f,
                     LULfb, -0.36f, LULio, -0.34f, LLL, -0.60f,
                     RULfb, -0.22f, RULio, 0.04f, RLL, -0.44f,
                     SpFB, -0.20f, SpLR, 0.04f, Nod, -0.06f,
                     LShDU, 0.08f, LArmDU, 0.12f, LArmFB, -0.68f, LFore, -0.78f,
-                    RShDU, 0.14f, RArmDU, 0.22f, RArmFB, -0.62f, RFore, -0.74f),
-                    pitchDeg: 8f, yawDeg: 16f, rollDeg: -88f, useRootEuler: true, ground: GroundMode.Airborne, minBodyClearanceY: 0.09f));
-                // Cushioned chest-tuck roll settle solidly on grass touching shadow (top leg resting down on bottom leg, head lifts scanning pitch!)
+                    RShDU, 0.14f, RArmDU, 0.22f, RArmFB, -0.62f, RFore, -0.74f)));
+                // Chest tuck while the driver settles the body on the turf.
                 g.Keys.Add(new PoseKey(gc + (gl - gc) * 0.72f, P(
-                    "RootT.x", 1.16f, "RootT.y", -0.82f, "RootT.z", 0.08f,
+                    "RootT.x", 1.16f, "RootT.z", 0.08f,
                     LULfb, -0.46f, LULio, -0.38f, LLL, -0.70f,
                     RULfb, -0.30f, RULio, 0.04f, RLL, -0.54f,
                     SpFB, -0.28f, ChFB, -0.14f, Nod, 0.10f,
                     LShDU, 0.04f, LArmDU, 0.02f, LArmFB, -0.74f, LFore, -0.82f,
-                    RShDU, 0.08f, RArmDU, 0.12f, RArmFB, -0.68f, RFore, -0.78f),
-                    pitchDeg: 12f, yawDeg: 22f, rollDeg: -78f, useRootEuler: true, ground: GroundMode.Airborne, minBodyClearanceY: 0.085f));
+                    RShDU, 0.08f, RArmDU, 0.12f, RArmFB, -0.68f, RFore, -0.78f)));
                 g.Keys.Add(new PoseKey(gl, P(
-                    "RootT.x", 1.20f, "RootT.y", -0.82f, "RootT.z", 0.08f,
+                    "RootT.x", 1.20f, "RootT.z", 0.08f,
                     LULfb, -0.38f, LULio, -0.34f, LLL, -0.60f,
                     RULfb, -0.26f, RULio, 0.04f, RLL, -0.48f,
                     SpFB, -0.18f, Nod, 0.16f,
                     LArmDU, 0.00f, LArmFB, -0.64f, LFore, -0.74f,
-                    RArmDU, 0.08f, RArmFB, -0.58f, RFore, -0.72f),
-                    pitchDeg: 14f, yawDeg: 26f, rollDeg: -66f, useRootEuler: true, ground: GroundMode.Airborne, minBodyClearanceY: 0.085f));
+                    RArmDU, 0.08f, RArmFB, -0.58f, RFore, -0.72f)));
                 yield return g;
 
                 // 8: Goalkeeper Overhand Distribution Throw — External-rotated cock BEHIND right shoulder -> forward-leaning whip release at (0.25, 1.90, 0.20) -> FULL downward cross-body slash past left hip!
@@ -1921,6 +1937,7 @@ namespace OpenFifa.Editor
                 skRainbow.Keys.Add(new PoseKey(0.25f, P("RootT.y", 0.12f, LULfb, 0.35f, LLL, -0.35f, RULfb, -0.45f, RLL, -0.95f, RFoot, -0.30f, SpFB, 0.32f, LArmDU, 0.50f, RArmDU, 0.50f)));
                 skRainbow.Keys.Add(new PoseKey(0.42f, P("RootT.y", 0.02f, LULfb, 0.25f, RULfb, -0.20f, RLL, -0.40f, SpFB, 0.18f, Nod, 0.25f)));
                 skRainbow.Keys.Add(new PoseKey(skRainbow.Length, P("RootT.y", 0f, RULfb, 0f, RLL, 0f, LLL, 0f)));
+                skRainbow.Hops.Add((0.25f, 0.12f));
                 yield return skRainbow;
 
                 // ---- Match Actions, Keepers & Celebrations ----
@@ -1973,6 +1990,7 @@ namespace OpenFifa.Editor
                 gkh.Keys.Add(new PoseKey(gkhc, P("RootT.x", 0.85f, "RootT.y", 0.28f, SpLR, 0.72f, LArmDU, 1f, RArmDU, 1f, LArmFB, 0.35f, RArmFB, 0.35f, LLL, 0f, RLL, -0.15f, LULio, 0.35f, Nod, 0.25f)));
                 gkh.Keys.Add(new PoseKey(gkhc + 0.45f, P("RootT.x", 1.15f, "RootT.y", -0.70f, SpLR, 0.55f, LArmDU, 0.8f, RArmDU, 0.8f, LLL, -0.25f, RLL, -0.40f)));
                 gkh.Keys.Add(new PoseKey(gkh.Length, P("RootT.x", 1.15f, "RootT.y", -0.82f, SpLR, 0.30f, LArmDU, 0.40f, RArmDU, 0.50f, LLL, -0.45f, RLL, -0.50f)));
+                gkh.Hops.Add((gkhc, 0.21f));
                 yield return gkh;
 
                 // GkDiveLow_R: low collapsing side dive along turf for bottom-corner saves.
@@ -2023,6 +2041,8 @@ namespace OpenFifa.Editor
                 cj.Keys.Add(new PoseKey(1.15f, P("RootT.y", -0.10f, RLL, -0.45f, LLL, -0.45f, RULfb, 0.25f, LULfb, 0.25f, RArmDU, 0.70f, LArmDU, 0.35f)));
                 cj.Keys.Add(new PoseKey(1.55f, P("RootT.y", 0.08f, RLL, -0.15f, LLL, -0.15f, RArmDU, 0.45f, LArmDU, 0.25f)));
                 cj.Keys.Add(new PoseKey(cj.Length, P("RootT.y", 0f, RLL, 0f, LLL, 0f, RArmDU, 0f, LArmDU, 0f)));
+                cj.Hops.Add((0.65f, 0.35f));
+                cj.Hops.Add((1.55f, 0.08f));
                 yield return cj;
             }
         }

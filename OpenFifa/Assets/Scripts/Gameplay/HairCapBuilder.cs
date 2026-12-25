@@ -263,7 +263,7 @@ namespace OpenFifa.Gameplay
 
             mesh = new Mesh { name = "HairCap_" + style, hideFlags = HideFlags.DontSave };
             mesh.SetVertices(verts);
-            mesh.SetNormals(normals); // Analytical sculpted normals + preserved card tube normals!
+            mesh.SetNormals(normals); // sculpted-surface normals + the cards' own tube normals
             mesh.SetUVs(0, uvs);
             mesh.SetColors(colors);
             mesh.SetTriangles(tris, 0);
@@ -428,7 +428,6 @@ namespace OpenFifa.Gameplay
         {
             int baseIndex = verts.Count;
             float stripSelect = (style == HairStyle.Curly) ? 0.75f : 0.0f;
-            const float eps = 0.008f;
 
             // Precompute exact smooth hairline phi per longitude column -> ZERO stair-step grid boundary!
             var maxPhis = new float[lon + 1];
@@ -449,17 +448,7 @@ namespace OpenFifa.Gameplay
                     float phi = Mathf.Lerp(0.015f, maxPhi, v);
 
                     Vector3 p = EvalSculptedPoint(style, phi, theta, maxPhi, out float crownW, out float edgeFade, out float aoVal);
-                    float maxPhiNext = maxPhis[(i + 1) % lon];
-                    Vector3 pPhi = EvalSculptedPoint(style, Mathf.Min(phi + eps, maxPhi), theta, maxPhi, out _, out _, out _);
-                    Vector3 pThe = EvalSculptedPoint(style, Mathf.Min(phi, maxPhiNext), theta + eps, maxPhiNext, out _, out _, out _);
-                    Vector3 n = Vector3.Cross(pPhi - p, pThe - p);
-                    if (n.sqrMagnitude < 1e-10f) CraniumPoint(phi, theta, out _, out n);
-                    else
-                    {
-                        n.Normalize();
-                        CraniumPoint(phi, theta, out _, out var refN);
-                        if (Vector3.Dot(n, refN) < 0f) n = -n;
-                    }
+                    CraniumPoint(phi, theta, out _, out var n); // replaced below by the sculpted surface normal
 
                     verts.Add(KitToBone(p));
                     normals.Add(KitDirToBone(n));
@@ -476,6 +465,41 @@ namespace OpenFifa.Gameplay
                     int a = j * (lon + 1) + i, b = a + 1, c = a + lon + 1, d = c + 1;
                     tris.Add(baseIndex + a); tris.Add(baseIndex + c); tris.Add(baseIndex + b);
                     tris.Add(baseIndex + b); tris.Add(baseIndex + c); tris.Add(baseIndex + d);
+                }
+            }
+            SetSculptedNormals(verts, normals, baseIndex, lon, lat);
+        }
+
+        /// <summary>
+        /// Area-weighted smooth normals of the sculpted grid, so light follows the curls and waves. Only this grid is
+        /// touched: cards and tubes added to the same mesh keep their own normals. The seam column is stored twice and
+        /// shares one normal. On entry the normals hold the cranium direction, which picks the outward side.
+        /// </summary>
+        private static void SetSculptedNormals(List<Vector3> verts, List<Vector3> normals, int baseIndex, int lon, int lat)
+        {
+            int stride = lon + 1;
+            var sum = new Vector3[stride * (lat + 1)];
+            for (int j = 0; j < lat; j++)
+            {
+                for (int i = 0; i < lon; i++)
+                {
+                    int a = j * stride + i, b = a + 1, c = a + stride, d = c + 1;
+                    Vector3 pa = verts[baseIndex + a], pb = verts[baseIndex + b], pc = verts[baseIndex + c], pd = verts[baseIndex + d];
+                    Vector3 acb = Vector3.Cross(pc - pa, pb - pa), bcd = Vector3.Cross(pc - pb, pd - pb);
+                    sum[a] += acb; sum[c] += acb + bcd; sum[b] += acb + bcd; sum[d] += bcd;
+                }
+            }
+            for (int j = 0; j <= lat; j++)
+            {
+                int first = j * stride, last = first + lon;
+                sum[first] += sum[last];
+                sum[last] = sum[first];
+                for (int k = first; k <= last; k++)
+                {
+                    float len = sum[k].magnitude;
+                    if (len < 1e-12f) continue;
+                    Vector3 n = sum[k] / len;
+                    normals[baseIndex + k] = Vector3.Dot(n, normals[baseIndex + k]) < 0f ? -n : n;
                 }
             }
         }

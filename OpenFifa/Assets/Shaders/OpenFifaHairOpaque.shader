@@ -132,11 +132,26 @@ Shader "OpenFifa/HairOpaque"
             #pragma vertex SVert
             #pragma fragment SFrag
             #pragma multi_compile_instancing
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
             float3 _LightDirection;
+            float3 _LightPosition;
             struct Attr { float4 pos : POSITION; float3 nrm : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Vary { float4 posCS : SV_POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            Vary SVert(Attr i) { Vary o; UNITY_SETUP_INSTANCE_ID(i); UNITY_TRANSFER_INSTANCE_ID(i, o); o.posCS = ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(TransformObjectToWorld(i.pos.xyz), TransformObjectToWorldNormal(i.nrm), _LightDirection))); return o; }
+            Vary SVert(Attr i)
+            {
+                Vary o;
+                UNITY_SETUP_INSTANCE_ID(i);
+                UNITY_TRANSFER_INSTANCE_ID(i, o);
+                float3 posWS = TransformObjectToWorld(i.pos.xyz);
+            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                float3 lightDirWS = SafeNormalize(_LightPosition - posWS);
+            #else
+                float3 lightDirWS = _LightDirection;
+            #endif
+                o.posCS = ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(posWS, TransformObjectToWorldNormal(i.nrm), lightDirWS)));
+                return o;
+            }
             half4 SFrag(Vary i) : SV_Target { return 0; }
             ENDHLSL
         }

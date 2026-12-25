@@ -46,10 +46,10 @@ Run **OpenFifa > Animation > Build Footballer Animator**. In batch mode, use `-e
 
 1. Samples the Quaternius idle pose and writes placeholder humanoid clips into `Generated/`. Each clip is keyed as muscle offsets from that pose, so they all start and end on a valid idle. The clips are `Gen_Pass_R`, `Gen_Shot_R`, `Gen_Cross_R`, `Gen_FirstTouch_R`, `Gen_Header`, `Gen_TackleStand_R`, `Gen_GkDive_R`, `Gen_Jockey_R_Loop`, and two idle loops: `Gen_Idle_WeightShift_Loop` (3 s, weight rocks left/right, free knee softens) and `Gen_Ready_Loop` (1.2 s, knees bent, chest over the toes, small bounce). In each clip the contact pose sits exactly at `ActionClipProfile.ContactTime`, and the clip fires `OnActionContact` there.
 2. Creates `Controllers/Footballer.controller`:
-   - **Parameters:** `Speed`, `Forward`, `Strafe`, `TurnRate`, `LocoRate` (default 1), `ActionRate` (default 1), `Mirror`, `IdleVariant` (0..1), `Ready` (0..1).
+   - **Parameters:** `Speed`, `Forward`, `Strafe`, `TurnRate`, `LocoRate` (default 1), `ActionRate` (default 1), `Mirror`, `IdleVariant` (0..1), `Ready` (0..1), `Guard`.
    - **Base layer:** IK Pass is on.
    - **`Locomotion` state:** a 2D Freeform Directional blend tree on (`Strafe`, `Forward`) in m/s:
-     - idle at (0, 0): a nested 1D tree on `Ready` (0 = standing idles, 1 = `Gen_Ready_Loop`) over a 1D tree on `IdleVariant` (0 = UAL1 `Idle_Loop`, 1 = `Gen_Idle_WeightShift_Loop`). `PlayerAnimationDriver` drives both from `OpenFifa.Core.IdleVariety`: each player starts the locomotion state at his own idle phase and plays the idle at his own rate (0.85-1.15), swaps between the plain and weight-shift idle every 2.5-6 s, eases into the ready stance when the ball is within 12-20 m, and turns his head toward the ball in saccades (with an occasional shoulder check) through the Animator look-at. A controller built before these parameters existed still gets the phase/rate desync and the look-at;
+     - idle at (0, 0): a nested 1D tree on `Ready` (0 = standing idles, 1 = `Gen_Ready_Loop`) over a 1D tree on `IdleVariant` (0 = `Polished_Idle_Loop`, 1 = `Gen_Idle_WeightShift_Loop`). `PlayerAnimationDriver` drives both from `OpenFifa.Core.IdleVariety`: each player starts the locomotion state at his own idle phase and plays the idle at his own rate (0.85-1.15), swaps between the plain and weight-shift idle every 2.5-6 s, eases into the ready stance when the ball is within 12-20 m, and turns his head toward the ball in saccades (with an occasional shoulder check) through the Animator look-at. A controller built before these parameters existed still gets the phase/rate desync and the look-at;
      - walk at (0, 1.12);
      - jog at (0, 5.51);
      - sprint at (0, 9.0);
@@ -109,7 +109,7 @@ The driver then sends locomotion to motion matching instead of the blend tree. M
 
 - Run EditMode tests in category `FID_ANIM`: these are the timing, warp, stride, IK and trajectory solvers.
 - Put the mannequin in a scene with a stub `IPlayerAnimSource` and check four things:
-  1. no foot skating at 1.0, 5.9 and 8.5 m/s; if the feet skate, re-measure (OpenFootball > Animation > Measure Locomotion Clips) and update `LocomotionGaitTable`, then rebuild;
+  1. no foot skating at 1.12, 5.51 and 9.0 m/s; if the feet skate, re-measure (OpenFootball > Animation > Measure Locomotion Clips) and update `LocomotionGaitTable`, then rebuild. The tool under-reads the sprint (7.31 m/s on the current clip); the reason is on `LocomotionGaitTable.SprintSpeed`;
   2. a scheduled pass hits `ContactReached` with |error| < 1 frame;
   3. the strike foot visibly meets the ball;
   4. a left-footed action plays mirrored.

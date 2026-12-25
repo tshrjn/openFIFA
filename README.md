@@ -45,7 +45,7 @@
 
 OpenFootball is an **open-source, broadcast-grade 11v11 football game** built from scratch in **Unity 6 LTS (URP)** — with a singular visual and simulation ambition: **push open-source sports gaming toward GTA VI–inspired hyperrealism**.
 
-Every layer of the match is engineered from first principles in pure, deterministic C# (`OpenFifa.Core`, 2,400+ automated tests) paired with custom HLSL shaders and neural GPU cloth/hair simulation:
+Every layer of the match is engineered from first principles in pure, deterministic C# (`OpenFifa.Core`, 2,400+ automated tests) paired with custom HLSL shaders and GPU hair-strand simulation:
 
 - **Hyper-realistic ball physics** — RK2 midpoint integration, wind vectors, smooth C² spin-shifted Reynolds drag crisis, Magnus curve/dip, Cross (2002) tangential turf elasticity, spin-coupled woodwork rebounds, and sloped elastic goal-net capture.
 - **3D NeDO-draped kits &amp; 2K facial realism** — 3D jersey &amp; shorts meshes draped offline with NeDO cloth simulation, GPU Cosserat elastic rod ponytails, 2K dermal micro-pore normal/SSS maps, and per-player GPU craniofacial bone morphs.

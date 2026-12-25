@@ -71,7 +71,7 @@ CBUFFER_START(UnityPerMaterial)
     half _Dirt;
     half4 _DirtColor;
 
-    // 3D NeDO garment meshes (Vertex Color: R=pin, G=garmentID 0/0.5/1, B=AO, A=0 interior / 0.58 collar / 1 exterior)
+    // 3D NeDO garment meshes (Vertex Color: R=pin, G=garmentID 0/0.38/1 linear, B=AO, A=0 interior / 0.58 collar / 1 exterior)
     float _HasGarmentMesh;
     float _HasClothNormalMap;
     float _HasClothAOMap;

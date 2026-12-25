@@ -12,7 +12,7 @@ using UnityEngine.Playables;
 namespace OpenFifa.Editor
 {
     /// <summary>
-    /// Measures the locomotion clips on the player model (UAL2 mannequin, the avatar the clips are retargeted onto):
+    /// Measures the locomotion clips on the player model (Athlete.fbx, or the UAL2 mannequin without it):
     /// ground speed implied by the feet, cycle length, right-foot strike phase and trunk lean. The clips are in place
     /// (root baked into pose), so the root velocity is ~0; the ground speed is read from the stance foot instead: a
     /// planted foot moves backwards relative to the body at exactly the speed the body moves over the ground.

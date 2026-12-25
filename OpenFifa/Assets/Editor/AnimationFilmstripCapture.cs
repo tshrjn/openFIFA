@@ -159,20 +159,8 @@ namespace OpenFifa.Editor
             kitMat.SetColor(KitShaderIds.BootAccentColor, new Color(0.95f, 0.85f, 0.15f));
             kitMat.SetColor(KitShaderIds.HairColor, new Color(0.07f, 0.05f, 0.04f));
             kitMat.SetVector(KitShaderIds.HeadStyle, new Vector4(2f, 1f, 0f, 0.25f));
-            var clothNormal = Resources.Load<Texture2D>("Cloth/AthleteCloth_Normal");
-            var clothAO = Resources.Load<Texture2D>("Cloth/AthleteCloth_AO");
-            var clothKnit = Resources.Load<Texture2D>("Cloth/AthleteCloth_KnitTile");
-            if (clothNormal != null) { kitMat.SetTexture(KitShaderIds.ClothNormalMap, clothNormal); kitMat.SetFloat(KitShaderIds.HasClothNormalMap, 1f); }
-            if (clothAO != null) { kitMat.SetTexture(KitShaderIds.ClothAOMap, clothAO); kitMat.SetFloat(KitShaderIds.HasClothAOMap, 1f); }
-            if (clothKnit != null) { kitMat.SetTexture(KitShaderIds.ClothKnitTile, clothKnit); kitMat.SetFloat(KitShaderIds.HasClothKnitTile, 1f); }
-            var faceNrm = Resources.Load<Texture2D>("Face/AthleteFace_DetailNormal");
-            var faceMask = Resources.Load<Texture2D>("Face/AthleteFace_DetailMask");
-            var faceMicro = Resources.Load<Texture2D>("Face/AthleteFace_MicroTile");
-            var faceIris = Resources.Load<Texture2D>("Face/AthleteFace_IrisAndBrow");
-            if (faceNrm != null) { kitMat.SetTexture(KitShaderIds.FaceDetailNormal, faceNrm); kitMat.SetFloat(KitShaderIds.HasFaceDetailNormal, 1f); }
-            if (faceMask != null) { kitMat.SetTexture(KitShaderIds.FaceDetailMask, faceMask); kitMat.SetFloat(KitShaderIds.HasFaceDetailMask, 1f); }
-            if (faceMicro != null) { kitMat.SetTexture(KitShaderIds.FaceMicroTile, faceMicro); kitMat.SetFloat(KitShaderIds.HasFaceMicroTile, 1f); }
-            if (faceIris != null) { kitMat.SetTexture(KitShaderIds.FaceIrisBrowTex, faceIris); kitMat.SetFloat(KitShaderIds.HasFaceIrisBrow, 1f); }
+            AthleteBody.ApplyHeadParams(kitMat); // same head space and maps as JerseyRenderer uses in a match
+            AthleteBody.ApplyGarmentMaps(kitMat, true);
             lod0Smr.sharedMaterial = kitMat;
 
             // Deterministic EditMode-safe baked proxy renderer: BakeMesh(bakedMesh, true) reads the exact

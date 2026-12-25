@@ -19,7 +19,7 @@ Both OpenGameArt zips are older than Quaternius's current itch.io builds. UAL1 v
 - **UAL1 (46):** Idle_Loop, Walk_Loop, Jog_Fwd_Loop (0.93 s), Sprint_Loop (0.67 s), Crouch_*, Jump_Start/Loop/Land, Roll, Death01, Hit_Chest/Head, Dance_Loop, Punch_*, Sword_*, Pistol_*, Spell_*, Swim_*, Sitting_*, and others. All loops are in place.
 - **UAL2 (43):** Slide_Start/Loop/Exit, Hit_Knockback(+_RM), LayToIdle, OverhandThrow, NinjaJump_*, Yes, Idle_FoldArms_Loop, Melee_*, Sword_*, Shield_*, Zombie_*, Farm_*, and others.
 
-**Mapped to football:** idle, walk, jog and sprint come from UAL1; backpedal is Walk_Loop reversed; the slide tackle is UAL2 Slide_Start then Slide_Exit; the fall is Hit_Knockback then LayToIdle; the celebration is Dance_Loop; the goalkeeper throw is OverhandThrow.
+**Mapped to football:** idle, walk, jog and sprint come from UAL1 and the slide tackle (Slide_Start, Slide_Exit) and get-up (LayToIdle) from UAL2, all as `Polished_*` copies. Backpedal, fall, celebration and goalkeeper throw are generated clips (`Gen_Backpedal_Loop`, `Gen_Fall_Trip`, `Gen_Celebrate`, `Gen_GkThrow_R`).
 **Missing from every free CC0 source found:** kick, pass, shot, cross, header, standing tackle, goalkeeper dive, jockey/strafe, turn-in-place and start/stop clips. `Assets/Animations/Editor/FootballAnimationBuilder.cs` generates placeholder humanoid blockouts for these. Turns, starts and stops come from the sim-driven warp and the blend tree, or from motion matching when it is enabled.
 
 ## Package

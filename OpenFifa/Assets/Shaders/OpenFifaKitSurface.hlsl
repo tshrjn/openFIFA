@@ -132,7 +132,8 @@ half4 KitOneHotRegion(float region)
 
 // Skinned body map (mode 2). body0 = (armT, legT, armWeight, legWeight), body1 = rest-pose kit-space
 // position (metres; origin on the torso axis at the neck base, +X right, +Y up, +Z front), w = 1 when baked.
-// When _HasGarmentMesh > 0.5, vertexColor carries (R=pin, G=garmentID 0/0.5/1, B=AO, A=exterior).
+// When _HasGarmentMesh > 0.5, vertexColor carries (R=pin, G=garmentID 0 body / 0.38 shorts / 1 jersey, B=AO,
+// A=0 interior / 0.58 collar / 1 exterior). Shorts are painted 0.65 sRGB and read as 0.38 linear.
 void KitComputeSkinnedSpace(inout KitSpace k, float2 meshUV, float4 body0, float4 body1, half4 vertexColor)
 {
     k.isSkinned = 1.0;
@@ -622,7 +623,7 @@ void KitPaintHead(
                    * smoothstep(0.1755, 0.1700, kp.y + edgeNoise * 0.4) * smoothstep(0.18, 0.72, stubbleShafts);
     half chinBoost = 1.0 + 0.25 * (1.0 - smoothstep(0.0, 1.0, length((p - float2(0.0, 0.135)) / float2(0.019, 0.017))));
     // Soft feathered goatee (zero charcoal ink-blot on showcase p2!)
-    half goatee = onHead * front * smoothstep(1.0, 0.32, length((p - float2(0.0, 0.140)) / float2(0.017, 0.021)) + edgeNoise * 28.0) * lipZone * smoothstep(0.14, 0.70, stubbleShafts);
+    half goatee = onHead * front * smoothstep(1.0, 0.32, length((p - float2(0.0, 0.140)) / float2(0.017, 0.021)) + edgeNoise * 28.0) * lipZone; // shaft density comes from facialAmount
     half facialMask = 0.0;
     half facialAmount = 1.0;
     if (facial == 1) { facialMask = saturate(beardZone + 0.65 * moustache); facialAmount = 0.50 * stubbleFine * chinBoost; }
@@ -773,7 +774,7 @@ void KitPaintHead(
     half poreStrength = onHead * front * (1.0 - eyeWetMask) * (1.0 - lipSoft * 0.9) * (1.0 - hair * 0.85) * smoothstep(0.295, 0.255, kp.y);
     half2 microPoreXY = (microPore.rg * 2.0 - 1.0) * (0.42 * poreStrength * _FaceDetailStrength);
     half3 combinedPoreN = SafeNormalize(half3(sampledFaceN.xy + microPoreXY, max(sampledFaceN.z, 0.25)));
-    half3 hairBumpN = SafeNormalize(half3((microStub.r - 0.5) * 0.45, (microStub.b - 0.5) * 0.55, 1.0));
+    half3 hairBumpN = SafeNormalize(half3((microStub.r - 0.5) * 0.45, (microStub.b - 0.034) * 0.55, 1.0)); // 0.034 = mean of the shaft channel
     half normalMask = onHead * (1.0 - eyeWetMask) * (1.0 - hair * 0.75);
     half3 blendedFaceN = SafeNormalize(lerp(combinedPoreN, hairBumpN, saturate(facialCover * 0.85 + buzzCover * 0.50)));
     faceNormal = SafeNormalize(lerp(half3(0.0, 0.0, 1.0), blendedFaceN, normalMask));
@@ -838,8 +839,7 @@ KitSurface KitBuildSurface(KitSpace k)
         half t = KitPatternMask(k);
         shirt = lerp(_PrimaryColor.rgb, _SecondaryColor.rgb, t);
         half2 collar = KitCollar(k);
-        // 3D NeDO jersey collar trim is driven directly by physical vertexColor.a collar-band tag (0.58)
-        // so the ribbed trim sits 100% flush on the 3D rolled collar geometry (ZERO chest U-bar drift or barcode aliasing!).
+        // 3D jersey: the trim is an analytic band at the collar height (KitComputeSkinnedSpace), masked by the exterior alpha.
         half is3DJersey = (_HasGarmentMesh > 0.5 && k.isGarmentJersey > 0.5) ? 1.0 : 0.0;
         half collarTrim = is3DJersey > 0.5 ? k.isCollarBand : collar.x;
         half collarSkin = collar.y * (1.0 - is3DJersey);

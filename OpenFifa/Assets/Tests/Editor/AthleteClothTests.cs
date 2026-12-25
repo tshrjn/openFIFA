@@ -203,6 +203,59 @@ namespace OpenFifa.Tests.Editor
             finally { Object.DestroyImmediate(other); }
         }
 
+        private static int SourceWidth(Texture2D texture)
+        {
+            var importer = (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(texture));
+            importer.GetSourceTextureWidthAndHeight(out int width, out _);
+            return width;
+        }
+
+        private static AnimationCurve RootCurve(string clipName, string property)
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>($"Assets/Animations/Generated/{clipName}.anim");
+            Assert.IsNotNull(clip, clipName);
+            var curve = AnimationUtility.GetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), property));
+            Assert.IsNotNull(curve, $"{clipName} {property}");
+            return curve;
+        }
+
+        [Test]
+        public void DiveClips_StayUpright_BecauseTheDriverAddsTheRoll(
+            [Values("Gen_GkDive_R", "Gen_GkDiveHigh_R", "Gen_GkDiveLow_R")] string clipName)
+        {
+            foreach (string axis in new[] { "RootQ.x", "RootQ.y", "RootQ.z" })
+                foreach (Keyframe k in RootCurve(clipName, axis).keys)
+                    Assert.AreEqual(0f, k.value, 0.1f, $"{clipName} {axis} at {k.time:F2}s: the keeper would be rolled twice");
+        }
+
+        [Test]
+        public void CelebrateJump_LeavesTheGround()
+        {
+            var y = RootCurve("Gen_Celebrate_JumpFist", "RootT.y");
+            Assert.Greater(y.Evaluate(0.65f), y.Evaluate(0f) + 0.2f, "foot grounding cancelled the authored jump");
+        }
+
+        [TestCase(HairStyle.Short, 48, 22)]
+        [TestCase(HairStyle.Curly, 48, 24)]
+        public void HairMesh_Normals_FollowTheSculptedSurface(HairStyle style, int lon, int lat)
+        {
+            var mesh = HairCapBuilder.GetMesh(style); // the sculpted grid comes first, then the cards
+            var stored = mesh.normals;
+            var copy = Object.Instantiate(mesh);
+            copy.RecalculateNormals();
+            var surface = copy.normals;
+            Object.DestroyImmediate(copy);
+            float sum = 0f;
+            int count = 0;
+            for (int j = 1; j < lat; j++)
+            {
+                for (int i = 1; i < lon; i++, count++) // the seam columns are averaged, so skip them
+                    sum += Vector3.Dot(stored[j * (lon + 1) + i], surface[j * (lon + 1) + i]);
+            }
+            // The plain skull ellipsoid is 11-13 degrees off on average (0.97-0.98).
+            Assert.Greater(sum / count, 0.996f, "hair normals ignore the sculpted waves and curls");
+        }
+
         [Test]
         public void SprintClip_BlendPosition_MatchesTheGaitTable()
         {
@@ -274,9 +327,10 @@ namespace OpenFifa.Tests.Editor
             Assert.IsNotNull(faceNorm, "AthleteFace_DetailNormal missing");
             Assert.IsNotNull(faceMask, "AthleteFace_DetailMask missing");
             Assert.IsNotNull(irisBrow, "AthleteFace_IrisAndBrow missing");
-            Assert.GreaterOrEqual(faceNorm.width, 2048, "Face detail normal should be >= 2K");
-            Assert.GreaterOrEqual(faceMask.width, 2048, "Face detail mask should be >= 2K");
-            Assert.GreaterOrEqual(irisBrow.width, 1024, "Iris/brow atlas should be >= 1K");
+            // Source sizes: the imported size depends on the active build target (iOS caps the mask at 1K).
+            Assert.GreaterOrEqual(SourceWidth(faceNorm), 2048, "Face detail normal should be >= 2K");
+            Assert.GreaterOrEqual(SourceWidth(faceMask), 2048, "Face detail mask should be >= 2K");
+            Assert.GreaterOrEqual(SourceWidth(irisBrow), 1024, "Iris/brow atlas should be >= 1K");
 
             Assert.IsNotNull(Resources.Load<Texture2D>(AthleteBody.FaceMicroTileResourcePath), "AthleteFace_MicroTile missing");
             Assert.IsNotNull(Resources.Load<Texture2D>(AthleteBody.ClothKnitTileResourcePath), "AthleteCloth_KnitTile missing");

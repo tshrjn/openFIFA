@@ -64,7 +64,7 @@ namespace OpenFifa.Gameplay
 
         /// <summary>
         /// True when the athlete model carries 3D NeDO garment meshes encoded via Vertex Color G
-        /// (0 = body, 0.5 = shorts, 1.0 = jersey; produced by tools/blender/athlete_cloth.py).
+        /// (0 = body, 0.38 linear = shorts, 1.0 = jersey; produced by tools/blender/athlete_cloth.py).
         /// </summary>
         public static bool HasGarmentMesh(GameObject model)
         {

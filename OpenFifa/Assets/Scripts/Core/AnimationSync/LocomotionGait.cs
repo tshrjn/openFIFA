@@ -22,7 +22,7 @@ namespace OpenFifa.Core
         /// <summary>
         /// Polished UAL1 Sprint_Loop on Athlete.fbx (m/s): the library clip's 8.5 m/s on the mannequin times the athlete's
         /// 1.057 stride ratio, because the polish pass leaves the legs alone. LocomotionClipMeasure reads 7.31 on the
-        /// polished clip; its floor clamp probably adds slow roll-off frames to the stance set, so ignore that warning.
+        /// polished clip; its floor clamp probably adds slow roll-off frames to the stance set.
         /// </summary>
         public const float SprintSpeed = 9.0f;
         /// <summary>Generated jockey shuffle &amp; attacking side-step measured on Athlete.fbx (m/s).</summary>
