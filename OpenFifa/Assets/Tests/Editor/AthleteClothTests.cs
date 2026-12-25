@@ -106,6 +106,115 @@ namespace OpenFifa.Tests.Editor
         }
 
         [Test]
+        public void TinyNedoMeshBuilder_UvSeamCopies_ShareOneParticle()
+        {
+            // Two quads joined along x = 1, where the shared edge is duplicated the way Unity splits a UV seam.
+            var mesh = new Mesh
+            {
+                vertices = new[]
+                {
+                    new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0f), new Vector3(1f, 1f, 0f),
+                    new Vector3(1f, 0f, 0f), new Vector3(2f, 0f, 0f), new Vector3(1f, 1f, 0f), new Vector3(2f, 1f, 0f),
+                },
+                triangles = new[] { 0, 2, 1, 1, 2, 3, 4, 6, 5, 5, 6, 7 },
+            };
+            try
+            {
+                var topo = TinyNedoMeshBuilder.BuildFromGarmentMesh(mesh);
+                Assert.AreEqual(6, topo.Positions.Length, "seam copies must weld into one particle");
+                Assert.AreEqual(3, topo.HingeWeights.Length, "the seam edge must bend like any interior edge");
+
+                Assert.AreEqual(8 * 2, topo.ScatterMap.Length, "every mesh vertex receives a simulated position");
+                var particleOf = new int[8];
+                for (int i = 0; i < 8; i++) particleOf[topo.ScatterMap[i * 2]] = (int)topo.ScatterMap[i * 2 + 1];
+                Assert.AreEqual(particleOf[1], particleOf[4]);
+                Assert.AreEqual(particleOf[3], particleOf[6]);
+                Assert.AreNotEqual(particleOf[1], particleOf[3]);
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void TinyNedoMeshBuilder_AthleteLod0_ScatterCoversEveryClothFaceVertex()
+        {
+            var lod0 = LoadAthlete().GetComponentInChildren<LODGroup>().GetLODs()[0].renderers.Single() as SkinnedMeshRenderer;
+            var topo = TinyNedoMeshBuilder.BuildFromGarmentMesh(lod0.sharedMesh, lod0.transform);
+            var colors = lod0.sharedMesh.colors;
+            var verts = lod0.sharedMesh.vertices;
+            int garment = colors.Count(c => c.g > 0.25f);
+            Assert.AreEqual(garment * 2, topo.ScatterMap.Length);
+            Assert.Less(topo.Positions.Length, garment, "the kit atlas has UV seams, so some vertices must weld");
+            for (int i = 0; i < topo.ScatterMap.Length; i += 2)
+            {
+                Vector3 own = verts[topo.ScatterMap[i]];
+                Vector3 particle = verts[topo.ClothToFullMap[topo.ScatterMap[i + 1]]];
+                Assert.Less(Vector3.Distance(own, particle), 1e-4f, "vertex mapped to a particle at another position");
+            }
+        }
+
+        [Test]
+        public void RuntimeCloth_IsOffByDefault_AndLeavesTheKitMaterialAlone()
+        {
+            Assert.IsFalse(TinyNedoJerseyCloth.GlobalEnabled, "the runtime cloth solver is opt-in until it converges on the garment");
+            var go = Object.Instantiate(LoadAthlete());
+            var kit = new Material(Shader.Find("OpenFifa/Kit"));
+            try
+            {
+                Assert.IsFalse(go.AddComponent<TinyNedoJerseyCloth>().Initialize(kit));
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(kit);
+            }
+        }
+
+        [Test]
+        public void ReplaceSlots_SwapsOnlyTheKitSlot_KeepsTheEyeMaterial()
+        {
+            var shader = Shader.Find("OpenFifa/Kit");
+            var kit = new Material(shader);
+            var eye = new Material(shader);
+            var cloth = new Material(shader);
+            var go = new GameObject("slots", typeof(MeshRenderer));
+            try
+            {
+                var r = go.GetComponent<MeshRenderer>();
+                r.sharedMaterials = new[] { kit, eye };
+                Assert.AreEqual(1, TinyNedoJerseyCloth.ReplaceSlots(r, kit, cloth));
+                CollectionAssert.AreEqual(new[] { cloth, eye }, r.sharedMaterials);
+                Assert.AreEqual(0, TinyNedoJerseyCloth.ReplaceSlots(r, kit, cloth), "already swapped");
+                Assert.AreEqual(1, TinyNedoJerseyCloth.ReplaceSlots(r, cloth, kit));
+                CollectionAssert.AreEqual(new[] { kit, eye }, r.sharedMaterials);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(kit);
+                Object.DestroyImmediate(eye);
+                Object.DestroyImmediate(cloth);
+            }
+        }
+
+        [Test]
+        public void ApplyFaceMorphs_DoesNotOverwriteTheCalibratedCraniofacialWeights()
+        {
+            var go = Object.Instantiate(LoadAthlete());
+            try
+            {
+                var smr = go.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .First(r => JerseyRenderer.HasCraniofacialShapes(r.sharedMesh));
+                int jaw = smr.sharedMesh.GetBlendShapeIndex("Face_JawWide");
+                Assert.GreaterOrEqual(jaw, 0);
+                smr.SetBlendShapeWeight(jaw, 17f);
+                var look = new PlayerLook { FaceMorphWeights = Enumerable.Repeat(1f, PlayerLook.FaceMorphNames.Length).ToArray() };
+                AthleteBody.ApplyFaceMorphs(go, look);
+                Assert.AreEqual(17f, smr.GetBlendShapeWeight(jaw), 1e-3f);
+            }
+            finally { Object.DestroyImmediate(go); }
+        }
+
+        [Test]
         public void HighResFaceAndNedoHairResources_LoadAndBuildCleanly()
         {
             var faceNorm = Resources.Load<Texture2D>(AthleteBody.FaceDetailNormalResourcePath);

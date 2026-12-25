@@ -12,7 +12,8 @@ namespace OpenFifa.Gameplay
     public struct TinyNedoTopology
     {
         public int FullVertexCount;
-        public uint[] ClothToFullMap;     // [N_cloth] -> vertex index in full Athlete_LOD0 mesh
+        public uint[] ClothToFullMap;     // [N_cloth] -> representative vertex index in full Athlete_LOD0 mesh
+        public uint[] ScatterMap;         // [N_garment * 2] (full vertex, cloth particle): every garment vertex, split copies included
         public byte[] GarmentKind;        // [N_cloth]: 1 = jersey, 2 = shorts
         public Vector4[] Positions;       // (x, y, z, mass) in local/world init space
         public float[] Pinned;            // [N_cloth] (1 = pinned to bone, 0 = free cloth)
@@ -41,6 +42,8 @@ namespace OpenFifa.Gameplay
     /// </summary>
     public static class TinyNedoMeshBuilder
     {
+        private const float WeldScale = 1e5f; // 0.01 mm: split copies share the exact position
+
         public static TinyNedoTopology BuildFromGarmentMesh(
             Mesh mesh,
             Transform localToWorld = null,
@@ -69,6 +72,10 @@ namespace OpenFifa.Gameplay
             var garmentKind = new List<byte>(fullN / 3);
             var pinnedList = new List<float>(fullN / 3);
             var posList = new List<Vector3>(fullN / 3);
+            var scatter = new List<uint>(fullN);
+            // Unity splits a garment vertex wherever its UVs differ (side, shoulder and sleeve seams). The copies must be
+            // one particle, or every panel would simulate as its own sheet and the kit would open along its seams.
+            var welded = new Dictionary<(int, int, int, byte), int>(fullN / 3);
 
             bool filterByGarmentTag = false;
             if (hasColors)
@@ -85,12 +92,25 @@ namespace OpenFifa.Gameplay
             for (int i = 0; i < fullN; i++)
             {
                 if (filterByGarmentTag && colors[i].g <= 0.25f) continue;
-                int ci = clothToFull.Count;
-                fullToCloth[i] = ci;
-                clothToFull.Add((uint)i);
                 byte kind = (hasColors && colors[i].g > 0.75f) ? (byte)1 : (byte)2;
-                garmentKind.Add(kind);
                 bool pin = hasColors && colors[i].r > 0.5f;
+                var key = (Mathf.RoundToInt(verts[i].x * WeldScale), Mathf.RoundToInt(verts[i].y * WeldScale),
+                    Mathf.RoundToInt(verts[i].z * WeldScale), kind);
+                if (welded.TryGetValue(key, out int ci))
+                {
+                    fullToCloth[i] = ci;
+                    if (pin) pinnedList[ci] = 1f;
+                    scatter.Add((uint)i);
+                    scatter.Add((uint)ci);
+                    continue;
+                }
+                ci = clothToFull.Count;
+                welded.Add(key, ci);
+                fullToCloth[i] = ci;
+                scatter.Add((uint)i);
+                scatter.Add((uint)ci);
+                clothToFull.Add((uint)i);
+                garmentKind.Add(kind);
                 pinnedList.Add(pin ? 1f : 0f);
                 posList.Add(localToWorld != null ? localToWorld.TransformPoint(verts[i]) : verts[i]);
             }
@@ -105,7 +125,7 @@ namespace OpenFifa.Gameplay
                 int a = fullToCloth[tris[t]];
                 int b = fullToCloth[tris[t + 1]];
                 int c = fullToCloth[tris[t + 2]];
-                if (a >= 0 && b >= 0 && c >= 0)
+                if (a >= 0 && b >= 0 && c >= 0 && a != b && b != c && c != a)
                 {
                     faceIndices.Add(a);
                     faceIndices.Add(b);
@@ -344,6 +364,7 @@ namespace OpenFifa.Gameplay
             superRow[S] = (uint)superNbr.Count;
 
             result.ClothToFullMap = clothToFull.ToArray();
+            result.ScatterMap = scatter.ToArray();
             result.GarmentKind = garmentKind.ToArray();
             result.Positions = positions;
             result.Pinned = pinnedList.ToArray();

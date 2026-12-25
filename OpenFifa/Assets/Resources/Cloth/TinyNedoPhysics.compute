@@ -12,7 +12,7 @@
 #pragma kernel AccumClothNormals
 #pragma kernel ScatterClothToMesh
 
-uint _NumVerts, _NumFaces, _NumHinges, _NumCapsules, _UsePinTargets, _FullVertCount;
+uint _NumVerts, _NumFaces, _NumHinges, _NumCapsules, _UsePinTargets, _FullVertCount, _NumScatter;
 float _Dt, _Gravity, _Damping, _Mu, _Bulk, _StretchSlope, _FloorY;
 float4 _WindVec;     // xyz = wind, w = drag
 float4 _AnisoParams; // x = warp, y = weft, z = lift, w = floorY
@@ -210,7 +210,7 @@ void DatApplyAndAccept(uint3 gid : SV_DispatchThreadID) {
     _LastUpdate[i] = float4(prop - cur, 0.0);
 }
 
-StructuredBuffer<uint> _ClothToFullMap;
+StructuredBuffer<uint2> _ScatterMap; // (full mesh vertex, cloth particle); UV-seam copies share a particle
 RWStructuredBuffer<float4> _FullPositions;
 RWStructuredBuffer<float4> _FullNormals;
 RWStructuredBuffer<uint> _NormalAccU32;
@@ -257,8 +257,8 @@ void AccumClothNormals(uint3 gid : SV_DispatchThreadID) {
 
 [numthreads(64, 1, 1)]
 void ScatterClothToMesh(uint3 gid : SV_DispatchThreadID) {
-    uint i = gid.x; if (i >= _NumVerts) return;
-    uint fullIdx = _ClothToFullMap[i];
+    if (gid.x >= _NumScatter) return;
+    uint fullIdx = _ScatterMap[gid.x].x, i = _ScatterMap[gid.x].y;
     if (fullIdx >= _FullVertCount) return;
     float3 pos = _PosCurr[i].xyz;
     uint b = i * 4u;

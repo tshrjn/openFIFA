@@ -36,6 +36,27 @@
 
 ## Log
 
+## 2026-12-25 Session — PR #72: GPU hair rods, runtime cloth, two-tier hair LOD fixes
+
+**Status**: Completed (Unity editor, EditMode/PlayMode and Coplay checks not run: no licence in this environment)
+
+**Changes**:
+- `TinyNedoHairRods.compute` / `TinyNedoHairSimulation`: tied-hair strands are inextensible (new `ConstrainRods` kernel). The
+  old step scaled every elastic force by 0.0025, so an 8.5 cm ponytail stretched to metres within a few seconds. Strands
+  now also restart from the current head pose when a player comes back into range or teleports.
+- `TinyNedoJerseyCloth` is **off by default** (`GlobalEnabled = false`). Measured with the real kernels, the solver does not
+  converge on the Athlete garment: the jersey sinks about 0.2 m within a second at rest and trails metres behind a sprint.
+  Matches render the skinned, offline-draped garment, which is also what every software-renderer capture has shown.
+- Runtime cloth fixes for when it is re-enabled: UV-seam copies share one particle (`ScatterMap`), sleeve pins follow the arm on
+  their own side, the pose seed keeps the player's height scale, the eye slot is untouched, and LOD0 follows kit/sweat updates.
+- `AthleteBody.ApplyFaceMorphs` no longer overwrites the calibrated craniofacial weights (two shape names overlap).
+- `OpenFifa/HairOpaque` has its own DepthNormals pass (SSAO) instead of falling back to URP/Lit's.
+
+**Decisions**: turning the cloth off is preferred over tuning it blind; none of it has ever run on a hardware GPU.
+**Known Issues**: re-enabling the cloth needs a solver that converges on this mesh (waistband pins start inside the hip
+capsule, sliver triangles dominate the gradient) and a per-step travel cap that follows the player's root motion.
+**Next**: check the ponytail and both hair LODs on a Mac, then decide whether to keep or remove the runtime cloth.
+
 ## 2026-12-10 Session — EA FC 27 Quality Upgrade (All 8 Pillars)
 
 ### Summary

@@ -81,7 +81,9 @@ weights with strict collar-yoke and per-leg shorts separation, encodes Vertex Co
 Copy the baked `AthleteCloth_Normal.png` and `AthleteCloth_AO.png` into `OpenFifa/Assets/Resources/Cloth/` so
 `AthleteBody.ApplyGarmentMaps` binds them automatically in player builds. Runtime GPU cloth (`TinyNedoJerseyCloth`)
 uses the compressed Apache-2.0 `tiny_nedo_v2_w32.f16.bytes` (`22.5 KB`) / `tiny_nedo_v3_w32.f16.bytes` (`26.8 KB`)
-weights and compute shaders in `OpenFifa/Assets/Resources/Cloth/`.
+weights and compute shaders in `OpenFifa/Assets/Resources/Cloth/`. It is off by default
+(`TinyNedoJerseyCloth.GlobalEnabled`): the solver does not yet converge on this garment mesh, so matches render the
+skinned, offline-draped garment.
 
 ## Conventions for further assets
 

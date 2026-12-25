@@ -140,6 +140,45 @@ Shader "OpenFifa/HairOpaque"
             half DFrag(Vary i) : SV_Target { return i.posCS.z; }
             ENDHLSL
         }
+
+        // SSAO reads the DepthNormals prepass. Without its own pass the shader falls back to URP/Lit's, whose
+        // material constant buffer does not match this one.
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+            Cull Back
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex DNVert
+            #pragma fragment DNFrag
+            #pragma multi_compile_instancing
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
+            struct Attr { float4 pos : POSITION; float3 nrm : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Vary { float4 posCS : SV_POSITION; float3 nrmWS : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            Vary DNVert(Attr i) { Vary o; UNITY_SETUP_INSTANCE_ID(i); UNITY_TRANSFER_INSTANCE_ID(i, o); o.posCS = TransformObjectToHClip(i.pos.xyz); o.nrmWS = TransformObjectToWorldNormal(i.nrm); return o; }
+            void DNFrag(
+                Vary i,
+                out half4 outNormalWS : SV_Target0
+            #ifdef _WRITE_RENDERING_LAYERS
+                , out uint outRenderingLayers : SV_Target1
+            #endif
+            )
+            {
+                float3 nWS = NormalizeNormalPerPixel(i.nrmWS);
+            #if defined(_GBUFFER_NORMALS_OCT)
+                float2 octN = PackNormalOctQuadEncode(nWS);
+                outNormalWS = half4(PackFloat2To888(saturate(octN * 0.5 + 0.5)), 0.0);
+            #else
+                outNormalWS = half4(nWS, 0.0);
+            #endif
+            #ifdef _WRITE_RENDERING_LAYERS
+                outRenderingLayers = EncodeMeshRenderingLayer();
+            #endif
+            }
+            ENDHLSL
+        }
     }
     FallBack "Universal Render Pipeline/Lit"
 }

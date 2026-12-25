@@ -234,7 +234,7 @@ namespace OpenFifa.Gameplay
             foreach (var r in renderers)
             {
                 var smr = r as SkinnedMeshRenderer;
-                if (smr == null || smr.sharedMesh == null || smr.sharedMesh.blendShapeCount == 0) continue;
+                if (smr == null || !HasCraniofacialShapes(smr.sharedMesh)) continue;
                 any = true;
                 SetBlendIfFound(smr, "Face_JawWide", jaw);
                 SetBlendIfFound(smr, "Face_Cheekbones", cheeks);
@@ -245,6 +245,10 @@ namespace OpenFifa.Gameplay
             }
             return any;
         }
+
+        /// <summary>Whether the mesh carries the garment athlete's calibrated craniofacial shape set.</summary>
+        public static bool HasCraniofacialShapes(Mesh mesh) =>
+            mesh != null && mesh.blendShapeCount > 0 && mesh.GetBlendShapeIndex("Face_Cheekbones") >= 0;
 
         private static void SetBlendIfFound(SkinnedMeshRenderer smr, string shapeName, float weight)
         {

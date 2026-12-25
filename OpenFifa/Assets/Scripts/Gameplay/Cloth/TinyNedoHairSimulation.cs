@@ -26,11 +26,13 @@ namespace OpenFifa.Gameplay
         private static readonly int RibbonOffsetId = Shader.PropertyToID("_RibbonVertOffset");
         private static readonly int RibbonCountId = Shader.PropertyToID("_RibbonVertCount");
 
+        private const float SegmentLength = 0.017f;
+
         [Header("Tiny-NeDO Hair Dynamics")]
         [SerializeField] private float _maxSimDistance = 14f;
         [SerializeField] private float _stretchStiffness = 220f;
-        [SerializeField] private float _bendStiffness = 0.08f;
-        [SerializeField] private float _windDrag = 0.18f;
+        [SerializeField] private float _bendStiffness = 0.03f; // explicit step: stable up to ~0.05 at 30 fps
+        [SerializeField] private float _windDrag = 10f;
         [SerializeField] private float _damping = 6.5f;
 
         private Transform _headBone;
@@ -44,11 +46,13 @@ namespace OpenFifa.Gameplay
         private bool _initialized;
 
         private ComputeShader _rodShader;
-        private int _kClear, _kGrad, _kInt, _kCol, _kRib;
+        private int _kClear, _kGrad, _kInt, _kCon, _kCol, _kRib;
         private ComputeBuffer _posBuf, _velBuf, _gradBuf, _segBuf, _segMetaBuf, _bendBuf, _bendMetaBuf, _pinBuf;
         private ComputeBuffer _ribbonPosBuf, _ribbonNormBuf;
         private Vector3[] _rootLocalOffsets;
         private Vector4[] _pinUpload;
+        private Vector4[] _posUpload;
+        private Vector4[] _velUpload;
         private int _numStrands, _nodesPerStrand, _numNodes, _numSegs, _numBends;
         private bool _gpuActive;
         private bool _rodsBoundOnMat;
@@ -101,11 +105,10 @@ namespace OpenFifa.Gameplay
             // Exact match to HairCapBuilder.TiedPonytailStrandCount (24 strands x 6 nodes = 144 nodes -> 288 ribbon verts)
             _numStrands = HairCapBuilder.TiedPonytailStrandCount;
             _nodesPerStrand = HairCapBuilder.TiedPonytailNodesPerStrand;
-            const float segLen = 0.017f;
             _numNodes = _numStrands * _nodesPerStrand;
 
-            var pos = new Vector4[_numNodes];
-            var vel = new Vector4[_numNodes];
+            _posUpload = new Vector4[_numNodes];
+            _velUpload = new Vector4[_numNodes];
             _pinUpload = new Vector4[_numNodes];
             _rootLocalOffsets = new Vector3[_numStrands];
             var segs = new List<uint>();
@@ -117,21 +120,15 @@ namespace OpenFifa.Gameplay
             {
                 float ang = (s / (float)_numStrands) * Mathf.PI * 2f;
                 Vector3 rootKit = new Vector3(Mathf.Cos(ang) * 0.015f, 0.278f + Mathf.Sin(ang) * 0.012f, -0.130f);
-                Vector3 rootLocal = HairCapBuilder.KitToBone(rootKit);
-                _rootLocalOffsets[s] = rootLocal;
-                Vector3 rootW = _hairRoot.TransformPoint(rootLocal);
+                _rootLocalOffsets[s] = HairCapBuilder.KitToBone(rootKit);
                 for (int k = 0; k < _nodesPerStrand; k++)
                 {
                     int idx = s * _nodesPerStrand + k;
-                    Vector3 p = rootW + new Vector3(0f, -k * segLen, -k * segLen * 0.22f);
-                    pos[idx] = new Vector4(p.x, p.y, p.z, k == 0 ? 0f : 1f);
-                    vel[idx] = Vector4.zero;
-                    _pinUpload[idx] = new Vector4(p.x, p.y, p.z, k == 0 ? 1f : 0f);
                     if (k > 0)
                     {
                         segs.Add((uint)(idx - 1));
                         segs.Add((uint)idx);
-                        segMeta.Add(new Vector4(segLen, _stretchStiffness, 0f, 0f));
+                        segMeta.Add(new Vector4(SegmentLength, _stretchStiffness, 0f, 0f));
                     }
                     if (k >= 2)
                     {
@@ -139,7 +136,7 @@ namespace OpenFifa.Gameplay
                         bends.Add((uint)(idx - 1));
                         bends.Add((uint)idx);
                         bends.Add(0u);
-                        bendMeta.Add(new Vector4(_bendStiffness, segLen, segLen, 0f));
+                        bendMeta.Add(new Vector4(_bendStiffness, SegmentLength, SegmentLength, 0f));
                     }
                 }
             }
@@ -157,18 +154,17 @@ namespace OpenFifa.Gameplay
             _ribbonPosBuf = new ComputeBuffer(_numNodes * 2, 16);
             _ribbonNormBuf = new ComputeBuffer(_numNodes * 2, 16);
 
-            _posBuf.SetData(pos);
-            _velBuf.SetData(vel);
             _segBuf.SetData(segs);
             _segMetaBuf.SetData(segMeta);
             _bendBuf.SetData(bends);
             _bendMetaBuf.SetData(bendMeta);
-            _pinBuf.SetData(_pinUpload);
+            SeedRodsAtRest();
 
             // Cache kernels & static buffer bindings ONCE at init (zero per-frame lookup overhead!).
             _kClear = _rodShader.FindKernel("ClearRodGrad");
             _kGrad = _rodShader.FindKernel("RodStretchBendGrad");
             _kInt = _rodShader.FindKernel("IntegrateRods");
+            _kCon = _rodShader.FindKernel("ConstrainRods");
             _kCol = _rodShader.FindKernel("RodHeadCollide");
             _kRib = _rodShader.FindKernel("BuildHairRibbons");
 
@@ -183,6 +179,10 @@ namespace OpenFifa.Gameplay
             _rodShader.SetBuffer(_kInt, "_PosCurr", _posBuf);
             _rodShader.SetBuffer(_kInt, "_VelCurr", _velBuf);
             _rodShader.SetBuffer(_kInt, "_GradU32", _gradBuf);
+            _rodShader.SetBuffer(_kCon, "_RodPins", _pinBuf);
+            _rodShader.SetBuffer(_kCon, "_RodSegMeta", _segMetaBuf);
+            _rodShader.SetBuffer(_kCon, "_PosCurr", _posBuf);
+            _rodShader.SetBuffer(_kCon, "_VelCurr", _velBuf);
             _rodShader.SetBuffer(_kCol, "_RodPins", _pinBuf);
             _rodShader.SetBuffer(_kCol, "_PosCurr", _posBuf);
             _rodShader.SetBuffer(_kCol, "_VelCurr", _velBuf);
@@ -203,7 +203,8 @@ namespace OpenFifa.Gameplay
             Vector3 headPos = _headBone.position;
             Vector3 instVel = (headPos - _prevHeadPos) / dt;
             _prevHeadPos = headPos;
-            if (instVel.sqrMagnitude > 225f) instVel = Vector3.zero;
+            bool teleported = instVel.sqrMagnitude > 225f;
+            if (teleported) instVel = Vector3.zero;
             _smoothedHeadVel = Vector3.Lerp(_smoothedHeadVel, Vector3.ClampMagnitude(instVel, 10f), Mathf.Clamp01(dt * _damping));
 
             float swayScale = _style == HairStyle.Tied ? 0.0028f : (_style == HairStyle.Curly ? 0.0018f : 0.0014f);
@@ -220,8 +221,33 @@ namespace OpenFifa.Gameplay
                 return;
             }
 
+            // Rods live in world space and are not stepped while out of range, so they restart from the current
+            // head pose on wake and on teleports instead of stretching back to where they were last simulated.
+            if (!_rodsBoundOnMat || teleported) SeedRodsAtRest();
             DispatchRodStep(headPos, cam.transform.position, dt);
             SetRodsBound(true);
+        }
+
+        /// <summary>Puts every strand at rest hanging from its current scalp root, trailing slightly behind the head.</summary>
+        private void SeedRodsAtRest()
+        {
+            Vector3 headPos = _headBone.position;
+            for (int s = 0; s < _numStrands; s++)
+            {
+                Vector3 rootW = _hairRoot.TransformPoint(_rootLocalOffsets[s]);
+                Vector3 back = Vector3.ProjectOnPlane(rootW - headPos, Vector3.up).normalized;
+                Vector3 step = (Vector3.down + back * 0.22f).normalized * SegmentLength;
+                for (int k = 0; k < _nodesPerStrand; k++)
+                {
+                    int idx = s * _nodesPerStrand + k;
+                    Vector3 p = rootW + step * k;
+                    _posUpload[idx] = new Vector4(p.x, p.y, p.z, k == 0 ? 0f : 1f);
+                    _pinUpload[idx] = new Vector4(p.x, p.y, p.z, k == 0 ? 1f : 0f);
+                }
+            }
+            _posBuf.SetData(_posUpload);
+            _velBuf.SetData(_velUpload);
+            _pinBuf.SetData(_pinUpload);
         }
 
         private void SetRodsBound(bool active)
@@ -256,7 +282,9 @@ namespace OpenFifa.Gameplay
             _rodShader.SetInt("_NodesPerStrand", _nodesPerStrand);
             _rodShader.SetFloat("_RodDt", dt);
             _rodShader.SetFloat("_RodDamping", _damping);
-            _rodShader.SetVector("_WindDrag", new Vector4(-_smoothedHeadVel.x, -_smoothedHeadVel.y, -_smoothedHeadVel.z, _windDrag));
+            // Still air: the strands' own world velocity already produces the headwind while running.
+            _rodShader.SetVector("_WindDrag", new Vector4(0f, 0f, 0f, _windDrag));
+            _rodShader.SetVector("_HeadVel", _smoothedHeadVel);
             _rodShader.SetVector("_HeadCenterRadius", new Vector4(headPos.x, headPos.y + 0.06f, headPos.z, 0.095f));
             _rodShader.SetVector("_HeadAxesScale", new Vector4(0.95f, 1.12f, 1.18f, 0.35f));
             _rodShader.SetVector("_CamPosWidth", new Vector4(camPos.x, camPos.y, camPos.z, 0.011f));
@@ -264,6 +292,7 @@ namespace OpenFifa.Gameplay
             _rodShader.Dispatch(_kClear, (_numNodes * 4 + 63) / 64, 1, 1);
             _rodShader.Dispatch(_kGrad, (Mathf.Max(_numSegs, _numBends) + 63) / 64, 1, 1);
             _rodShader.Dispatch(_kInt, (_numNodes + 63) / 64, 1, 1);
+            _rodShader.Dispatch(_kCon, (_numStrands + 7) / 8, 1, 1);
             _rodShader.Dispatch(_kCol, (_numNodes + 63) / 64, 1, 1);
             _rodShader.Dispatch(_kRib, (_numNodes + 63) / 64, 1, 1);
         }

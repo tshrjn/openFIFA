@@ -208,6 +208,8 @@ namespace OpenFifa.Gameplay
             {
                 var mesh = smr.sharedMesh;
                 if (mesh == null || mesh.blendShapeCount == 0) continue;
+                // JerseyRenderer drives this shape set with its own calibrated weights; two names overlap.
+                if (JerseyRenderer.HasCraniofacialShapes(mesh)) continue;
                 for (int i = 0; i < count; i++)
                 {
                     int idx = mesh.GetBlendShapeIndex(PlayerLook.FaceMorphNames[i]);

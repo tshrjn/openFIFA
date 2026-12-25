@@ -6,7 +6,7 @@ namespace OpenFifa.Gameplay
 {
     /// <summary>
     /// Real-time GPU neural cloth driver for OpenFootball players powered by Tiny-NeDO v3
-    /// (26.8 KB FP16 weights with Level-2 Super-Cluster V-Cycle in groupshared SRAM, Apache-2.0,
+    /// (off by default, see <see cref="GlobalEnabled"/>; 26.8 KB FP16 weights with Level-2 Super-Cluster V-Cycle in groupshared SRAM, Apache-2.0,
     /// adapted from wrong-nebula/tinyNeDO; falls back cleanly to v2 if v3 assets are absent).
     ///
     /// Features:
@@ -26,7 +26,12 @@ namespace OpenFifa.Gameplay
         public const string PhysicsShaderResourcePath = "Cloth/TinyNedoPhysics";
         public const string ClothShaderKeyword = "_TINY_NEDO_CLOTH";
 
-        public static bool GlobalEnabled = true;
+        /// <summary>
+        /// Opt-in. The solver does not converge on the Athlete garment yet: at 4 iterations per frame the jersey sinks
+        /// about 0.2 m within a second of standing still, and because particle travel is capped at 2 cm per step it
+        /// trails metres behind a sprinting player. Until that is fixed players keep the skinned, NeDO-draped garment.
+        /// </summary>
+        public static bool GlobalEnabled = false;
         public static bool AllowSoftwareRenderer = false;
         public static int MaxConcurrentPlayers = 4;
 
@@ -61,9 +66,9 @@ namespace OpenFifa.Gameplay
         private GraphicsBuffer _facesBuf, _dmBuf, _areaBuf, _hingesBuf, _hingeWBuf;
         private GraphicsBuffer _csrRowBuf, _csrNbrBuf, _clusterIdBuf, _clusterInvBuf, _coarseRowBuf, _coarseNbrBuf;
         private GraphicsBuffer _capsulesBuf, _pinTargetsBuf;
-        private GraphicsBuffer _clothToFullBuf, _fullPosBuf, _fullNrmBuf, _normalAccBuf;
+        private GraphicsBuffer _scatterBuf, _fullPosBuf, _fullNrmBuf, _normalAccBuf;
 
-        private int _fullVertCount, _numVerts, _numFaces, _numHinges, _numClusters, _numSupers, _reduceParts;
+        private int _fullVertCount, _numVerts, _numFaces, _numHinges, _numClusters, _numSupers, _reduceParts, _numScatter;
         private int _kPrepare, _kVertGrad, _kElastic, _kDatApplyPred, _kDatApply, _kFinish;
         private int _kClearFull, _kAccumNormals, _kScatterFull;
         private int _kReduce, _kEncode, _kRestrict, _kCoarse1, _kCoarse2, _kProlong, _kUpdate, _kNedoFinish;
@@ -82,6 +87,9 @@ namespace OpenFifa.Gameplay
         private readonly Vector4[] _capsuleUpload = new Vector4[32 * 3];
         private readonly Vector3[] _prevCapsuleMid = new Vector3[32];
         private Vector3 _prevRootPos;
+        private static readonly Vector4 InitialLogScaleRow = new Vector4(Mathf.Log(1e-4f), Mathf.Log(1e-4f), Mathf.Log(1e-4f), 0f);
+        private static readonly Vector4[] InitialLogScale = { InitialLogScaleRow, InitialLogScaleRow };
+        private static readonly List<Material> SlotScratch = new List<Material>(4);
 
         private static int _activeCountThisFrame;
         private static int _activeCountFrame = -1;
@@ -109,7 +117,15 @@ namespace OpenFifa.Gameplay
 
         public bool Initialize(Material kitMaterial)
         {
-            if (_configured) return true;
+            if (_configured)
+            {
+                if (kitMaterial != null && kitMaterial != _sharedBaseMaterial)
+                {
+                    SetMaterialActive(false);
+                    _sharedBaseMaterial = kitMaterial;
+                }
+                return true;
+            }
             if (!GlobalEnabled || !SystemInfo.supportsComputeShaders) return false;
             if (!AllowSoftwareRenderer && SystemInfo.graphicsDeviceName != null
                 && (SystemInfo.graphicsDeviceName.IndexOf("llvmpipe", StringComparison.OrdinalIgnoreCase) >= 0
@@ -150,9 +166,6 @@ namespace OpenFifa.Gameplay
 
             _material = new Material(_sharedBaseMaterial) { name = _sharedBaseMaterial.name + "_LOD0Cloth", hideFlags = HideFlags.DontSave };
             _ownsLod0Material = true;
-            var lod0Mats = new Material[Mathf.Max(1, _lod0Renderer.sharedMaterials.Length)];
-            for (int m = 0; m < lod0Mats.Length; m++) lod0Mats[m] = _material;
-            _lod0Renderer.sharedMaterials = lod0Mats;
 
             _fullVertCount = topo.FullVertexCount;
             _numVerts = topo.Positions.Length;
@@ -194,8 +207,7 @@ namespace OpenFifa.Gameplay
             _rawGradBuf = MakeEmptyBuf(_numVerts, 16);
             _lastGradBuf = MakeEmptyBuf(_numVerts, 16);
             _lastUpdateBuf = MakeEmptyBuf(_numVerts, 16);
-            float initLs = Mathf.Log(1e-4f);
-            _logScaleBuf = MakeBuf(new[] { new Vector4(initLs, initLs, initLs, 0f), new Vector4(initLs, initLs, initLs, 0f) }, 16);
+            _logScaleBuf = MakeBuf(InitialLogScale, 16);
             _updateOutBuf = MakeEmptyBuf(_numVerts, 16);
 
             _reduceStatsBuf = MakeEmptyBuf(_reduceParts, 16);
@@ -233,7 +245,8 @@ namespace OpenFifa.Gameplay
             _pinTargetsBuf = MakeEmptyBuf(_numVerts, 16);
             _pinTargetsUpload = new Vector4[_numVerts];
 
-            _clothToFullBuf = MakeBuf(topo.ClothToFullMap, 4);
+            _numScatter = topo.ScatterMap.Length / 2;
+            _scatterBuf = MakeBuf(topo.ScatterMap, 8);
             _fullPosBuf = MakeEmptyBuf(_fullVertCount, 16);
             _fullNrmBuf = MakeEmptyBuf(_fullVertCount, 16);
             _normalAccBuf = MakeEmptyBuf(_numVerts * 4, 4);
@@ -253,8 +266,9 @@ namespace OpenFifa.Gameplay
         private void FillCurrentPose(Vector4[] dst)
         {
             if (_bakedPose == null) _bakedPose = new Mesh { name = "TinyNedoBakedPose", hideFlags = HideFlags.DontSave };
-            // useScale: true bakes the renderer's scale into the vertices, so only position/rotation remain.
-            _lod0Renderer.BakeMesh(_bakedPose, true);
+            // useScale: false leaves the renderer's scale (per-player height) in the vertices, so only position and
+            // rotation remain to be applied.
+            _lod0Renderer.BakeMesh(_bakedPose, false);
             var baked = _bakedPose.vertices;
             var xform = _lod0Renderer.transform;
             var toWorld = Matrix4x4.TRS(xform.position, xform.rotation, Vector3.one);
@@ -275,6 +289,12 @@ namespace OpenFifa.Gameplay
             _inertialBuf.SetData(_resetPosUpload);
             _candidateBuf.SetData(_resetPosUpload);
             _velCurrBuf.SetData(_resetVelUpload);
+            // The optimizer's gradient/update history belongs to the previous pose.
+            Array.Clear(_resetVelUpload, 0, _numVerts);
+            _lastGradBuf.SetData(_resetVelUpload);
+            _lastUpdateBuf.SetData(_resetVelUpload);
+            _logScaleBuf.SetData(InitialLogScale);
+            ResetCapsuleHistory();
             _prevRootPos = transform.position;
         }
 
@@ -304,7 +324,12 @@ namespace OpenFifa.Gameplay
                 SetMaterialActive(false);
                 return;
             }
-            if (!EnsureGpuAllocated()) return;
+            if (!EnsureGpuAllocated())
+            {
+                // Missing assets or an unusable mesh will not fix themselves; don't rebuild the graph every frame.
+                _configured = false;
+                return;
+            }
 
             bool waking = !_activeOnMaterial;
             if (waking || Vector3.SqrMagnitude(transform.position - _prevRootPos) > 2.25f)
@@ -366,6 +391,7 @@ namespace OpenFifa.Gameplay
             _physicsShader.SetInt("_NumCapsules", nCaps);
             _physicsShader.SetInt("_UsePinTargets", usePins ? 1 : 0);
             _physicsShader.SetInt("_FullVertCount", _fullVertCount);
+            _physicsShader.SetInt("_NumScatter", _numScatter);
             _physicsShader.SetFloat("_Dt", dt);
             _physicsShader.SetFloat("_Gravity", gravity);
             _physicsShader.SetFloat("_Damping", damping);
@@ -424,15 +450,21 @@ namespace OpenFifa.Gameplay
             }
 
             _physicsShader.Dispatch(_kAccumNormals, wgF, 1, 1);
-            _physicsShader.Dispatch(_kScatterFull, wgV, 1, 1);
+            _physicsShader.Dispatch(_kScatterFull, (_numScatter + 63) / 64, 1, 1);
         }
 
         private void SetMaterialActive(bool active)
         {
-            if (_material == null || _activeOnMaterial == active) return;
+            if (_material == null || (!active && !_activeOnMaterial)) return;
             _activeOnMaterial = active;
+            // Only the kit slots are swapped: slot 1 keeps the player's eye material. LOD0 goes back to the shared kit
+            // material whenever the cloth sleeps.
+            if (_sharedBaseMaterial != null)
+                ReplaceSlots(_lod0Renderer, active ? _sharedBaseMaterial : _material, active ? _material : _sharedBaseMaterial);
             if (active)
             {
+                // Follow the shared kit material (sweat, face morph, kit changes); this resets keywords and buffers.
+                if (_sharedBaseMaterial != null) _material.CopyPropertiesFromMaterial(_sharedBaseMaterial);
                 _material.SetBuffer(KitShaderIds.TinyNedoPositions, _fullPosBuf);
                 _material.SetBuffer(KitShaderIds.TinyNedoNormals, _fullNrmBuf);
                 _material.EnableKeyword(ClothShaderKeyword);
@@ -441,6 +473,23 @@ namespace OpenFifa.Gameplay
             {
                 _material.DisableKeyword(ClothShaderKeyword);
             }
+        }
+
+        /// <summary>Replaces every material slot holding <paramref name="from"/>; returns how many were replaced.</summary>
+        public static int ReplaceSlots(Renderer renderer, Material from, Material to)
+        {
+            if (renderer == null) return 0;
+            renderer.GetSharedMaterials(SlotScratch);
+            int replaced = 0;
+            for (int i = 0; i < SlotScratch.Count; i++)
+            {
+                if (SlotScratch[i] != from) continue;
+                SlotScratch[i] = to;
+                replaced++;
+            }
+            if (replaced > 0) renderer.SetSharedMaterials(SlotScratch);
+            SlotScratch.Clear();
+            return replaced;
         }
 
         private SkinnedMeshRenderer FindLod0Renderer()
@@ -481,6 +530,18 @@ namespace OpenFifa.Gameplay
             if (chest == null) chest = transform;
             if (hips == null) hips = transform;
 
+            // The sleeve/yoke split is a bind-pose measurement; in the current pose it would depend on how the arms
+            // happen to be raised on the frame the buffers are allocated.
+            var mesh = _lod0Renderer.sharedMesh;
+            int chestIndex = Array.IndexOf(_lod0Renderer.bones, chest);
+            var bindposes = mesh.bindposes;
+            bool hasChestBind = chestIndex >= 0 && chestIndex < bindposes.Length;
+            var bindVerts = hasChestBind ? mesh.vertices : null;
+
+            // Which chest-local X direction is the player's left depends on the rig import (negative X in Unity's
+            // left-handed space for a model facing +Z), so read it from the shoulder itself.
+            float leftSign = uArmL != null && chest.InverseTransformPoint(uArmL.position).x < 0f ? -1f : 1f;
+
             _pinBindings.Clear();
             for (int i = 0; i < _numVerts; i++)
             {
@@ -489,9 +550,12 @@ namespace OpenFifa.Gameplay
                 Transform pinBone;
                 if (topo.GarmentKind[i] == 1)
                 {
-                    Vector3 chestLocal = chest.InverseTransformPoint(wp);
-                    if (chestLocal.x > 0.19f && uArmL != null) pinBone = uArmL;
-                    else if (chestLocal.x < -0.19f && uArmR != null) pinBone = uArmR;
+                    Vector3 chestLocal = hasChestBind
+                        ? bindposes[chestIndex].MultiplyPoint3x4(bindVerts[_clothToFull[i]])
+                        : chest.InverseTransformPoint(wp);
+                    float towardsLeft = chestLocal.x * leftSign;
+                    if (towardsLeft > 0.19f && uArmL != null) pinBone = uArmL;
+                    else if (towardsLeft < -0.19f && uArmR != null) pinBone = uArmR;
                     else pinBone = chest;
                 }
                 else
@@ -511,10 +575,15 @@ namespace OpenFifa.Gameplay
             if (thighL != null && kneeL != null) _capsuleSpecs.Add(new BoneCapsuleSpec { BoneA = thighL, BoneB = kneeL, Radius = 0.082f });
             if (thighR != null && kneeR != null) _capsuleSpecs.Add(new BoneCapsuleSpec { BoneA = thighR, BoneB = kneeR, Radius = 0.082f });
 
+            ResetCapsuleHistory();
+        }
+
+        private void ResetCapsuleHistory()
+        {
             for (int c = 0; c < _capsuleSpecs.Count && c < 32; c++)
             {
                 var sp = _capsuleSpecs[c];
-                _prevCapsuleMid[c] = 0.5f * (sp.BoneA.position + sp.BoneB.position);
+                _prevCapsuleMid[c] = 0.5f * (sp.BoneA.TransformPoint(sp.OffsetA) + sp.BoneB.TransformPoint(sp.OffsetB));
             }
         }
 
@@ -572,7 +641,7 @@ namespace OpenFifa.Gameplay
                 _physicsShader.SetBuffer(k, "_HingeWeight", _hingeWBuf);
                 _physicsShader.SetBuffer(k, "_Capsules", _capsulesBuf);
                 _physicsShader.SetBuffer(k, "_PinTargets", _pinTargetsBuf);
-                _physicsShader.SetBuffer(k, "_ClothToFullMap", _clothToFullBuf);
+                _physicsShader.SetBuffer(k, "_ScatterMap", _scatterBuf);
                 _physicsShader.SetBuffer(k, "_FullPositions", _fullPosBuf);
                 _physicsShader.SetBuffer(k, "_FullNormals", _fullNrmBuf);
                 _physicsShader.SetBuffer(k, "_NormalAccU32", _normalAccBuf);
@@ -652,7 +721,7 @@ namespace OpenFifa.Gameplay
                 _superIdBuf, _superInvBuf, _superRowBuf, _superNbrBuf, _superAccBuf, _superHBuf, _superOutBuf,
                 _facesBuf, _dmBuf, _areaBuf, _hingesBuf, _hingeWBuf,
                 _csrRowBuf, _csrNbrBuf, _clusterIdBuf, _clusterInvBuf, _coarseRowBuf, _coarseNbrBuf,
-                _capsulesBuf, _pinTargetsBuf, _clothToFullBuf, _fullPosBuf, _fullNrmBuf, _normalAccBuf
+                _capsulesBuf, _pinTargetsBuf, _scatterBuf, _fullPosBuf, _fullNrmBuf, _normalAccBuf
             };
             foreach (var b in all) b?.Release();
             if (_bakedPose != null) Destroy(_bakedPose);

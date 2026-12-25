@@ -180,7 +180,7 @@ namespace OpenFifa.Editor
             var bakedMf = bakedGo.AddComponent<MeshFilter>();
             bakedMf.sharedMesh = bakedMesh;
             var bakedMr = bakedGo.AddComponent<MeshRenderer>();
-            bakedMr.sharedMaterial = kitMat;
+            bakedMr.sharedMaterials = lod0Smr.sharedMaterials; // kit on slot 0, eyes on slot 1
             lod0Smr.enabled = true;
             lod0Smr.gameObject.layer = 31; // keep SMR active for BakeMesh, exclude from camera to prevent double-draw!
 
