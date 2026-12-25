@@ -5,13 +5,15 @@ using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
+using UnityEngine.iOS;
 using UnityEngine.Rendering;
 
 namespace OpenFifa.Editor
 {
     /// <summary>
-    /// iPad-only iOS export for CI (.github/workflows/ipad.yml). Applies every iOS player setting in code
-    /// at build time and restores the previous values afterwards, so ProjectSettings/ is never rewritten.
+    /// iOS export for CI (.github/workflows/ipad.yml), iPad only unless -iosDevices universal is given.
+    /// Applies every iOS player setting in code at build time and restores the previous values afterwards,
+    /// so ProjectSettings/ is never rewritten.
     ///
     /// Entry points for -executeMethod:
     ///   OpenFifa.Editor.IosBuild.ExportFromCommandLine   (exports listed in -ipadExports, default "device,simulator")
@@ -27,6 +29,9 @@ namespace OpenFifa.Editor
     ///   -appleTeamId ABCDE12345       [APPLE_TEAM_ID]      written as DEVELOPMENT_TEAM; may also be passed to xcodebuild
     ///   -ipadRosterPacks include      [IPAD_ROSTER_PACKS]  "exclude" removes StreamingAssets/Rosters/Packs from the export,
     ///                                                      so the app ships only the fictional league (opd) and defaults to it
+    ///   -iosDevices ipad              [IOS_DEVICES]        "universal" targets iPhone and iPad (UIDeviceFamily 1,2); default iPad only.
+    ///                                                      Not wired into ipad.yml yet. Once an App Store version ships with iPhone
+    ///                                                      support, later builds cannot drop it, so treat a universal upload as one-way.
     /// An option given with an empty value (e.g. an unquoted empty CI variable) falls back to its env var / default
     /// and never consumes the option after it.
     /// Device exports go to &lt;outDir&gt;/device, simulator exports to &lt;outDir&gt;/simulator.
@@ -47,6 +52,21 @@ namespace OpenFifa.Editor
 
         /// <summary>True when this run strips the league packs from each export (-ipadRosterPacks exclude).</summary>
         private static bool s_excludeRosterPacks;
+
+        /// <summary>Parses the <c>-iosDevices</c> value: "ipad" (or empty) for iPad only, "universal" for iPhone and iPad.</summary>
+        public static bool TryParseUniversal(string value, out bool universal)
+        {
+            switch ((value ?? "").Trim().ToLowerInvariant())
+            {
+                case "":
+                case "ipad": universal = false; return true;
+                case "universal": universal = true; return true;
+                default: universal = false; return false;
+            }
+        }
+
+        /// <summary>Xcode TARGETED_DEVICE_FAMILY for the export: "1,2" (iPhone and iPad) when universal, else "2" (iPad).</summary>
+        public static string TargetedDeviceFamily(bool universal) => universal ? "1,2" : "2";
 
         [MenuItem("OpenFootball/Build/iPad (Device Xcode project)")]
         public static void ExportDevice() => Run(new[] { IosExportKind.Device });
@@ -101,6 +121,11 @@ namespace OpenFifa.Editor
             {
                 Fail($"-ipadRosterPacks '{rosterPacks}' must be include or exclude");
             }
+            var devices = Option("iosDevices", "IOS_DEVICES", "ipad");
+            if (!TryParseUniversal(devices, out var universal))
+            {
+                Fail($"-iosDevices '{devices}' must be ipad or universal");
+            }
 
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS &&
                 !EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS))
@@ -115,7 +140,7 @@ namespace OpenFifa.Editor
                 foreach (var kind in kinds)
                 {
                     var path = Path.Combine(outDir, kind == IosExportKind.Device ? "device" : "simulator");
-                    var ctx = new IosExportContext(kind, bundleId, teamId, buildNumber, path, RepoRoot());
+                    var ctx = new IosExportContext(kind, bundleId, teamId, buildNumber, path, RepoRoot(), universal);
                     Apply(ctx, marketingVersion);
                     if (!Export(ctx))
                     {
@@ -146,8 +171,15 @@ namespace OpenFifa.Editor
             }
             PlayerSettings.iOS.buildNumber = ctx.BuildNumber;
 
-            // iPad only, landscape only, no multitasking (a landscape-only iPad app must opt out of it).
-            PlayerSettings.iOS.targetDevice = iOSTargetDevice.iPadOnly;
+            // iPad only by default (-iosDevices universal adds iPhone), landscape only, no multitasking
+            // (a landscape-only iPad app must opt out of it).
+            PlayerSettings.iOS.targetDevice = ctx.Universal ? iOSTargetDevice.iPhoneAndiPad : iOSTargetDevice.iPadOnly;
+            if (ctx.Universal)
+            {
+                // The stick is often dragged up from the bottom edge, which is also the swipe-home gesture: make iOS
+                // ask for a second swipe. iPad-only exports keep the project setting.
+                PlayerSettings.iOS.deferSystemGesturesMode = SystemGestureDeferMode.BottomEdge;
+            }
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
@@ -198,6 +230,7 @@ namespace OpenFifa.Editor
             }
 
             Debug.Log($"[IosBuild] exporting {ctx.Kind} Xcode project: bundle {ctx.BundleId}, build {ctx.BuildNumber}, " +
+                      $"devices {(ctx.Universal ? "iPhone + iPad" : "iPad only")}, " +
                       $"scenes [{string.Join(", ", scenes)}] -> {ctx.OutputPath}");
             Current = ctx;
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions

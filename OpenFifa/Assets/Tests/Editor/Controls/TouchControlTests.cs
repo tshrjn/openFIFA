@@ -308,5 +308,157 @@ namespace OpenFifa.Tests.Editor
             Assert.AreEqual((1f - a.Center.X) * (4f / 3f), (1f - b.Center.X) * 1.5f, 1e-5f);
             Assert.AreEqual(a.Radius, b.Radius, 1e-6f);
         }
+
+        // iPhone 15 Pro in landscape: 2556x1179 px at 3x; safe area clears the Dynamic Island (left or right) and the home indicator.
+        private static TouchLayout IPhone15Pro(bool left) => TouchLayout.ForScreen(2556f, 1179f, 177f, 63f, 2202f, 1116f, left);
+
+        [Test]
+        public void ForScreen_FullSafeArea_MatchesForAspect()
+        {
+            foreach (bool left in new[] { false, true })
+            {
+                var a = TouchLayout.ForAspect(1.5f, left);
+                var b = TouchLayout.ForScreen(1500f, 1000f, 0f, 0f, 1500f, 1000f, left);
+                for (int i = 0; i < a.Buttons.Length; i++)
+                {
+                    Assert.AreEqual(a.Buttons[i].Center.X, b.Buttons[i].Center.X, 1e-5f);
+                    Assert.AreEqual(a.Buttons[i].Center.Y, b.Buttons[i].Center.Y, 1e-5f);
+                }
+                Assert.AreEqual(a.StickZone.XMin, b.StickZone.XMin, 1e-5f);
+                Assert.AreEqual(a.StickZone.XMax, b.StickZone.XMax, 1e-5f);
+            }
+        }
+
+        [Test]
+        public void ForScreen_IPhone_ButtonsInsideSafeAreaNotOverlappingAndClearOfStick()
+        {
+            foreach (bool left in new[] { false, true })
+            {
+                var l = IPhone15Pro(left);
+                var safe = left ? l.SafeArea.MirroredX() : l.SafeArea;
+                // The safe area is symmetric on this device, so mirroring must not move it.
+                Assert.AreEqual(l.SafeArea.XMin, safe.XMin, 1e-5f);
+                for (int i = 0; i < l.Buttons.Length; i++)
+                {
+                    var b = l.Buttons[i];
+                    float rx = b.Radius / l.Aspect;
+                    Assert.GreaterOrEqual(b.Center.X - rx, l.SafeArea.XMin, $"{b.Slot} left edge");
+                    Assert.LessOrEqual(b.Center.X + rx, l.SafeArea.XMax, $"{b.Slot} right edge");
+                    Assert.GreaterOrEqual(b.Center.Y - b.Radius, l.SafeArea.YMin, $"{b.Slot} bottom edge");
+                    Assert.IsFalse(l.StickZone.Contains(b.Center));
+                    Assert.AreEqual(b.Slot, l.HitTest(b.Center));
+                    for (int j = i + 1; j < l.Buttons.Length; j++)
+                    {
+                        var o = l.Buttons[j];
+                        Assert.Greater(l.Distance(b.Center, o.Center), (b.Radius + o.Radius) * l.HitSlop);
+                    }
+                }
+                // The stick zone reaches the outer and bottom screen edges; its inner edge stays 0.40 from the safe area.
+                Assert.AreEqual(0f, l.StickZone.YMin, 1e-5f);
+                if (left)
+                {
+                    Assert.AreEqual(1f, l.StickZone.XMax, 1e-5f);
+                    Assert.AreEqual(l.SafeArea.XMax - 0.40f, l.StickZone.XMin, 1e-5f);
+                }
+                else
+                {
+                    Assert.AreEqual(0f, l.StickZone.XMin, 1e-5f);
+                    Assert.AreEqual(l.SafeArea.XMin + 0.40f, l.StickZone.XMax, 1e-5f);
+                }
+            }
+        }
+
+        [Test]
+        public void ForScreen_IPhone_TouchInEdgeStripOutsideSafeArea_SpawnsStick()
+        {
+            foreach (bool left in new[] { false, true })
+            {
+                var l = IPhone15Pro(left);
+                // 0.02 across from the outer edge and 0.02 up from the bottom: both outside the safe area (0.069 / 0.053).
+                Assert.IsTrue(l.StickZone.Contains(new ControlVec2(left ? 0.98f : 0.02f, 0.3f)), "outer edge strip");
+                Assert.IsTrue(l.StickZone.Contains(new ControlVec2(left ? 0.8f : 0.2f, 0.02f)), "bottom strip");
+            }
+        }
+
+        [Test]
+        public void ForScreen_IPhone_SmallestButtonMeetsAppleMinimumTarget()
+        {
+            // Apple HIG: 44 pt minimum hit target. Landscape heights in points: iPhone 15 Pro 393, iPhone SE (3rd gen) 375.
+            // iPhone 15 Pro (2556x1179 px, safe-area insets) and iPhone SE 3rd gen (1334x750 px, no insets).
+            var heightsPt = new[] { 393f, 375f };
+            var layouts = new[] { IPhone15Pro(false), TouchLayout.ForScreen(1334f, 750f, 0f, 0f, 1334f, 750f) };
+            for (int p = 0; p < layouts.Length; p++)
+            {
+                float heightPt = heightsPt[p];
+                var l = layouts[p];
+                foreach (var b in l.Buttons)
+                {
+                    Assert.GreaterOrEqual(2f * b.Radius * heightPt, 44f, $"{b.Slot} at {heightPt} pt");
+                }
+            }
+        }
+
+        // Pixels, dpi, pixels per point, safe-area insets (side, bottom), whether the hit area must be larger than drawn.
+        [TestCase(2556f, 1179f, 460f, 3f, 177f, 63f, true)]  // iPhone 15 Pro
+        [TestCase(2340f, 1080f, 476f, 3f, 150f, 63f, true)]  // iPhone 13 mini
+        [TestCase(1334f, 750f, 326f, 2f, 0f, 0f, true)]      // iPhone SE (3rd gen)
+        [TestCase(2160f, 1620f, 264f, 2f, 0f, 0f, false)]    // iPad 10.2
+        [TestCase(2752f, 2064f, 264f, 2f, 0f, 40f, false)]   // iPad Pro 13
+        public void PauseHitArea_OnScreen_AtLeast44Points_ClearOfTouchControls(
+            float wPx, float hPx, float dpi, float pxPerPoint, float side, float bottom, bool grows)
+        {
+            float scale = hPx / 720f, w = wPx / scale, h = 720f;
+            foreach (bool left in new[] { false, true })
+            {
+                var l = TouchLayout.ForScreen(wPx, hPx, side, bottom, wPx - 2f * side, hPx - bottom, left);
+                var hit = TouchLayout.PauseHitArea(l.SafeArea, w, h, dpi, scale);
+                Assert.GreaterOrEqual(hit.YMin, -0.01f, "top edge on screen");
+                Assert.LessOrEqual(hit.XMax, l.SafeArea.XMax * w + 0.01f, "right edge inside the safe area");
+                float size = hit.XMax - hit.XMin;
+                Assert.GreaterOrEqual(size * scale / pxPerPoint, 43.99f, "points");
+                Assert.AreEqual(size, hit.YMax - hit.YMin, 1e-3f);
+                if (grows) Assert.Greater(size, TouchLayout.PauseButtonSize);
+                else Assert.AreEqual(TouchLayout.PauseButtonSize, size, 1e-3f, "264 dpi iPads keep the drawn size");
+                // The hit area always covers the drawn button.
+                float cx = l.SafeArea.XMax * w - TouchLayout.PauseButtonInset, r = TouchLayout.PauseButtonSize * 0.5f;
+                Assert.LessOrEqual(hit.XMin, cx - r + 0.01f);
+                Assert.GreaterOrEqual(hit.XMax, cx + r - 0.01f);
+                Assert.GreaterOrEqual(hit.YMax, TouchLayout.PauseButtonInset + r - 0.01f);
+                // Clear of the stick zone and the buttons (their Y runs up from the bottom).
+                Assert.Less(hit.YMax, (1f - l.StickZone.YMax) * h, "stick zone");
+                foreach (var b in l.Buttons) Assert.Less(hit.YMax, (1f - b.Center.Y - b.Radius * l.HitSlop) * h, $"{b.Slot}");
+            }
+        }
+
+        [Test]
+        public void PauseHitArea_UnknownDpiOrScale_KeepsDrawnSize()
+        {
+            var full = new ControlRect(0f, 0f, 1f, 1f);
+            foreach (var (dpi, scale) in new[] { (0f, 1.5f), (float.NaN, 1.5f), (460f, 0f) })
+            {
+                var hit = TouchLayout.PauseHitArea(full, 1280f, 720f, dpi, scale);
+                Assert.AreEqual(1220f, hit.XMin, 1e-3f);
+                Assert.AreEqual(16f, hit.YMin, 1e-3f);
+                Assert.AreEqual(44f, hit.XMax - hit.XMin, 1e-3f);
+            }
+        }
+
+        [Test]
+        public void ForScreen_NaNSafeArea_FallsBackToFullScreen()
+        {
+            var l = TouchLayout.ForScreen(2556f, 1179f, float.NaN, 0f, 2556f, 1179f);
+            Assert.AreEqual(0f, l.SafeArea.XMin);
+            Assert.AreEqual(1f, l.SafeArea.XMax);
+            foreach (var b in l.Buttons) Assert.IsFalse(float.IsNaN(b.Center.X), $"{b.Slot} X is NaN");
+        }
+
+        [Test]
+        public void ForScreen_InvalidSafeArea_FallsBackToFullScreen()
+        {
+            var l = TouchLayout.ForScreen(2556f, 1179f, 0f, 0f, 0f, 0f);
+            Assert.AreEqual(0f, l.SafeArea.XMin);
+            Assert.AreEqual(1f, l.SafeArea.XMax);
+            Assert.AreEqual(1f, l.SafeArea.YMax);
+        }
     }
 }

@@ -4,7 +4,7 @@ namespace OpenFifa.Editor
     internal sealed class IosExportContext
     {
         public IosExportContext(IosExportKind kind, string bundleId, string teamId, string buildNumber,
-            string outputPath, string repoRoot)
+            string outputPath, string repoRoot, bool universal)
         {
             Kind = kind;
             BundleId = bundleId;
@@ -12,6 +12,7 @@ namespace OpenFifa.Editor
             BuildNumber = buildNumber;
             OutputPath = outputPath;
             RepoRoot = repoRoot;
+            Universal = universal;
         }
 
         public IosExportKind Kind { get; }
@@ -20,6 +21,8 @@ namespace OpenFifa.Editor
         public string BuildNumber { get; }
         public string OutputPath { get; }
         public string RepoRoot { get; }
+        /// <summary>True for an iPhone + iPad export (-iosDevices universal); false for iPad only.</summary>
+        public bool Universal { get; }
 
         /// <summary>App Store profile name created by ios-factory's `asc profile` for this bundle ID.</summary>
         public string ProvisioningProfileName => IosBuild.ProvisioningProfilePrefix + BundleId;

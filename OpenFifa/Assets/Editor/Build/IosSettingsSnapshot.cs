@@ -1,5 +1,6 @@
 using UnityEditor;
 using UnityEditor.Build;
+using UnityEngine.iOS;
 using UnityEngine.Rendering;
 
 namespace OpenFifa.Editor
@@ -16,6 +17,7 @@ namespace OpenFifa.Editor
         private bool _frameTimingStats;
         private string _buildNumber;
         private iOSTargetDevice _targetDevice;
+        private SystemGestureDeferMode _deferGestures;
         private UIOrientation _orientation;
         private bool _landscapeLeft;
         private bool _landscapeRight;
@@ -47,6 +49,7 @@ namespace OpenFifa.Editor
                 _frameTimingStats = PlayerSettings.enableFrameTimingStats,
                 _buildNumber = PlayerSettings.iOS.buildNumber,
                 _targetDevice = PlayerSettings.iOS.targetDevice,
+                _deferGestures = PlayerSettings.iOS.deferSystemGesturesMode,
                 _orientation = PlayerSettings.defaultInterfaceOrientation,
                 _landscapeLeft = PlayerSettings.allowedAutorotateToLandscapeLeft,
                 _landscapeRight = PlayerSettings.allowedAutorotateToLandscapeRight,
@@ -78,6 +81,7 @@ namespace OpenFifa.Editor
             PlayerSettings.enableFrameTimingStats = _frameTimingStats;
             PlayerSettings.iOS.buildNumber = _buildNumber;
             PlayerSettings.iOS.targetDevice = _targetDevice;
+            PlayerSettings.iOS.deferSystemGesturesMode = _deferGestures;
             PlayerSettings.defaultInterfaceOrientation = _orientation;
             PlayerSettings.allowedAutorotateToLandscapeLeft = _landscapeLeft;
             PlayerSettings.allowedAutorotateToLandscapeRight = _landscapeRight;

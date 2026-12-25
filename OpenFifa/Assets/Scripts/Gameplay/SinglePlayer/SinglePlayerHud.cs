@@ -79,7 +79,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (ShowTouchOverlay && (_director == null || _director.State == EaFcScreenState.InMatch))
             {
                 DrawTouchOverlay(w, h);
-                DrawTouchPauseButton(w);
+                DrawTouchPauseButton(w, h);
             }
 
             if (_director == null)
@@ -104,12 +104,16 @@ namespace OpenFifa.Gameplay.SinglePlayer
             GUI.color = old;
         }
 
-        private void DrawTouchPauseButton(float w)
+        private void DrawTouchPauseButton(float w, float h)
         {
             if (_c.Session == null || _c.Session.Paused || _c.Session.IsFinished) return;
-            const float size = 44f;
-            var center = new Vector2(w - 38f, 38f);
-            var hitRect = new Rect(center.x - size * 0.5f, center.y - size * 0.5f, size, size);
+            const float size = TouchLayout.PauseButtonSize, inset = TouchLayout.PauseButtonInset;
+            // Inset from the safe area's top-right corner (clear of the iPhone notch / rounded corner); full screen on iPad.
+            var safe = _c.Input != null && _c.Input.Touch.Layout != null ? _c.Input.Touch.Layout.SafeArea : new ControlRect(0f, 0f, 1f, 1f);
+            var center = new Vector2(safe.XMax * w - inset, (1f - safe.YMax) * h + inset);
+            // The drawn button is under 44 pt on an iPhone, so the (invisible) hit area is larger there.
+            var hit = TouchLayout.PauseHitArea(safe, w, h, Screen.dpi, Scale);
+            var hitRect = Rect.MinMaxRect(hit.XMin, hit.YMin, hit.XMax, hit.YMax);
 
             Circle(_disc, center, size * 0.5f, new Color(0.05f, 0.07f, 0.10f, 0.78f));
             Circle(_ring, center, size * 0.5f, new Color(0.22f, 0.96f, 0.48f, 0.90f));
