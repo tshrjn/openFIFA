@@ -623,7 +623,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 bool leftHanded = _director != null && _director.Settings.LeftHandedTouch;
                 var layout = _c.Input != null ? _c.Input.Touch.Layout : TouchLayout.ForAspect(canvasW / canvasH, leftHanded);
                 float top = 0f;
-                foreach (var b in layout.Buttons) top = Mathf.Max(top, (b.Center.Y + b.Radius) * canvasH);
+                // Button Y is full-screen normalised; the panels live under SafeAreaRoot, so drop the safe-area bottom inset.
+                foreach (var b in layout.Buttons) top = Mathf.Max(top, (b.Center.Y - layout.SafeArea.YMin + b.Radius) * canvasH);
                 float stickLift = BottomInset + layout.StickRadius * canvasH * 2.6f + 34f;
                 if (leftHanded)
                 {

@@ -100,6 +100,8 @@ Kicks charge while the finger is down and fire on release. They go through the s
 
 Positions are normalised (x = fraction of width, y = fraction of height, origin bottom-left). Radii are fractions of screen height, so a button is the same physical size on every iPad. The cluster keeps the same physical distance from the right edge.
 
+The tables below are for a screen with no safe-area insets (home-button iPads). In the game, `TouchLayout.ForScreen` measures the same offsets from the corner of `Screen.safeArea`. So on Face ID iPads and iPhones the buttons move in by the insets (home indicator, notch / Dynamic Island). The stick spawn zone still starts at the outer and bottom screen edges; its inner and top limits move by the insets. The touch pause button sits in the safe area's top-right corner, and its hit area is at least 44 pt on iPhones.
+
 | Button | 4:3 centre | 3:2 centre | Radius (× height) |
 |---|---|---|---|
 | Primary (Pass / Switch) | (0.760, 0.12) | (0.787, 0.12) | 0.070 |
@@ -115,7 +117,7 @@ Positions are normalised (x = fraction of width, y = fraction of height, origin 
 | Button hit area | 1.15 × visual radius |
 | Swipe threshold | 0.05 × height of finger travel |
 
-`TouchLayout.ForAspect(aspect)` builds the layout for any landscape aspect between these two.
+`TouchLayout.ForAspect(aspect)` builds this inset-free layout for any landscape aspect; `ForScreen` is what the game calls.
 
 ## Input actions asset
 
