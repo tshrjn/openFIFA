@@ -24,6 +24,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hyperreal_capture as hc  # noqa: E402
 import hyperreal_lib as H  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1210,7 +1211,7 @@ PROPS = {
     "camera": dict(builder=build_camera, prefix="BroadcastCamera", fbx="BroadcastCamera_Pro.fbx", tex=1024,
                    budget=10000, slots={"default": "M_BroadcastCamera"}, ext=0.006, ray=0.015,
                    blend="stadium_kit.blend", out=ART_SRC),
-    "dugout": dict(builder=build_dugout, prefix="Dugout", fbx="Dugout_Pro.fbx", tex=1024, budget=20000,
+    "dugout": dict(builder=build_dugout, prefix="Dugout", fbx="Dugout_Pro.fbx", tex=2048, runtime_tex=1024, budget=20000,
                    slots={"default": "M_Dugout", "MAT_Dugout_Polycarb": "M_Dugout_Polycarb"}, ext=0.01, ray=0.03,
                    blend="stadium_dugout.blend"),
 }
@@ -1427,6 +1428,9 @@ def stage_bake(a):
             H.pack_metallic_smoothness(maps['Metallic'], maps['Roughness'],
                                        os.path.join(out, f"{spec['prefix']}_MetallicSmoothness.png"))
             os.remove(maps['Metallic'])
+            if "runtime_tex" in spec:  # saved at the import size: more texels would only grow the repo
+                for m in ("Albedo", "Normal", "AO", "MetallicSmoothness"):
+                    hc.downsample_png(os.path.join(out, f"{spec['prefix']}_{m}.png"), spec["runtime_tex"])
             # Roughness is already in MetallicSmoothness.a: keep the raw map out of Resources/.
             os.makedirs(ART_SRC, exist_ok=True)
             os.replace(maps['Roughness'], os.path.join(ART_SRC, f"{spec['prefix']}_Roughness.png"))

@@ -30,7 +30,7 @@ namespace OpenFifa.Tests.Editor.Stadium
             var b = ModelBounds(DugoutPath);
             Assert.That(b.min.z, Is.InRange(-2.5f, -1.0f), $"Dugout_Pro back wall should be ~1.5 m behind its origin, bounds {b}.");
             Assert.That(b.max.z, Is.InRange(0f, 1.0f), $"Dugout_Pro canopy lip should overhang local +Z, bounds {b}.");
-            Assert.That(b.size.z, Is.LessThan(new OpenFifa.Core.StadiumLayoutSpec().DugoutDepth + 0.3f),
+            Assert.That(b.size.z, Is.LessThan(new OpenFifa.Core.StadiumLayoutSpec().DugoutDepth + 0.2f),
                 $"Dugout_Pro depth {b.size.z} no longer fits the procedural dugout slot.");
         }
 

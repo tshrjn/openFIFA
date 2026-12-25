@@ -2,7 +2,8 @@
 """Hyperreal broadcast turf + stadium concrete PBR baker (Blender 5.2 LTS, headless Cycles).
 
 Turf: builds a *periodic* 1.0 m x 1.0 m patch of mown perennial ryegrass as real 3D geometry and Cycles-bakes it
-straight down onto the unit quad (orthographic capture, see hyperreal_capture.py) into seamless 2K PBR maps.
+straight down onto the unit quad (orthographic capture, see hyperreal_capture.py) into seamless 2K PBR maps
+(the runtime normal is saved at 512).
 
   * Z=0 root-zone soil (sandy loam: periodic FFT noise colour + micro relief) and dried thatch straw fragments.
   * ~72k leaf blades (--blades) on ~14.4k clumped tillers. Each blade is a 7-segment, 3-vertex-wide V-keeled ribbon (raised

@@ -58,7 +58,7 @@
   net / sim net box (roof to 1.0 m, straight slope to 2.0 m). Re-export with that rear profile before using it.
 - BroadcastCamera_Pro is not wired: its ~2 m footprint does not fit behind the goal line between the dead-ball
   containment (HalfLength + 6 m) and the end-stand fascia (7.7 m). Needs a stand-platform spot.
-- No git LFS yet: the 5 MB of runtime maps are plain git blobs, like `Art/Ball`. Set LFS up before adding more bakes.
+- No git LFS yet: the 4.6 MB of runtime maps and FBX are plain git blobs, like `Art/Ball`. Set LFS up before adding more bakes.
 **Next**: run `ScreenshotCapture.CaptureAll` + EditMode `FID_STADIUM`; re-export the goal frame.
 
 ---

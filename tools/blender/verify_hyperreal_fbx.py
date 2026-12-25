@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Re-import every hyperreal prop FBX the way Unity sees it and print a report.
 
-    blender -b --factory-startup --python tools/blender/verify_hyperreal_fbx.py -- [--out report.json]
+    blender -b --factory-startup --python-exit-code 1 --python tools/blender/verify_hyperreal_fbx.py -- [--out report.json]
 
 Imports with axis_forward=-Z / axis_up=Y and bake_space_transform so the object transform must come back as
 identity (rotation 0, scale 1) if the export baked the space transform correctly. Reports triangles, UV layers and
 range, overlapping-UV ratio, non-manifold edges, bounds (in Blender axes) and the texture files next to each FBX.
-Exits 1 if the runtime dugout is missing, or if any FBX has a non-identity transform, UVs outside 0-1 or overlapping UVs.
-Authoring-only props that were not built are listed as skipped.
+Exits 1 if the runtime dugout or one of its maps is missing, or if any FBX has no mesh, no UV layer, a non-identity
+transform, UVs outside 0-1 or overlapping UVs. Authoring-only props that were not built are listed as skipped.
 """
 import json
 import os
@@ -69,8 +69,13 @@ def main():
         bpy.ops.import_scene.fbx(filepath=path, axis_forward='-Z', axis_up='Y', bake_space_transform=True)
         objs = [o for o in bpy.data.objects if o.type == 'MESH']
         rep = {"size_mb": round(os.path.getsize(path) / 1e6, 3), "objects": []}
+        if not objs:
+            problems.append(f"{fbx}: no mesh")
         for o in objs:
             me = o.data
+            if not me.uv_layers:
+                problems.append(f"{fbx}: {o.name} has no UV layer")
+                continue
             me.calc_loop_triangles()
             bm = bmesh.new()
             bm.from_mesh(me)
@@ -99,6 +104,9 @@ def main():
             if ov > 0.01:
                 problems.append(f"{fbx}: {o.name} UV overlap {ov:.3f}")
         tex = sorted(f for f in os.listdir(folder) if f.startswith(prefix + "_") and f.endswith(".png"))
+        if folder == ART:
+            problems += [f"{fbx}: {prefix}_{m}.png missing" for m in ("Albedo", "Normal", "AO", "MetallicSmoothness")
+                         if f"{prefix}_{m}.png" not in tex]
         rep["textures"] = {f: round(os.path.getsize(os.path.join(folder, f)) / 1e6, 2) for f in tex}
         report[fbx] = rep
         print(fbx, json.dumps(rep))

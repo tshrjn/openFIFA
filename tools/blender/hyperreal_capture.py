@@ -340,6 +340,10 @@ def linear_to_srgb(x):
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
 
 
+def srgb_to_linear(x):
+    return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
+
+
 def write_png(path, u8):
     """Minimal PNG encoder (stdlib zlib). u8: HxW (gray) / HxWx3 / HxWx4 uint8, row 0 = TOP."""
     import struct
@@ -401,6 +405,26 @@ def downsample_normal_map(enc, size):
     n = enc[..., :3].reshape(h, f, w, f, 3).mean((1, 3)) * 2.0 - 1.0
     n[..., 2] = np.sqrt(np.clip(1.0 - n[..., 0] ** 2 - n[..., 1] ** 2, 0.0, 1.0))
     return (n + 1.0) * 0.5
+
+
+def downsample_png(path, size):
+    """Average a square 2^n PNG in place down to at most size x size, by its <name>_<Map>.png suffix: normals through
+    downsample_normal_map, albedo in linear light, anything else as stored (alpha kept for MetallicSmoothness)."""
+    img = bpy.data.images.load(path, check_existing=False)
+    img.alpha_mode = 'CHANNEL_PACKED'
+    a = img_array(img)
+    bpy.data.images.remove(img)
+    f = a.shape[0] // size
+    if f <= 1:
+        return
+    if path.endswith("_Normal.png"):
+        save_png(downsample_normal_map(a, size), path)
+        return
+    srgb = path.endswith("_Albedo.png")
+    if srgb:
+        a = srgb_to_linear(a)
+    a = a.reshape(a.shape[0] // f, f, a.shape[1] // f, f, 4).mean((1, 3))
+    save_png(a, path, srgb=srgb, alpha=path.endswith("_MetallicSmoothness.png"))
 
 
 def normalize_normal_map(enc):
