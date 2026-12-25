@@ -50,7 +50,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
         public const float AdvantageDrop = 30f, AdvantageHeight = 22f, AdvantageBottom = ScorebugTopInset + ScorebugHeight + AdvantageDrop;
         public const float PanelWidth = 230f, PanelHeight = 46f, SideInset = 16f, BottomInset = 20f;
         public const float RadarWidth = 190f, RadarHeight = 105f, RadarOpacity = 0.65f;
-        public const float SubtitleHeight = 34f, SubtitleWidth = 520f, SubtitleBottom = BottomInset + RadarHeight + 6f;
+        public const float SubtitleHeight = 34f, SubtitleWidth = 520f, SubtitleBottom = BottomInset + RadarHeight + 6f,
+            SubtitleGap = 8f; // clear space kept between the subtitle and a touch button
 
         private SinglePlayerMatchController _c;
         private CanvasScaler _scaler;
@@ -674,12 +675,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
             {
                 bool leftHanded = _director != null && _director.Settings.LeftHandedTouch;
                 var layout = _c.Input != null ? _c.Input.Touch.Layout : TouchLayout.ForAspect(canvasW / canvasH, leftHanded);
-                // The subtitle sits in the safe area; the buttons are placed on the full screen. On an external display
+                // Button coordinates are fractions of the full screen, so the subtitle's row gets the safe-area bottom inset
+                // added. On an external display
                 // (canvas routed away from the device) no buttons are drawn over it, so it keeps its full width.
                 if (Canvas.targetDisplay == 0)
                 {
                     float subBottom = SafeArea.Root.anchorMin.y * canvasH + _subtitle.anchoredPosition.y;
-                    subtitleW = HudScale.CentredWidthClearOfButtons(SubtitleWidth, subBottom, subBottom + SubtitleHeight, canvasH, layout, 8f);
+                    subtitleW = HudScale.CentredWidthClearOfButtons(SubtitleWidth, subBottom, subBottom + SubtitleHeight, canvasH, layout, SubtitleGap);
                 }
                 float top = 0f;
                 // Button Y is full-screen normalised; the panels live under SafeAreaRoot, so drop the safe-area bottom inset.

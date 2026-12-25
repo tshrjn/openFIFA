@@ -68,7 +68,7 @@ namespace OpenFifa.Tests.Editor
             HudScale.OverlayOffsetBelow(SinglePlayerHudCanvas.ScorebugBottom, 1f, EaFcBroadcastOverlays.BelowScorebugGap), 1e-4f);
 
         private const float SubBottom = SinglePlayerHudCanvas.SubtitleBottom;
-        private const float SubTop = SubBottom + SinglePlayerHudCanvas.SubtitleHeight, SubW = SinglePlayerHudCanvas.SubtitleWidth, Gap = 8f;
+        private const float SubTop = SubBottom + SinglePlayerHudCanvas.SubtitleHeight, SubW = SinglePlayerHudCanvas.SubtitleWidth, Gap = SinglePlayerHudCanvas.SubtitleGap;
 
         private static void AssertClear(float width, float canvasH, TouchLayout layout, float bandBottom = SubBottom, float bandTop = SubTop)
         {

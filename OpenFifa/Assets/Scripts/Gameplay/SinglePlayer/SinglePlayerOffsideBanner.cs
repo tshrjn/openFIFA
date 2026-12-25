@@ -103,7 +103,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void Update()
         {
-            if (_plate == null || Mathf.Approximately(_progress, _target)) return;
+            // Keep applying while the plate is held, so it follows the touch controls appearing or disappearing under it.
+            if (_plate == null || (_target <= 0f && _progress <= 0f)) return;
             _progress = Mathf.MoveTowards(_progress, _target, OffsidePresentation.FrameSeconds() / _slideDuration);
             Apply();
         }
@@ -129,7 +130,11 @@ namespace OpenFifa.Gameplay.SinglePlayer
             RectTransform root = null;
             _hud = GetComponent<SinglePlayerHudCanvas>();
             if (_hud != null && _hud.SafeArea != null) root = _hud.SafeArea.Root;
-            if (root == null) root = BuildOwnCanvas();
+            if (root == null)
+            {
+                _hud = null; // its heights are in the scaled canvas's units, not this fallback's
+                root = BuildOwnCanvas();
+            }
 
             _plate = Rect(root, PlateName, Vector2.zero, new Vector2(HiddenOffset, SinglePlayerHudCanvas.BottomInset + 8f),
                 new Vector2(Width, Height));
