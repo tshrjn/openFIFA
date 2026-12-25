@@ -16,7 +16,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
     public sealed class SinglePlayerOffsideBanner : MonoBehaviour, IOffsideBannerView
     {
         public const string PlateName = "OffsideBanner";
-        // Layout in the HUD's 720-high canvas units.
+        // Layout in HUD canvas units (720 high at scale 1; see SinglePlayerHudCanvas.Scale).
         public const float Width = 324f, Height = 64f, AccentWidth = 6f, ChipWidth = 36f, ChipHeight = 24f;
         public const float HiddenOffset = -360f;
 

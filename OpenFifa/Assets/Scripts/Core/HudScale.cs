@@ -6,7 +6,7 @@ namespace OpenFifa.Core
     /// <summary>
     /// How much to enlarge the in-match HUD on small handheld screens.
     /// The HUD canvas is laid out for a 720-unit-tall screen. On an iPad in landscape (about 6 in tall) one canvas
-    /// unit is about 1.1 pt, but on an iPhone in landscape (about 2.6 in tall, 375-430 pt) it drops to about 0.55 pt,
+    /// unit is about 1.1 pt, but on an iPhone in landscape (about 2.6 in tall, 375-440 pt) it drops to about 0.55 pt,
     /// so 11-unit HUD text renders at about 6 pt. Shrinking the canvas reference height by the returned factor
     /// makes every element on that canvas that many times larger on screen.
     /// </summary>
