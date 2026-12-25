@@ -5,7 +5,7 @@ Turf: builds a *periodic* 1.0 m x 1.0 m patch of mown perennial ryegrass as real
 straight down onto the unit quad (orthographic capture, see hyperreal_capture.py) into seamless 2K PBR maps.
 
   * Z=0 root-zone soil (sandy loam: periodic FFT noise colour + micro relief) and dried thatch straw fragments.
-  * ~58k leaf blades on ~11.6k clumped tillers. Each blade is a 7-segment, 3-vertex-wide V-keeled ribbon (raised
+  * ~72k leaf blades (--blades) on ~14.4k clumped tillers. Each blade is a 7-segment, 3-vertex-wide V-keeled ribbon (raised
     mid-rib -> real crease in the normal map), tapered, arched and laid toward +Y (mowing direction).
     Cut height 24-32 mm; ~70 % reel-mower-cut tips (oblique, slightly frayed/yellowed), ~30 % young pointed tips.
   * Blades / straw whose footprint crosses a tile edge are instanced again at the +-1 m offsets and every colour

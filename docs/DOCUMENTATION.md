@@ -53,8 +53,8 @@
   layer: replacing the procedural detail normal with it cut the relief at the broadcast camera by about 60%.
 - Dugout seats are baked neutral grey: the prop does not follow club colours like the procedural bench did.
 **Known Issues**:
-- GoalFrame_Pro is not wired: its curved rear D-stanchions meet the flat net / sim net box (roof to 1.0 m, straight
-  slope to 2.0 m) only at the ground bar. Re-export with a straight rear profile before using it.
+- GoalFrame_Pro is not wired: its curved rear D-stanchions (top run 0.85 m, ground bar 2.20 m) do not follow the flat
+  net / sim net box (roof to 1.0 m, straight slope to 2.0 m). Re-export with that rear profile before using it.
 - BroadcastCamera_Pro is not wired: its ~2 m footprint does not fit behind the goal line between the dead-ball
   containment (HalfLength + 6 m) and the end-stand fascia (7.7 m). Needs a stand-platform spot.
 - No git LFS yet: the 21 MB of runtime maps are plain git blobs, like `Art/Ball`. Set LFS up before adding more bakes.

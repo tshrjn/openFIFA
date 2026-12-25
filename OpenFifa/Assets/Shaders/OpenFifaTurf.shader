@@ -228,6 +228,7 @@ Shader "OpenFifa/Turf"
                 half3 detailAlbedo = SAMPLE_TEXTURE2D(_DetailAlbedoMap, sampler_DetailAlbedoMap, detailUV).rgb;
                 half3 detailMod = half(2.0) * detailAlbedo * _DetailAlbedoMapScale - _DetailAlbedoMapScale + half(1.0);
                 half3 detailNormalTS = normalize(UnpackNormalScale(SAMPLE_TEXTURE2D(_DetailNormalMap, sampler_DetailNormalMap, detailUV), _DetailNormalMapScale));
+
                 // World-space anti-aliased multi-scale grass micro-relief
                 float2 posXZ = input.positionWS.xz;
                 float footprint = fwidth(posXZ.x) + fwidth(posXZ.y);
