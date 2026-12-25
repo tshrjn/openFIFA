@@ -57,6 +57,7 @@ def main():
         path = os.path.join(folder, fbx)
         if not os.path.exists(path):
             report[fbx] = {"missing": True}
+            print(fbx, "MISSING", path)
             continue
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.import_scene.fbx(filepath=path, axis_forward='-Z', axis_up='Y', bake_space_transform=True)

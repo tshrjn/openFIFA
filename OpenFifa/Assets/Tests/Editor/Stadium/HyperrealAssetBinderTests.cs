@@ -55,8 +55,8 @@ namespace OpenFifa.Tests.Editor.Stadium
             Assert.That(importer.textureType, Is.EqualTo(TextureImporterType.NormalMap));
             Assert.That(importer.wrapMode, Is.EqualTo(TextureWrapMode.Repeat));
             Assert.That(importer.filterMode, Is.EqualTo(FilterMode.Trilinear), "Bilinear shows the mip steps as bands on the pitch.");
-            Assert.That(importer.maxTextureSize, Is.LessThanOrEqualTo(1024),
-                "Turf_Blades_Normal above 1024 exceeds the detail-normal bytes RenderQualityTiers.TurfBytes counts.");
+            Assert.That(importer.maxTextureSize, Is.LessThanOrEqualTo(OpenFifa.Core.RenderQualityTiers.BladeNormalSize),
+                "Turf_Blades_Normal is bigger than the size RenderQualityTiers.BladeNormalBytes counts.");
         }
 
         [TestCase(HyperrealAssetBinder.PropLitTemplateResource, "_METALLICSPECGLOSSMAP")]

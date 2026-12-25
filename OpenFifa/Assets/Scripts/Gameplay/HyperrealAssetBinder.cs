@@ -71,10 +71,10 @@ namespace OpenFifa.Gameplay
         }
 
         /// <summary>
-        /// Loads the Cycles-baked (2048 source, imported at 1024) physical 3D ryegrass blade normal map (tangent space, <see cref="TurfBladeTileMetres"/>
-        /// per tile) when present. The baked albedo is not offered: it is a full-colour map, not a neutral x2 detail albedo.
+        /// Loads the Cycles-baked physical 3D ryegrass blade normal map (tangent space, <see cref="TurfBladeTileMetres"/> per tile) when
+        /// present, for the turf shader's close-up layer. The baked albedo is not offered: it is a full-colour map, not a neutral x2 detail albedo.
         /// </summary>
-        public static bool TryLoadTurfBladeDetailNormal(out Texture2D normal)
+        public static bool TryLoadTurfBladeNormal(out Texture2D normal)
         {
             normal = Load<Texture2D>(TurfBladeNormalResource);
             return normal != null;

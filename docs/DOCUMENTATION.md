@@ -40,7 +40,7 @@
 
 **Status**: In review (needs a Unity compile, EditMode run and screenshots; CI's Unity jobs skip without a license)
 **Changes**: `HyperrealAssetBinder` (dugout prefab + baked turf blade normal), `ProceduralStadium` dugout substitution,
-`TurfTextures` + `OpenFifaTurf.shader` (detail normal gets its own `_DetailNormalMap_ST`), ShaderKeep
+`TurfTextures` + `OpenFifaTurf.shader` (new close-up layer `_BladeNormalMap`, off when `_BladeNormalScale` is 0), ShaderKeep
 `KeepHeroPropLit[Transparent].mat`, `HyperrealAssetImportPostprocessor`, `tools/blender/*` hero-prop / turf / hair scripts.
 **Decisions**:
 - `Resources/Art/{Stadium,Turf}` holds only what the binder loads (Dugout_Pro + maps, Turf_Blades_Normal); every other
@@ -48,8 +48,10 @@
   the git-ignored `Assets/Art/Hyperreal/` (61 MB, no git LFS). Regenerate with `tools/blender`, or restore the PR #73
   bakes from commit `efd3ded` (command in `tools/blender/README.md`).
 - Runtime prop materials clone the ShaderKeep templates so player builds keep the URP/Lit keyword variants.
-- Turf_Blades_Normal is re-centred (the raw bake tilted every pixel ~35 deg), imported at 1024 BC5 (same bytes as the
-  512 RGBA32 procedural map `TurfBytes` counts), and only used on `OpenFifa/Turf` tiers with TurfDetailSize >= 512.
+- Turf_Blades_Normal is re-centred (the raw bake tilted every pixel ~35 deg), imported at 512 block-compressed
+  (0.33 MiB, `RenderQualityTiers.BladeNormalBytes`), and only used on tiers with TurfDetailSize >= 512. It is a close-up
+  layer: replacing the procedural detail normal with it cut the relief at the broadcast camera by about 60%.
+- Dugout seats are baked neutral grey: the prop does not follow club colours like the procedural bench did.
 **Known Issues**:
 - GoalFrame_Pro is not wired: its curved rear D-stanchions meet the flat net / sim net box (roof to 1.0 m, straight
   slope to 2.0 m) only at the ground bar. Re-export with a straight rear profile before using it.

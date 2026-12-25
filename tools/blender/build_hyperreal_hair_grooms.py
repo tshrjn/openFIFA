@@ -283,7 +283,8 @@ def atlas_preview(args, rgba, nrm, idao):
     panels = [np.ascontiguousarray(p) for p in (p1, p2, p3)]
     h = panels[0].shape[0]
     if p4.shape[0] != h:
-        p4 = np.repeat(np.repeat(p4, 1, 0), 1, 1)[:h, :h]
+        idx = np.arange(h) * p4.shape[0] // h  # nearest-neighbour resize of the square card render
+        p4 = p4[idx][:, idx]
     canvas = np.concatenate(panels + [p4], axis=1)
     hc.save_png(canvas, os.path.join(args.review, "hair_atlas_preview.png"))
 
@@ -1086,6 +1087,8 @@ if __name__ == "__main__":
         run_atlas(a)
     if a.stage in ("grooms", "showcase", "all"):
         sel = [s for s in a.styles.split(",") if s]
+        if set(sel) - set(STYLES):
+            sys.exit(f"unknown --styles {sorted(set(sel) - set(STYLES))}; choose from {sorted(STYLES)}")
         head, meshes = run_grooms(a, styles=sel)
         if a.stage in ("showcase", "all"):
             run_showcase(a, head, meshes)

@@ -76,7 +76,9 @@ The script takes about 7 s and is deterministic. It runs these steps:
 Shared helpers live in `hyperreal_lib.py` (Cycles/AgX setup, blender-assembly sweeps and checks, high-to-low baking,
 Unity FBX export and re-import verification, numpy grass). The scripts run in stages so a single stage can be
 re-run. Editable `.blend` files and inspection renders go to the review directory (default
-`~/GameDev/review/blender-hyperreal/track_a`, override with `--review`), never into git.
+`~/GameDev/review/blender-hyperreal/track_a`, `track_b` for turf and hair, override with `--review`), never into git.
+The bake and export stages write straight over the maps and FBX in `Assets/`, also at low `--samples` / `--res`: check
+`git status` after a trial run.
 
 ```bash
 # goal frame, corner flag, dugout, broadcast camera (scenes: goal, dugout, kit = flag + camera)
@@ -100,9 +102,13 @@ the bakes made for PR #73 with
 Runtime materials clone the URP/Lit templates in `Resources/OpenFootball/ShaderKeep/KeepHeroPropLit*.mat` so the player
 build keeps their keyword variants; add a keep material if you bind a new keyword set.
 
-- Normal maps are tangent space, OpenGL (+Y): set the Unity texture type to *Normal map*; no green flip.
+- Import settings come from `Assets/Editor/HyperrealAssetImportPostprocessor.cs`, by path and file suffix (`_Albedo`,
+  `_Normal`, `_AO`, `_Roughness`, `_MetallicSmoothness`, `_AlbedoAlpha`). Change them there: Inspector edits are reverted
+  on reimport.
+- Normal maps are tangent space, OpenGL (+Y): no green flip.
 - `*_MetallicSmoothness.png` is the URP Lit metallic map: R = metallic, A = smoothness (1 - roughness). Albedo is
-  sRGB. Normal, Roughness, AO and MetallicSmoothness are linear: untick *sRGB* on import.
+  sRGB; Normal, Roughness, AO and MetallicSmoothness are linear.
+- The dugout seats are neutral grey so they clash with no club: the dugout does not take club colours.
 - Axes: exported with -Z forward / Y up and the space transform baked, so the Unity import has rotation 0 and scale 1.
   Blender +Y (goal depth, dugout back) becomes Unity -Z, and Blender +X becomes Unity -X.
 - The match ball is not built here: `Resources/Art/Ball/` holds the 12-panel `MatchBall_Pro` (r = 0.11 m) from the
@@ -118,9 +124,10 @@ blender -b --factory-startup --python tools/blender/bake_hyperreal_turf.py -- --
 blender -b --factory-startup --python tools/blender/build_hyperreal_hair_grooms.py -- --stage all  # hair atlas + grooms
 ```
 
-- `Resources/Art/Turf/Turf_Blades_Normal.png` is the only runtime turf map: a 1 m periodic tile used as the pitch
-  detail normal (`TurfTextures`, on the `OpenFifa/Turf` shader, tiers with `TurfDetailSize >= 512`). It imports trilinear, so the mips
-  fade out smoothly with distance. The bake re-centres it so its mean normal is +Z
+- `Resources/Art/Turf/Turf_Blades_Normal.png` is the only runtime turf map: a 1 m periodic tile, imported at 512. The
+  `OpenFifa/Turf` shader fades it in for close-ups only (`_BladeNormalMap`, under about 1 cm per pixel, tiers with
+  `TurfDetailSize >= 512`). Its 2-4 mm blades average out to flat turf at broadcast distance, so the procedural detail
+  normal stays in charge there. The bake re-centres it so its mean normal is +Z
   (the mowing lean comes from the game's per-stripe base normal). The baked albedo is full-colour, not a neutral x2
   detail albedo, so it stays in `Art/Hyperreal/Turf/` with the AO and roughness.
 - Concrete (`Art/Hyperreal/Stadium/StadiumConcrete_*`) and the hair grooms (`Art/Hyperreal/Hair/`) are not wired into

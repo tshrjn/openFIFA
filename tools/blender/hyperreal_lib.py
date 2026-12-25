@@ -3,7 +3,7 @@
 
 Used by build_stadium_hero_props.py. Covers:
   * scene / Cycles / AgX setup and a numpy post pass (grain + vignette, no compositor API dependency)
-  * blender-assembly helpers: size=2 boxes, make_beam, swept tubes with mitred corners, verify_bounds/overlap, audit
+  * blender-assembly helpers: size=2 boxes, make_beam, swept tubes with mitred corners, audit
   * Principled material + node helpers (Blender 4.x/5.x socket names)
   * high->low Cycles baking (albedo / roughness / metallic via emission rewiring, tangent normal, AO)
   * Unity FBX export (-Z forward, Y up, FBX_SCALE_ALL, baked space transform) and re-import verification
@@ -13,7 +13,6 @@ Units are metres, Blender Z-up.
 """
 import math
 import os
-import random
 
 import bmesh
 import bpy
@@ -104,21 +103,6 @@ def add_camera(name, loc, target, lens=85.0, fstop=4.0, focus_target=None, col=N
     return cam
 
 
-def area_light(name, loc, target, size, power, kelvin=5600, col=None, size_y=None):
-    ld = bpy.data.lights.new(name, 'AREA')
-    ld.energy = power
-    ld.size = size
-    if size_y:
-        ld.shape = 'RECTANGLE'
-        ld.size_y = size_y
-    ld.color = kelvin_rgb(kelvin)
-    lo = bpy.data.objects.new(name, ld)
-    (col or bpy.context.scene.collection).objects.link(lo)
-    lo.location = Vector(loc)
-    lo.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
-    return lo
-
-
 def sun_light(name, elevation_deg, azimuth_deg, strength, angle_deg=0.55, kelvin=5500, col=None):
     ld = bpy.data.lights.new(name, 'SUN')
     ld.energy = strength
@@ -172,36 +156,6 @@ def world_sky(scene, sun_elev_deg=38, sun_rot_deg=40, strength=1.0, hdri_mix=Non
     except Exception as e:
         print("[warn] sky props", e)
     nt.links.new(sky.outputs[0], bg.inputs[0])
-    bg.inputs[1].default_value = strength
-    nt.links.new(bg.outputs[0], out.inputs[0])
-    return w
-
-
-def world_studio_hdri(scene, strength=0.35, rot_deg=0.0, name='studio.exr', tint=(1, 1, 1)):
-    bdir = os.path.dirname(bpy.app.binary_path)
-    ver = f"{bpy.app.version[0]}.{bpy.app.version[1]}"
-    path = os.path.join(bdir, ver, "datafiles", "studiolights", "world", name)
-    w = bpy.data.worlds.new("WLD_Studio")
-    scene.world = w
-    nt = w.node_tree
-    nt.nodes.clear()
-    out = nt.nodes.new("ShaderNodeOutputWorld")
-    bg = nt.nodes.new("ShaderNodeBackground")
-    tc = nt.nodes.new("ShaderNodeTexCoord")
-    mp = nt.nodes.new("ShaderNodeMapping")
-    mp.inputs['Rotation'].default_value[2] = math.radians(rot_deg)
-    env = nt.nodes.new("ShaderNodeTexEnvironment")
-    if os.path.exists(path):
-        env.image = bpy.data.images.load(path)
-    mix = nt.nodes.new("ShaderNodeMix")
-    mix.data_type = 'RGBA'
-    mix.blend_type = 'MULTIPLY'
-    mix.inputs['Factor'].default_value = 1.0
-    mix.inputs['B'].default_value = (*tint, 1)
-    nt.links.new(tc.outputs['Generated'], mp.inputs['Vector'])
-    nt.links.new(mp.outputs[0], env.inputs[0])
-    nt.links.new(env.outputs[0], mix.inputs['A'])
-    nt.links.new(mix.outputs['Result'], bg.inputs[0])
     bg.inputs[1].default_value = strength
     nt.links.new(bg.outputs[0], out.inputs[0])
     return w
@@ -524,55 +478,6 @@ def join(objs, name):
     j.name = name
     j.data.name = name + "_Mesh"
     return j
-
-
-def verify_bounds(obj_or_name, quiet=False):
-    obj = bpy.data.objects[obj_or_name] if isinstance(obj_or_name, str) else obj_or_name
-    dg = bpy.context.evaluated_depsgraph_get()
-    ev = obj.evaluated_get(dg)
-    me = ev.to_mesh()
-    co = np.empty(len(me.vertices) * 3, dtype=np.float64)
-    me.vertices.foreach_get("co", co)
-    ev.to_mesh_clear()
-    co = co.reshape(-1, 3)
-    mw = np.array(obj.matrix_world)
-    co = co @ mw[:3, :3].T + mw[:3, 3]
-    b = {'x': (co[:, 0].min(), co[:, 0].max()), 'y': (co[:, 1].min(), co[:, 1].max()),
-         'z': (co[:, 2].min(), co[:, 2].max())}
-    if not quiet:
-        print(f"  {obj.name:28s} X[{b['x'][0]:+.4f},{b['x'][1]:+.4f}] Y[{b['y'][0]:+.4f},{b['y'][1]:+.4f}] "
-              f"Z[{b['z'][0]:+.4f},{b['z'][1]:+.4f}]")
-    return b
-
-
-def verify_overlap(a, b, axis='z', min_overlap=0.005):
-    ba, bb = verify_bounds(a, quiet=True), verify_bounds(b, quiet=True)
-    ov = min(ba[axis][1], bb[axis][1]) - max(ba[axis][0], bb[axis][0])
-    ok = ov >= min_overlap
-    an = a if isinstance(a, str) else a.name
-    bn = b if isinstance(b, str) else b.name
-    print(f"  joint {an} <-> {bn} [{axis.upper()}]: {'OK' if ok else 'GAP WARNING'} ({ov:.4f}m)")
-    return ok
-
-
-def min_surface_gap(a, b, samples=400):
-    """Closest distance from sampled verts of a to the surface of b (BVH). <=0.0005 means touching/overlapping."""
-    from mathutils.bvhtree import BVHTree
-    dg = bpy.context.evaluated_depsgraph_get()
-    tb = BVHTree.FromObject(b, dg)
-    ea = a.evaluated_get(dg)
-    me = ea.to_mesh()
-    mw, mbi = a.matrix_world, b.matrix_world.inverted()
-    vs = list(me.vertices)
-    step = max(1, len(vs) // samples)
-    best = 1e9
-    for v in vs[::step]:
-        p = mbi @ (mw @ v.co)
-        hit = tb.find_nearest(p)
-        if hit[0] is not None:
-            best = min(best, hit[3])
-    ea.to_mesh_clear()
-    return best
 
 
 def audit_all(objs=None):
@@ -1204,8 +1109,3 @@ def save_blend(path):
         print("[warn] pack_all", e)
     bpy.ops.wm.save_as_mainfile(filepath=path, compress=True)
     print(f"[blend] saved {bpy.data.filepath}")
-
-
-def seed_all(s=7):
-    random.seed(s)
-    np.random.seed(s)

@@ -144,12 +144,20 @@ namespace OpenFifa.Core
             return total;
         }
 
+        /// <summary>Import size cap of the baked close-up blade normal (HyperrealAssetImportPostprocessor).</summary>
+        public const int BladeNormalSize = 512;
+
+        /// <summary>True on tiers that layer the baked close-up blade normal over the generated turf maps.</summary>
+        public static bool UsesBladeNormal(in RenderQualityProfile p) => p.TurfDetailSize >= 512;
+
+        /// <summary>GPU bytes of the block-compressed (8 bpp) close-up blade normal, on top of <see cref="TurfBytes"/>.</summary>
+        public static long BladeNormalBytes(in RenderQualityProfile p) =>
+            UsesBladeNormal(p) ? TextureBytes(BladeNormalSize, BladeNormalSize, 8, true, true) : 0L;
+
         /// <summary>
-        /// GPU bytes of the four turf textures (base, base normal, detail albedo, detail normal) for a profile: RGBA32
+        /// GPU bytes of the four generated turf textures (base, base normal, detail albedo, detail normal) for a profile: RGBA32
         /// (32 bpp) with mips, or with the base and detail albedo block-compressed (DXT5, 8 bpp) when
-        /// <see cref="RenderQualityProfile.CompressTurf"/> is set. Generated normal maps stay RGBA32 (block compression bands their
-        /// gentle undulation). On tiers with TurfDetailSize >= 512 the detail normal is the baked Turf_Blades_Normal,
-        /// imported at 1024 block-compressed (8 bpp): the same bytes as the 512 RGBA32 map counted here.
+        /// <see cref="RenderQualityProfile.CompressTurf"/> is set. Normal maps stay RGBA32 (block compression bands them).
         /// </summary>
         public static long TurfBytes(in RenderQualityProfile p)
         {

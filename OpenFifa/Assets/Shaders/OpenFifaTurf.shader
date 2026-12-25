@@ -19,6 +19,8 @@ Shader "OpenFifa/Turf"
         _BumpScale ("Normal Scale", Float) = 1
         _DetailAlbedoMap ("Detail Albedo", 2D) = "gray" {}
         [Normal] _DetailNormalMap ("Detail Normal", 2D) = "bump" {}
+        [Normal] _BladeNormalMap ("Close-up Blade Normal", 2D) = "bump" {}
+        _BladeNormalScale ("Close-up Blade Normal Scale (0 = off)", Float) = 0
         _DetailAlbedoMapScale ("Detail Albedo Scale", Float) = 1.25
         _DetailNormalMapScale ("Detail Normal Scale", Float) = 0.85
         _Smoothness ("Smoothness", Range(0, 1)) = 1
@@ -48,10 +50,12 @@ Shader "OpenFifa/Turf"
             float4 _BumpMap_ST;
             float4 _DetailAlbedoMap_ST;
             float4 _DetailNormalMap_ST;
+            float4 _BladeNormalMap_ST;
             half4 _BaseColor;
             half _BumpScale;
             half _DetailAlbedoMapScale;
             half _DetailNormalMapScale;
+            half _BladeNormalScale;
             half _Smoothness;
             half _Metallic;
             half _Wetness;
@@ -63,6 +67,7 @@ Shader "OpenFifa/Turf"
         TEXTURE2D(_BumpMap);          SAMPLER(sampler_BumpMap);
         TEXTURE2D(_DetailAlbedoMap);  SAMPLER(sampler_DetailAlbedoMap);
         TEXTURE2D(_DetailNormalMap);  SAMPLER(sampler_DetailNormalMap);
+        TEXTURE2D(_BladeNormalMap);   SAMPLER(sampler_BladeNormalMap);
         ENDHLSL
 
         Pass
@@ -211,7 +216,6 @@ Shader "OpenFifa/Turf"
                 float2 baseUV = TRANSFORM_TEX(input.uv, _BaseMap);
                 float2 bumpUV = TRANSFORM_TEX(input.uv, _BumpMap);
                 float2 detailUV = TRANSFORM_TEX(input.uv, _DetailAlbedoMap);
-                float2 detailNormalUV = TRANSFORM_TEX(input.uv, _DetailNormalMap); // own tile: baked blade normal is 1 m
 
                 half4 baseSample = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, baseUV);
                 half3 baseAlbedo = baseSample.rgb * _BaseColor.rgb;
@@ -223,13 +227,23 @@ Shader "OpenFifa/Turf"
 
                 half3 detailAlbedo = SAMPLE_TEXTURE2D(_DetailAlbedoMap, sampler_DetailAlbedoMap, detailUV).rgb;
                 half3 detailMod = half(2.0) * detailAlbedo * _DetailAlbedoMapScale - _DetailAlbedoMapScale + half(1.0);
-                half3 detailNormalTS = normalize(UnpackNormalScale(SAMPLE_TEXTURE2D(_DetailNormalMap, sampler_DetailNormalMap, detailNormalUV), _DetailNormalMapScale));
-                half3 normalTS = BlendNormalRNM(baseNormalTS, detailNormalTS);
-
+                half3 detailNormalTS = normalize(UnpackNormalScale(SAMPLE_TEXTURE2D(_DetailNormalMap, sampler_DetailNormalMap, detailUV), _DetailNormalMapScale));
                 // World-space anti-aliased multi-scale grass micro-relief
                 float2 posXZ = input.positionWS.xz;
                 float footprint = fwidth(posXZ.x) + fwidth(posXZ.y);
                 float bladeFade = 1.0 - smoothstep(0.03, 0.25, footprint);
+
+                // Close-ups only: the Cycles-baked blade normal takes over from the detail normal. Its 2-4 mm blades
+                // average out to flat turf at broadcast distance, where the coarser detail normal still shows relief.
+                UNITY_BRANCH
+                if (_BladeNormalScale > 0.0)
+                {
+                    float2 bladeUV = TRANSFORM_TEX(input.uv, _BladeNormalMap);
+                    half3 bladeNormalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BladeNormalMap, sampler_BladeNormalMap, bladeUV), _BladeNormalScale);
+                    half closeUp = half(1.0 - smoothstep(0.006, 0.02, footprint));
+                    detailNormalTS = normalize(lerp(detailNormalTS, bladeNormalTS, closeUp));
+                }
+                half3 normalTS = BlendNormalRNM(baseNormalTS, detailNormalTS);
 
                 float blade = TurfValueNoise(posXZ * 26.0);
                 float bladeDx = TurfValueNoise((posXZ + float2(0.015, 0.0)) * 26.0) - blade;

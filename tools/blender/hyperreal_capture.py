@@ -212,7 +212,8 @@ CAPTURE = []
 
 def install_capture(mat, albedo, rough, normal=None, alpha=None, extra=None, ao_distance=0.025, ao_samples=4):
     """Register capture sockets for a material. `albedo`/`rough` are output sockets (or constants).
-    `normal` defaults to the smooth shading normal, flipped toward the viewer on back faces."""
+    `normal` defaults to the smooth shading normal. Cycles already turns shading normals toward the viewer on back
+    faces, so nothing is flipped here."""
     nt = mat.node_tree
     nb = NB.__new__(NB)
     nb.nt, nb.mat, nb.x = nt, mat, 2000
@@ -222,19 +223,15 @@ def install_capture(mat, albedo, rough, normal=None, alpha=None, extra=None, ao_
     emit.name = "CAP_EMIT"
     geo = nb.n("ShaderNodeNewGeometry")
     nsock = normal if normal is not None else geo.outputs["Normal"]
-    flip = nb.math('MULTIPLY_ADD', geo.outputs["Backfacing"], -2.0, 1.0)
-    sc_ = nb.n("ShaderNodeVectorMath", _operation='SCALE')
-    nb.link(nsock, sc_.inputs[0])
-    nb.link(flip, sc_.inputs["Scale"])
     enc = nb.n("ShaderNodeVectorMath", _operation='MULTIPLY_ADD')
-    nb.link(sc_.outputs["Vector"], enc.inputs[0])
+    nb.link(nsock, enc.inputs[0])
     enc.inputs[1].default_value = (0.5, 0.5, 0.5)
     enc.inputs[2].default_value = (0.5, 0.5, 0.5)
     ao = nb.n("ShaderNodeAmbientOcclusion", Distance=ao_distance)
     ao.samples = ao_samples
     ao.only_local = False
     ao.inputs["Color"].default_value = (1, 1, 1, 1)
-    nb.link(sc_.outputs["Vector"], ao.inputs["Normal"])      # hemisphere faces the viewer on back faces too
+    nb.link(nsock, ao.inputs["Normal"])
 
     def const(v):
         rgb = nb.n("ShaderNodeRGB")

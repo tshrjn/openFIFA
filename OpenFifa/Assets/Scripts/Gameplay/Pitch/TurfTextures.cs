@@ -10,8 +10,9 @@ namespace OpenFifa.Gameplay
     ///   goalmouth / spot wear; alpha = smoothness (stripe-dependent sheen).
     /// - _BumpMap (512 x 256): ground undulation and per-stripe blade lean (view-dependent stripe sheen).
     /// - _DetailAlbedoMap / _DetailNormalMap (512 x 512, linear, tiling every ~3 m): blade speckle; their mips fade to
-    ///   neutral, which is the distance blend. On tiers with TurfDetailSize >= 512 the detail normal is instead the
-    ///   Cycles-baked Turf_Blades_Normal (1 m tile, neutral mean, imported 1024 BC5), sampled with its own tiling.
+    ///   neutral, which is the distance blend.
+    /// - _BladeNormalMap (Turf_Blades_Normal, Cycles bake, 1 m tile): replaces the detail normal in close-ups only
+    ///   (OpenFifa/Turf, tiers with TurfDetailSize >= 512). Everywhere else the material is the procedural one.
     /// - GPU world-space micro-relief, backlit subsurface scattering, mow sheen, and wetness puddles in OpenFifa/Turf.
     /// All textures are mipmapped, trilinear, made non-readable after upload (no CPU copy kept). Sizes, anisotropy and
     /// compression follow the render quality tier (<see cref="BroadcastLighting.Quality"/>): desktop keeps the sizes
@@ -24,9 +25,6 @@ namespace OpenFifa.Gameplay
         public const string CustomTemplateResource = "OpenFootball/ShaderKeep/KeepTurfCustom";
         public const string CustomShaderName = "OpenFifa/Turf";
         public const string TemplateResource = "OpenFootball/ShaderKeep/KeepTurfLit";
-
-        /// <summary>Smallest quality-tier TurfDetailSize that uses the baked blade normal (2048 source, imported at 1024) instead of the procedural one.</summary>
-        public const int BakedDetailNormalMinSize = 512;
         public const int BaseWidth = 1024, BaseHeight = 512, NormalWidth = 512, NormalHeight = 256, DetailSize = 512;
 
         private static readonly Dictionary<string, Material> Cache = new Dictionary<string, Material>();
@@ -75,28 +73,11 @@ namespace OpenFifa.Gameplay
             var normal = MakeTexture("TurfNormal", nw, nh, true, TextureWrapMode.Clamp, q.TurfBaseAniso, false,
                 TurfMath.BaseNormalMap(nw, nh, surfaceLength, surfaceWidth, fieldLength, fieldWidth, eff, ax));
 
-            // The x2 detail albedo must stay the neutral (mean ~0.5, linear) procedural speckle: the Cycles bake's
-            // Turf_Blades_Albedo is a full-colour sRGB green (mean ~0.22/0.35/0.14) and would multiply the pitch
-            // several times darker. Only the baked blade normal map replaces its procedural counterpart.
             byte[] detailBytes = TurfMath.DetailAlbedo(ds, eff);
             ApplyMicroBladeSpeckle(detailBytes, ds, eff.Seed);
             var detail = MakeTexture("TurfDetail", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, compress, detailBytes);
-            // The baked blade normal (imported at 1024) is skipped on low-detail tiers to keep their memory budget, and on
-            // the URP Lit fallback, which reuses the albedo's ~3 m tiling and would stretch the 1 m bake.
-            Texture2D detailN;
-            float normalTileMetres = eff.DetailTileMetres;
-            bool ownDetailNormalTiling = mat.shader != null && mat.shader.name == CustomShaderName;
-            if (ds >= BakedDetailNormalMinSize && ownDetailNormalTiling
-                && HyperrealAssetBinder.TryLoadTurfBladeDetailNormal(out var bakedDetailN))
-            {
-                detailN = bakedDetailN;
-                normalTileMetres = HyperrealAssetBinder.TurfBladeTileMetres; // physical size of the periodic bake
-            }
-            else
-            {
-                detailN = MakeTexture("TurfDetailNormal", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, false,
-                    TurfMath.DetailNormal(ds, eff, ax, 2.6f));
-            }
+            var detailN = MakeTexture("TurfDetailNormal", ds, ds, true, TextureWrapMode.Repeat, q.TurfDetailAniso, false,
+                TurfMath.DetailNormal(ds, eff, ax, 2.6f));
 
             SetTex(mat, "_BaseMap", baseMap);
             SetTex(mat, "_MainTex", baseMap);
@@ -109,12 +90,19 @@ namespace OpenFifa.Gameplay
             SetTex(mat, "_DetailNormalMap", detailN);
             SetFloat(mat, "_DetailAlbedoMapScale", 1.25f);
             SetFloat(mat, "_DetailNormalMapScale", 0.85f);
-            // Albedo speckle keeps the configured DetailTileMetres; the normal uses its own tile (OpenFifa/Turf samples
-            // each with its own _ST; on URP Lit both are procedural at the same tile, so sharing the albedo _ST is fine).
             TurfMath.DetailTiling(surfaceLength, surfaceWidth, eff.DetailTileMetres, out float tx, out float ty);
-            TurfMath.DetailTiling(surfaceLength, surfaceWidth, normalTileMetres, out float nx, out float ny);
             if (mat.HasProperty("_DetailAlbedoMap")) mat.SetTextureScale("_DetailAlbedoMap", new Vector2(tx, ty));
-            if (mat.HasProperty("_DetailNormalMap")) mat.SetTextureScale("_DetailNormalMap", new Vector2(nx, ny));
+            if (mat.HasProperty("_DetailNormalMap")) mat.SetTextureScale("_DetailNormalMap", new Vector2(tx, ty));
+            // Physical blades for close-ups. Skipped on low-detail tiers (memory) and on the URP Lit fallback (no slot).
+            // The scale stays 0 without the asset, so the shader then renders exactly the procedural turf.
+            if (RenderQualityTiers.UsesBladeNormal(q) && mat.HasProperty("_BladeNormalMap")
+                && HyperrealAssetBinder.TryLoadTurfBladeNormal(out var bladeN))
+            {
+                TurfMath.DetailTiling(surfaceLength, surfaceWidth, HyperrealAssetBinder.TurfBladeTileMetres, out float bx, out float by);
+                mat.SetTexture("_BladeNormalMap", bladeN);
+                mat.SetTextureScale("_BladeNormalMap", new Vector2(bx, by));
+                mat.SetFloat("_BladeNormalScale", 0.85f);
+            }
             SetFloat(mat, "_Metallic", 0f);
             SetFloat(mat, "_Smoothness", 1f);               // multiplier on the base-map alpha
             SetFloat(mat, "_SmoothnessTextureChannel", 1f); // albedo alpha

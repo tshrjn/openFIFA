@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 using System;
+using OpenFifa.Core;
 using UnityEditor;
 using UnityEngine;
 
@@ -21,7 +22,7 @@ namespace OpenFifa.Editor
             "Assets/Art/Hyperreal/",
         };
 
-        public override uint GetVersion() => 6u;
+        public override uint GetVersion() => 7u;
 
         private bool IsHyperrealAsset
         {
@@ -49,24 +50,23 @@ namespace OpenFifa.Editor
         {
             if (!IsHyperrealAsset) return;
             var ti = (TextureImporter)assetImporter;
-            bool isTiling = assetPath.IndexOf("/Turf/", StringComparison.OrdinalIgnoreCase) >= 0
-                         || assetPath.IndexOf("StadiumConcrete", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isRuntime = assetPath.StartsWith("Assets/Resources/", StringComparison.OrdinalIgnoreCase);
+            bool isTurf = assetPath.IndexOf("/Turf/", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isTiling = isTurf || assetPath.IndexOf("StadiumConcrete", StringComparison.OrdinalIgnoreCase) >= 0;
 
             ti.wrapMode = isTiling ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
             ti.mipmapEnabled = true;
             ti.anisoLevel = 8;
-            if (assetPath.IndexOf("/Turf/", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (isTurf)
             {
-                // The pitch tiles this ~100 times and relies on the mips fading to neutral with distance: trilinear, or
-                // the mip steps show as bands across the grass. Aniso as RenderQualityProfile.TurfDetailAniso (High tier).
+                // The pitch tiles this ~100 times: trilinear, or the mip steps show as bands across the grass. Aniso as
+                // RenderQualityProfile.TurfDetailAniso (High tier).
                 ti.filterMode = FilterMode.Trilinear;
                 ti.anisoLevel = 2;
             }
-            // Runtime maps import at 1024: the turf blade normal (1 m tile, ~1 mm/texel) then costs the same 1.33 MiB as
-            // the 512 RGBA32 procedural detail normal it replaces (RenderQualityTiers.TurfBytes), and the dugout's four
-            // maps (~5.3 MiB together, every tier) are ample for a 6 m prop seen from the broadcast camera. Authoring
-            // sources keep 2048.
-            ti.maxTextureSize = assetPath.StartsWith("Assets/Resources/", StringComparison.OrdinalIgnoreCase) ? 1024 : 2048;
+            // Runtime caps: the turf blade normal at the size RenderQualityTiers.BladeNormalBytes counts (~2 mm/texel), the
+            // dugout's four maps at 1024 (~5.3 MiB together, every tier), ample for a 6 m prop. Authoring sources keep 2048.
+            ti.maxTextureSize = !isRuntime ? 2048 : isTurf ? RenderQualityTiers.BladeNormalSize : 1024;
 
             if (assetPath.EndsWith("_Normal.png", StringComparison.OrdinalIgnoreCase))
             {

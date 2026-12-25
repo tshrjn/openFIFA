@@ -12,6 +12,7 @@ MetallicSmoothness pack (R = metallic, A = 1 - roughness).
 Blend files (not in git): <review>/stadium_goal.blend, stadium_dugout.blend, stadium_kit.blend (flag + camera).
 Units metres, Blender Z-up; FBX export is -Z forward / Y up with the space transform baked (Unity rotation 0).
 """
+import argparse
 import json
 import math
 import os
@@ -38,14 +39,20 @@ LOW = dict(name="low", seg=16, seg_s=8, bev=1, curve=20, high=False)
 
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    a = {"stage": "all", "only": "goal,flag,dugout,camera", "samples": 64, "threads": 6, "pct": 100, "shot": "",
-         "review": os.path.expanduser("~/GameDev/review/blender-hyperreal/track_a")}
-    i = 0
-    while i < len(argv):
-        k = argv[i].lstrip("-").replace("-", "_")
-        a[k] = type(a.get(k, ""))(argv[i + 1]) if k in a else argv[i + 1]
-        i += 2
-    return a
+    p = argparse.ArgumentParser(prog="build_stadium_hero_props.py")
+    p.add_argument("--stage", default="all", help="all, or a comma-separated list of build, render, bake, export")
+    p.add_argument("--only", default="goal,flag,dugout,camera", help="comma-separated props")
+    p.add_argument("--samples", type=int, default=64)
+    p.add_argument("--threads", type=int, default=6)
+    p.add_argument("--pct", type=int, default=100, help="render resolution percentage")
+    p.add_argument("--shot", default="", help="only render stills whose file name contains this")
+    p.add_argument("--review", default=os.path.expanduser("~/GameDev/review/blender-hyperreal/track_a"))
+    a = p.parse_args(argv)
+    for flag, value, known in (("--stage", a.stage, {"all", "build", "render", "bake", "export"}), ("--only", a.only, set(PROPS))):
+        unknown = set(value.split(",")) - known
+        if unknown:
+            p.error(f"unknown {flag} {sorted(unknown)}; choose from {sorted(known)}")
+    return vars(a)
 
 
 # ================================================================================================================
@@ -292,7 +299,7 @@ def mat_diamond_plate():
 
 
 def mat_leather():
-    """Sports-seat leather: charcoal bolsters, crimson quilted centre insert, contrast stitching, grain bump."""
+    """Sports-seat leather: charcoal bolsters, neutral grey quilted centre insert (clashes with no club), contrast stitching, grain bump."""
     m = H.new_material("MAT_Dugout_Leather", roughness=0.48, specular=0.45, coat=0.08, coat_roughness=0.3,
                        sheen=0.15)
     nt = m.node_tree
@@ -318,7 +325,7 @@ def mat_leather():
                        0.2, (-800, -600))
     stitch = H.math_node(nt, 'MULTIPLY', srow, dash, (-650, -500))
     seam_groove = H.map_range(nt, seam_d, 0.0, 0.004, 1.0, 0.0, (-650, -350), interp='SMOOTHSTEP')
-    base = H.mix_rgb(nt, insert, (0.022, 0.022, 0.024, 1), (0.20, 0.012, 0.022, 1), 'MIX', (-500, 300))
+    base = H.mix_rgb(nt, insert, (0.022, 0.022, 0.024, 1), (0.046, 0.048, 0.053, 1), 'MIX', (-500, 300))
     base = H.mix_rgb(nt, stitch, base, (0.55, 0.53, 0.50, 1), 'MIX', (-300, 300))
     # wear: lighter, glossier patches on bolster tops (entry/exit rub)
     n = H.noise(nt, co, 9.0, 5, 0.6, (-900, 700))

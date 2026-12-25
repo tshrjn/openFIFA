@@ -9,7 +9,7 @@ namespace OpenFifa.Gameplay
     /// Procedural two-tier stadium built at runtime from <see cref="StadiumLayout"/>: four raked stands with crowd cards,
     /// lower-tier corner fills, cantilever roofs with lit undersides and edge lights, corner floodlight pylons with halos,
     /// a players' tunnel and dugouts on the near (camera) side, and an LED board ring beyond the run-off.
-    /// No asset files: textures are generated, materials are shared URP Lit/Unlit (SRP-batcher friendly), and each
+    /// No asset files except the dugouts (HyperrealAssetBinder, with a generated fallback): textures are generated, materials are shared URP Lit/Unlit (SRP-batcher friendly), and each
     /// stand is one mesh with a structure submesh plus one crowd submesh per bob phase group
     /// (<see cref="CrowdVariation.PhaseGroups"/>). Roughly 30 draw calls.
     /// Crowd de-tiling: rows are cut into 3-7 seat segments that each pick a texture variant, a start seat, a height
