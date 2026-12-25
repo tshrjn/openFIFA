@@ -16,7 +16,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
     public sealed class SinglePlayerOffsideBanner : MonoBehaviour, IOffsideBannerView
     {
         public const string PlateName = "OffsideBanner";
-        // Layout in the HUD's 720-high canvas units.
+        // Layout in HUD canvas units (720 high at scale 1; see SinglePlayerHudCanvas.Scale).
         public const float Width = 324f, Height = 64f, AccentWidth = 6f, ChipWidth = 36f, ChipHeight = 24f;
         public const float HiddenOffset = -360f;
 
@@ -24,6 +24,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private static readonly Color AccentColor = EaFcTheme.AccentCrimson;
         private static readonly Color DetailColor = EaFcTheme.TextSecondary;
 
+        private SinglePlayerHudCanvas _hud;
         private RectTransform _plate;
         private CanvasGroup _group;
         private Image _chip;
@@ -102,7 +103,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void Update()
         {
-            if (_plate == null || Mathf.Approximately(_progress, _target)) return;
+            // Keep applying while the plate is held, so it follows the touch controls appearing or disappearing under it.
+            if (_plate == null || (_target <= 0f && _progress <= 0f)) return;
             _progress = Mathf.MoveTowards(_progress, _target, OffsidePresentation.FrameSeconds() / _slideDuration);
             Apply();
         }
@@ -112,7 +114,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (_plate == null) return;
             float eased = 1f - Mathf.Pow(1f - _progress, 3f);
             _plate.anchoredPosition = new Vector2(Mathf.Lerp(HiddenOffset, SinglePlayerHudCanvas.SideInset, eased),
-                SinglePlayerHudCanvas.BottomInset + 8f);
+                _hud != null ? _hud.LowerLeftBottom : SinglePlayerHudCanvas.BottomInset + 8f); // clear of the touch controls
             _group.alpha = eased;
         }
 
@@ -126,9 +128,13 @@ namespace OpenFifa.Gameplay.SinglePlayer
         {
             _font = EaFcTheme.LoadFont();
             RectTransform root = null;
-            var hud = GetComponent<SinglePlayerHudCanvas>();
-            if (hud != null && hud.SafeArea != null) root = hud.SafeArea.Root;
-            if (root == null) root = BuildOwnCanvas();
+            _hud = GetComponent<SinglePlayerHudCanvas>();
+            if (_hud != null && _hud.SafeArea != null) root = _hud.SafeArea.Root;
+            if (root == null)
+            {
+                _hud = null; // its heights are in the scaled canvas's units, not this fallback's
+                root = BuildOwnCanvas();
+            }
 
             _plate = Rect(root, PlateName, Vector2.zero, new Vector2(HiddenOffset, SinglePlayerHudCanvas.BottomInset + 8f),
                 new Vector2(Width, Height));
