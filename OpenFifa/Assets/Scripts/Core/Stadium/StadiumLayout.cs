@@ -277,7 +277,7 @@ namespace OpenFifa.Core
         public float DugoutCentre = 10f;
         public float DugoutWidth = 7f;
         public float DugoutDepth = 1.9f;
-        public float DugoutHeight = 2.2f;
+        public float DugoutHeight = 2.3f; // roof top (+0.15) at 2.45 m clears the 2.43 m Dugout_Pro mesh, so its occluder box covers it
         public float DugoutFront = 5.5f;
         public float TunnelWidth = 5f;
         public float TunnelHeight = 2.5f;

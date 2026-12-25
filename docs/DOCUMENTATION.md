@@ -36,6 +36,33 @@
 
 ## Log
 
+## 2026-12-24 Session — Hyperreal Blender hero props (PR #73)
+
+**Status**: In review (needs a Unity compile, EditMode run and screenshots; CI's Unity jobs skip without a license)
+**Changes**: `HyperrealAssetBinder` (dugout prefab + baked turf blade normal), `ProceduralStadium` dugout substitution,
+`TurfTextures` + `OpenFifaTurf.shader` (new close-up layer `_BladeNormalMap`, off when `_BladeNormalScale` is 0), ShaderKeep
+`KeepHeroPropLit[Transparent].mat`, `HyperrealAssetImportPostprocessor`, `tools/blender/*` hero-prop / turf / hair scripts.
+**Decisions**:
+- `Resources/Art/{Stadium,Turf}` holds only what the binder loads (Dugout_Pro + maps, Turf_Blades_Normal); every other
+  bake (goal frame, broadcast camera, corner flag, concrete, hair, turf albedo/AO/roughness, raw roughness) is written to
+  the git-ignored `Assets/Art/Hyperreal/` (61 MB, no git LFS). Regenerate with `tools/blender`, or restore the PR #73
+  bakes from commit `efd3ded` (command in `tools/blender/README.md`).
+- Runtime prop materials clone the ShaderKeep templates so player builds keep the URP/Lit keyword variants.
+- Turf_Blades_Normal is re-centred (the raw bake tilted every pixel ~35 deg), imported at 512 block-compressed
+  (0.33 MiB, `RenderQualityTiers.BladeNormalBytes`), and only used on tiers with TurfDetailSize >= 512. It is added
+  over the procedural detail normal in close-ups: replacing that normal flattened the grass as soon as pixels grew.
+- Runtime maps are committed at their import size (dugout 1024, turf 512).
+- Dugout seats are neutral grey: the prop does not follow club colours like the procedural bench did.
+**Known Issues**:
+- GoalFrame_Pro is not wired: its curved rear D-stanchions (top run 0.85 m, ground bar 2.20 m) do not follow the flat
+  net / sim net box (roof to 1.0 m, straight slope to 2.0 m). Re-export with that rear profile before using it.
+- BroadcastCamera_Pro is not wired: its ~2 m footprint does not fit behind the goal line between the dead-ball
+  containment (HalfLength + 6 m) and the end-stand fascia (7.7 m). Needs a stand-platform spot.
+- No git LFS yet: the 4.6 MB of runtime maps and FBX are plain git blobs, like `Art/Ball`. Set LFS up before adding more bakes.
+**Next**: run `ScreenshotCapture.CaptureAll` + EditMode `FID_STADIUM`; re-export the goal frame.
+
+---
+
 ## 2026-12-10 Session — EA FC 27 Quality Upgrade (All 8 Pillars)
 
 ### Summary

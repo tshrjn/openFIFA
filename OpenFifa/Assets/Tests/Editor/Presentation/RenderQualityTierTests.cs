@@ -71,5 +71,13 @@ namespace OpenFifa.Tests.Editor.Presentation
             Assert.Less(desktop, before * 0.55, "compressing the albedo maps should roughly halve the turf");
             Assert.Less(mobile, before * 0.3, "mobile maps are a quarter of the pixels");
         }
+
+        [Test]
+        public void BladeNormalBytes_OnlyDesktopPaysForTheCloseUpLayer()
+        {
+            long desktop = RenderQualityTiers.BladeNormalBytes(RenderQualityTiers.For(RenderQualityTier.High));
+            Assert.AreEqual(0.33, desktop / 1048576.0, 0.02, "512 x 512 at 8 bpp with mips");
+            Assert.AreEqual(0L, RenderQualityTiers.BladeNormalBytes(RenderQualityTiers.For(RenderQualityTier.Mobile)));
+        }
     }
 }

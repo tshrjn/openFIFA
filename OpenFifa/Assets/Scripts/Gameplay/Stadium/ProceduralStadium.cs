@@ -9,7 +9,7 @@ namespace OpenFifa.Gameplay
     /// Procedural two-tier stadium built at runtime from <see cref="StadiumLayout"/>: four raked stands with crowd cards,
     /// lower-tier corner fills, cantilever roofs with lit undersides and edge lights, corner floodlight pylons with halos,
     /// a players' tunnel and dugouts on the near (camera) side, and an LED board ring beyond the run-off.
-    /// No asset files: textures are generated, materials are shared URP Lit/Unlit (SRP-batcher friendly), and each
+    /// No asset files except the dugouts (HyperrealAssetBinder, with a generated fallback): textures are generated, materials are shared URP Lit/Unlit (SRP-batcher friendly), and each
     /// stand is one mesh with a structure submesh plus one crowd submesh per bob phase group
     /// (<see cref="CrowdVariation.PhaseGroups"/>). Roughly 30 draw calls.
     /// Crowd de-tiling: rows are cut into 3-7 seat segments that each pick a texture variant, a start seat, a height
@@ -333,6 +333,7 @@ namespace OpenFifa.Gameplay
         private StadiumMeshBuffer _misc, _roof, _lamps, _halos, _cones;
         private readonly List<StadiumMeshBuffer> _nearParts = new List<StadiumMeshBuffer>();
         private readonly List<string> _nearNames = new List<string>();
+        private readonly List<Renderer> _nearProps = new List<Renderer>(); // same index as _nearParts; set when a prefab replaces the generated mesh
         private StadiumMeshBuffer[] _ledBufs;
 
         private void BuildInternal(StadiumLayout layout, Color home, Color away, uint seed)
@@ -379,6 +380,11 @@ namespace OpenFifa.Gameplay
             Emit("Stadium Misc", ShadowCastingMode.Off, true, (_misc, _structure));
             for (int i = 0; i < _nearParts.Count; i++)
             {
+                if (_nearProps[i] != null)
+                {
+                    _nearOccluders.Add(_nearProps[i]);
+                    continue;
+                }
                 var go = Emit(_nearNames[i], ShadowCastingMode.Off, true, (_nearParts[i], _structure));
                 _nearOccluders.Add(go != null ? go.GetComponent<Renderer>() : null);
             }
@@ -823,7 +829,20 @@ namespace OpenFifa.Gameplay
             int n = 0;
             foreach (var ac in Layout.DugoutCentres)
             {
-                var b = NearPart("Dugout " + n++);
+                string dName = "Dugout " + n++;
+                // Dugout_Pro opens along its local +Z: face it at the pitch (-Out) with its back wall on the procedural
+                // dugout's back plane d1, at native scale (6 m mesh centred in the DugoutWidth slot).
+                var proDugout = HyperrealAssetBinder.TryInstantiateDugout(
+                    transform, dName, W(s, d1, ac, 0f), Quaternion.LookRotation(-Out(s), Vector3.up));
+                if (proDugout != null)
+                {
+                    CountProp(proDugout);
+                    _nearParts.Add(null);
+                    _nearNames.Add(dName);
+                    _nearProps.Add(proDugout.GetComponentInChildren<Renderer>());
+                    continue;
+                }
+                var b = NearPart(dName);
                 float a0 = ac - sp.DugoutWidth * 0.5f, a1 = ac + sp.DugoutWidth * 0.5f;
                 Box(b, s, d1 - 0.12f, d1, a0, a1, 0f, hh, glass, front: true, back: true, top: false, ends: false);
                 Box(b, s, d0 - 0.2f, d1, a0, a1, hh, hh + 0.15f, white, bottom: true);
@@ -844,11 +863,25 @@ namespace OpenFifa.Gameplay
             FaceH(_misc, s, 0.015f, c0, c1, t0, t1, true, C(StadiumCell.ConcreteDark));
         }
 
+        /// <summary>Adds an instantiated hero prop's triangles and submeshes to the stadium budget diagnostics.</summary>
+        private void CountProp(GameObject prop)
+        {
+            if (prop == null) return;
+            foreach (var mf in prop.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var m = mf.sharedMesh;
+                if (m == null) continue;
+                for (int sub = 0; sub < m.subMeshCount; sub++) TriangleCount += (int)(m.GetIndexCount(sub) / 3);
+                DrawCalls += m.subMeshCount;
+            }
+        }
+
         private StadiumMeshBuffer NearPart(string name)
         {
             var b = new StadiumMeshBuffer();
             _nearParts.Add(b);
             _nearNames.Add(name);
+            _nearProps.Add(null);
             return b;
         }
 
