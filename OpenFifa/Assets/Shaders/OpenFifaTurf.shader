@@ -234,15 +234,16 @@ Shader "OpenFifa/Turf"
                 float footprint = fwidth(posXZ.x) + fwidth(posXZ.y);
                 float bladeFade = 1.0 - smoothstep(0.03, 0.25, footprint);
 
-                // Close-ups only: the Cycles-baked blade normal takes over from the detail normal. Its 2-4 mm blades
-                // average out to flat turf at broadcast distance, where the coarser detail normal still shows relief.
+                // Close-ups only: the Cycles-baked blade normal is added on top of the detail normal, never in place of
+                // it: the 2-4 mm blades average out as pixels grow, so replacing would flatten the grass. footprint sums
+                // x and z, so for square pixels the fade runs from about 10 mm to 3 mm per pixel.
                 UNITY_BRANCH
                 if (_BladeNormalScale > 0.0)
                 {
                     float2 bladeUV = TRANSFORM_TEX(input.uv, _BladeNormalMap);
                     half3 bladeNormalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BladeNormalMap, sampler_BladeNormalMap, bladeUV), _BladeNormalScale);
                     half closeUp = half(1.0 - smoothstep(0.006, 0.02, footprint));
-                    detailNormalTS = normalize(lerp(detailNormalTS, bladeNormalTS, closeUp));
+                    detailNormalTS = BlendNormalRNM(detailNormalTS, normalize(lerp(half3(0, 0, 1), bladeNormalTS, closeUp)));
                 }
                 half3 normalTS = BlendNormalRNM(baseNormalTS, detailNormalTS);
 

@@ -6,6 +6,8 @@
 Imports with axis_forward=-Z / axis_up=Y and bake_space_transform so the object transform must come back as
 identity (rotation 0, scale 1) if the export baked the space transform correctly. Reports triangles, UV layers and
 range, overlapping-UV ratio, non-manifold edges, bounds (in Blender axes) and the texture files next to each FBX.
+Exits 1 if the runtime dugout is missing, or if any FBX has a non-identity transform, UVs outside 0-1 or overlapping UVs.
+Authoring-only props that were not built are listed as skipped.
 """
 import json
 import os
@@ -53,11 +55,15 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     out = argv[argv.index("--out") + 1] if "--out" in argv else None
     report = {}
+    problems = []
     for folder, fbx, prefix in ASSETS:
         path = os.path.join(folder, fbx)
         if not os.path.exists(path):
             report[fbx] = {"missing": True}
-            print(fbx, "MISSING", path)
+            if folder == ART:
+                problems.append(f"{fbx}: missing at {path}")
+            else:
+                print(fbx, "skipped (not built)", path)
             continue
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.import_scene.fbx(filepath=path, axis_forward='-Z', axis_up='Y', bake_space_transform=True)
@@ -86,6 +92,12 @@ def main():
                 "bounds_min": [round(float(v), 4) for v in co.min(0)], "bounds_max": [round(float(v), 4) for v in co.max(0)],
                 "size": [round(float(v), 4) for v in co.max(0) - co.min(0)],
             })
+            if any(abs(v) > 1e-4 for v in (*o.location, *o.rotation_euler)) or any(abs(v - 1) > 1e-4 for v in o.scale):
+                problems.append(f"{fbx}: {o.name} transform is not identity")
+            if uv.min() < 0 or uv.max() > 1:
+                problems.append(f"{fbx}: {o.name} UVs outside 0-1")
+            if ov > 0.01:
+                problems.append(f"{fbx}: {o.name} UV overlap {ov:.3f}")
         tex = sorted(f for f in os.listdir(folder) if f.startswith(prefix + "_") and f.endswith(".png"))
         rep["textures"] = {f: round(os.path.getsize(os.path.join(folder, f)) / 1e6, 2) for f in tex}
         report[fbx] = rep
@@ -93,6 +105,9 @@ def main():
     if out:
         with open(out, "w") as f:
             json.dump(report, f, indent=2)
+    if problems:
+        print("FAILED:\n  " + "\n  ".join(problems))
+        sys.exit(1)
 
 
 main()

@@ -41,14 +41,15 @@ def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     p = argparse.ArgumentParser(prog="build_stadium_hero_props.py")
     p.add_argument("--stage", default="all", help="all, or a comma-separated list of build, render, bake, export")
-    p.add_argument("--only", default="goal,flag,dugout,camera", help="comma-separated props")
+    p.add_argument("--only", default="goal,flag,dugout,camera", help="comma-separated props or scenes (goal, dugout, kit)")
     p.add_argument("--samples", type=int, default=64)
     p.add_argument("--threads", type=int, default=6)
     p.add_argument("--pct", type=int, default=100, help="render resolution percentage")
     p.add_argument("--shot", default="", help="only render stills whose file name contains this")
     p.add_argument("--review", default=os.path.expanduser("~/GameDev/review/blender-hyperreal/track_a"))
     a = p.parse_args(argv)
-    for flag, value, known in (("--stage", a.stage, {"all", "build", "render", "bake", "export"}), ("--only", a.only, set(PROPS))):
+    for flag, value, known in (("--stage", a.stage, {"all", "build", "render", "bake", "export"}),
+                               ("--only", a.only, set(PROPS) | set(SCENES))):
         unknown = set(value.split(",")) - known
         if unknown:
             p.error(f"unknown {flag} {sorted(unknown)}; choose from {sorted(known)}")
@@ -1209,7 +1210,7 @@ PROPS = {
     "camera": dict(builder=build_camera, prefix="BroadcastCamera", fbx="BroadcastCamera_Pro.fbx", tex=1024,
                    budget=10000, slots={"default": "M_BroadcastCamera"}, ext=0.006, ray=0.015,
                    blend="stadium_kit.blend", out=ART_SRC),
-    "dugout": dict(builder=build_dugout, prefix="Dugout", fbx="Dugout_Pro.fbx", tex=2048, budget=20000,
+    "dugout": dict(builder=build_dugout, prefix="Dugout", fbx="Dugout_Pro.fbx", tex=1024, budget=20000,
                    slots={"default": "M_Dugout", "MAT_Dugout_Polycarb": "M_Dugout_Polycarb"}, ext=0.01, ray=0.03,
                    blend="stadium_dugout.blend"),
 }
@@ -1363,16 +1364,6 @@ def scene_kit(a):
     rects = [(-0.06, 40, -0.06, 0.06), (-0.06, 0.06, -40, 0.06)]
     arcs = [(0, 0, 1.0, 0.12, 1, -1)]
     build_pitch_env(scene, (-5, 6, -7, 4), rects, arcs, stand_y=9.0, boards_y=3.6, boards_x=(-25, 25), sun=(34, -30))
-    # match ball inside the corner arc (appended from the ball build, real size)
-    ball_blend = os.path.join(a["review"], "match_ball_pro.blend")
-    if os.path.exists(ball_blend):
-        with bpy.data.libraries.load(ball_blend, link=False) as (src, dst):
-            dst.objects = ["Ball_High"]
-        for o in dst.objects:
-            if o:
-                H.get_collection("Hero_ball").objects.link(o)
-                o.location = (0.62, -0.48, 0.110)
-                o.rotation_euler = (0.2, 0.7, 2.1)
     cc = H.get_collection("Cameras")
     H.add_camera("CAM_PropsKit", (2.55, -3.35, 0.95), (-0.95, 0.05, 0.80), lens=36, fstop=5.6,
                  focus_target=(-0.6, -0.2, 0.8), col=cc)

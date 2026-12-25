@@ -17,7 +17,7 @@ expansion joint on the tile edge, bug holes, rain/dirt streaks) built as a displ
 Designed to be mapped at ~1.0-1.2 m per tile (boards 125-150 mm, one joint per tile).
 
 Outputs (repo-relative)
-  OpenFifa/Assets/Resources/Art/Turf/Turf_Blades_Normal.png                              2048^2 (runtime)
+  OpenFifa/Assets/Resources/Art/Turf/Turf_Blades_Normal.png                              512^2 (runtime)
   OpenFifa/Assets/Art/Hyperreal/Turf/Turf_Blades_{Albedo,Roughness,AO}.png              2048^2
   OpenFifa/Assets/Art/Hyperreal/Stadium/StadiumConcrete_{Albedo,Normal,Roughness}.png   1024^2
   <review>/turf_macro_and_tiled.png, <review>/concrete_preview.png, <review>/*.blend
@@ -47,6 +47,7 @@ TURF_DIR = os.path.join(REPO, "OpenFifa/Assets/Resources/Art/Turf")          # T
 TURF_SRC_DIR = os.path.join(REPO, "OpenFifa/Assets/Art/Hyperreal/Turf")      # albedo/roughness/AO (authoring)
 STADIUM_DIR = os.path.join(REPO, "OpenFifa/Assets/Art/Hyperreal/Stadium")    # concrete (not wired yet)
 REVIEW_DEFAULT = os.path.expanduser("~/GameDev/review/blender-hyperreal/track_b")
+TURF_RUNTIME_RES = 512
 TURF_AO_DIST = 0.012   # inter-blade cavity radius (m); larger radii measure canopy-wide shading instead
 
 
@@ -407,7 +408,8 @@ def run_turf(args):
     os.makedirs(TURF_DIR, exist_ok=True)
     os.makedirs(TURF_SRC_DIR, exist_ok=True)
     hc.save_png(alb, os.path.join(TURF_SRC_DIR, "Turf_Blades_Albedo.png"), srgb=True)
-    hc.save_png(nrm, os.path.join(TURF_DIR, "Turf_Blades_Normal.png"))
+    # Saved at the import size (RenderQualityTiers.BladeNormalSize): more texels would only grow the repo.
+    hc.save_png(hc.downsample_normal_map(nrm, TURF_RUNTIME_RES), os.path.join(TURF_DIR, "Turf_Blades_Normal.png"))
     hc.save_png(rough, os.path.join(TURF_SRC_DIR, "Turf_Blades_Roughness.png"))
     hc.save_png(ao, os.path.join(TURF_SRC_DIR, "Turf_Blades_AO.png"))
     log(f"normal mean (decoded) {(nrm.reshape(-1, 3).mean(0) * 2 - 1)}")

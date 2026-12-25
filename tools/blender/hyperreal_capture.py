@@ -393,6 +393,16 @@ def seam_report(arr, label):
     return rx, ry
 
 
+def downsample_normal_map(enc, size):
+    """Average a square 2^n encoded normal map down to at most size x size. X and Y are averaged (so the mean tilt
+    stays put and unresolved detail flattens, like a mip) and Z is rebuilt from them."""
+    f = max(1, enc.shape[0] // size)
+    h, w = enc.shape[0] // f, enc.shape[1] // f
+    n = enc[..., :3].reshape(h, f, w, f, 3).mean((1, 3)) * 2.0 - 1.0
+    n[..., 2] = np.sqrt(np.clip(1.0 - n[..., 0] ** 2 - n[..., 1] ** 2, 0.0, 1.0))
+    return (n + 1.0) * 0.5
+
+
 def normalize_normal_map(enc):
     """enc: HxWx>=3 in [0,1] (averaged encoded normals) -> renormalised encoded map."""
     n = enc[..., :3] * 2.0 - 1.0

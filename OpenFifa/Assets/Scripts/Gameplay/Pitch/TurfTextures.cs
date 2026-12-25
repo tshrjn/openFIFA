@@ -11,7 +11,7 @@ namespace OpenFifa.Gameplay
     /// - _BumpMap (512 x 256): ground undulation and per-stripe blade lean (view-dependent stripe sheen).
     /// - _DetailAlbedoMap / _DetailNormalMap (512 x 512, linear, tiling every ~3 m): blade speckle; their mips fade to
     ///   neutral, which is the distance blend.
-    /// - _BladeNormalMap (Turf_Blades_Normal, Cycles bake, 1 m tile): replaces the detail normal in close-ups only
+    /// - _BladeNormalMap (Turf_Blades_Normal, Cycles bake, 1 m tile): added over the detail normal in close-ups only
     ///   (OpenFifa/Turf, tiers with TurfDetailSize >= 512). Everywhere else the material is the procedural one.
     /// - GPU world-space micro-relief, backlit subsurface scattering, mow sheen, and wetness puddles in OpenFifa/Turf.
     /// All textures are mipmapped, trilinear, made non-readable after upload (no CPU copy kept). Sizes, anisotropy and
