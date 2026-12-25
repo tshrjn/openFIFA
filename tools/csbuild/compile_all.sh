@@ -38,8 +38,8 @@ build OpenFifa.AI $S/AI
 build OpenFifa.Gameplay $S/Gameplay
 build OpenFifa.UI $S/UI
 build OpenFifa.Audio $S/Audio
+build OpenFifa.Animations.Editor Assets/Animations/Editor # before OpenFifa.Editor, which references it
 build OpenFifa.Editor Assets/Editor
-build OpenFifa.Animations.Editor Assets/Animations/Editor
 build OpenFifa.SinglePlayer.Editor $S/Gameplay/SinglePlayer/Editor
 [ -d $S/Gameplay/Stadium/Editor ] && build OpenFifa.Stadium.Editor $S/Gameplay/Stadium/Editor
 [ -d $S/Gameplay/LocalMultiplayer/Editor ] && build OpenFifa.LocalMultiplayer.Editor $S/Gameplay/LocalMultiplayer/Editor

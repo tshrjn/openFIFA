@@ -1163,6 +1163,7 @@ namespace OpenFifa.Editor
                 if (spec.ActionKind == AnimActionKind.None || spec.ContactTime <= 0.01f) return;
                 if (spec.ActionKind == AnimActionKind.GoalkeeperDive || spec.ActionKind == AnimActionKind.GkDiveHigh ||
                     spec.ActionKind == AnimActionKind.GkDiveLow) return; // the driver adds the dive's roll and reach
+                if (spec.ActionKind == AnimActionKind.ThrowIn || spec.ActionKind == AnimActionKind.GkCatch) return; // two-handed, not a boot contact
                 var profile = ActionClipLibrary.Default(spec.ActionKind);
                 Vector3 target = new Vector3(profile.ContactOffset.X, profile.ContactOffset.Y, profile.ContactOffset.Z);
                 if (target.sqrMagnitude < 1e-4f) return;

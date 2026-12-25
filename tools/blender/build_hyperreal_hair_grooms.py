@@ -22,6 +22,9 @@ Usage (repo root):
   blender -b --factory-startup --python tools/blender/build_hyperreal_hair_grooms.py -- \
       [--stage atlas|grooms|showcase|all] [--res 2048] [--samples 24]
 """
+# NOTE: OpenFifa/Hair no longer mirror-repeats solid-cap UVs. ResolveHairUV now uses frac(u) * 0.21 + 0.02 and
+# saturate(v) * 0.90 + 0.04, so the caps' u_rep/v_rep UVs and the tri() preview mapping below need updating before these
+# grooms are wired into the game.
 import argparse
 import math
 import os

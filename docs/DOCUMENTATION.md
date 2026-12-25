@@ -77,6 +77,8 @@
 **Known Issues**: re-enabling the cloth needs a solver that converges on this mesh (waistband pins start inside the hip
 capsule, sliver triangles dominate the gradient) and a per-step travel cap that follows the player's root motion.
 The garment `Athlete.fbx` has no `Build_*`/`Expr_*` shapes, so builds and expressions have no visible effect (as before).
+After a dive the driver fades its roll out before the lying `GetUp` clip starts, so the keeper briefly stands up in between
+(as before).
 **Next**: check sprint foot contact, hands, faces at broadcast range, the ponytail and both hair LODs on a Mac, then decide whether to keep or remove the runtime cloth.
 
 ---
