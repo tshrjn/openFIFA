@@ -10,8 +10,9 @@ using UnityEngine.Rendering;
 namespace OpenFifa.Editor
 {
     /// <summary>
-    /// iPad-only iOS export for CI (.github/workflows/ipad.yml). Applies every iOS player setting in code
-    /// at build time and restores the previous values afterwards, so ProjectSettings/ is never rewritten.
+    /// iOS export for CI (.github/workflows/ipad.yml), iPad only unless -iosDevices universal is given.
+    /// Applies every iOS player setting in code at build time and restores the previous values afterwards,
+    /// so ProjectSettings/ is never rewritten.
     ///
     /// Entry points for -executeMethod:
     ///   OpenFifa.Editor.IosBuild.ExportFromCommandLine   (exports listed in -ipadExports, default "device,simulator")

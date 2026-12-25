@@ -398,6 +398,29 @@ namespace OpenFifa.Tests.Editor
             }
         }
 
+        [TestCase(1179f, 460f, 3f, true)]   // iPhone 15 Pro
+        [TestCase(1080f, 476f, 3f, true)]   // iPhone 13 mini
+        [TestCase(750f, 326f, 2f, true)]    // iPhone SE (3rd gen)
+        [TestCase(1620f, 264f, 2f, false)]  // iPad 10.2
+        [TestCase(2064f, 264f, 2f, false)]  // iPad Pro 13
+        public void MinTargetSize_PauseButton_IsAtLeast44Points(float heightPx, float dpi, float pxPerPoint, bool grows)
+        {
+            const float size = 44f; // SinglePlayerHud's pause button, in 720-line HUD units
+            float pxPerUnit = heightPx / 720f;
+            float hit = TouchLayout.MinTargetSize(size, dpi, pxPerUnit);
+            Assert.GreaterOrEqual(hit * pxPerUnit / pxPerPoint, 43.99f, "hit area in points");
+            if (grows) Assert.Greater(hit, size);
+            else Assert.AreEqual(size, hit, "iPad size must not change");
+        }
+
+        [Test]
+        public void MinTargetSize_UnknownDpiOrScale_KeepsSize()
+        {
+            Assert.AreEqual(44f, TouchLayout.MinTargetSize(44f, 0f, 1.5f));
+            Assert.AreEqual(44f, TouchLayout.MinTargetSize(44f, float.NaN, 1.5f));
+            Assert.AreEqual(44f, TouchLayout.MinTargetSize(44f, 460f, 0f));
+        }
+
         [Test]
         public void ForScreen_NaNSafeArea_FallsBackToFullScreen()
         {

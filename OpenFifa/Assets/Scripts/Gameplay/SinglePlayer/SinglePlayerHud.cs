@@ -111,7 +111,9 @@ namespace OpenFifa.Gameplay.SinglePlayer
             // Inset from the safe area's top-right corner (clear of the iPhone notch / rounded corner); full screen on iPad.
             var safe = _c.Input != null && _c.Input.Touch.Layout != null ? _c.Input.Touch.Layout.SafeArea : new ControlRect(0f, 0f, 1f, 1f);
             var center = new Vector2(safe.XMax * w - 38f, (1f - safe.YMax) * h + 38f);
-            var hitRect = new Rect(center.x - size * 0.5f, center.y - size * 0.5f, size, size);
+            // The drawn button is under 44 pt on an iPhone, so the (invisible) hit area grows to at least that.
+            float hit = TouchLayout.MinTargetSize(size, Screen.dpi, Scale);
+            var hitRect = new Rect(center.x - hit * 0.5f, center.y - hit * 0.5f, hit, hit);
 
             Circle(_disc, center, size * 0.5f, new Color(0.05f, 0.07f, 0.10f, 0.78f));
             Circle(_ring, center, size * 0.5f, new Color(0.22f, 0.96f, 0.48f, 0.90f));

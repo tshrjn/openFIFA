@@ -71,8 +71,8 @@ namespace OpenFifa.Core
 
         /// <summary>
         /// Builds the layout for a screen in pixels and its safe area in pixels (origin bottom-left, as Unity's
-        /// <c>Screen.safeArea</c>). Buttons stay inside the safe area; the stick zone still reaches the screen edges. An empty or invalid safe area
-        /// falls back to the full screen.
+        /// <c>Screen.safeArea</c>). Buttons stay inside the safe area; the stick zone still reaches the screen edges.
+        /// An empty or invalid safe area falls back to the full screen.
         /// </summary>
         public static TouchLayout ForScreen(float width, float height, float safeX, float safeY, float safeWidth, float safeHeight, bool leftHanded = false)
         {
@@ -110,6 +110,20 @@ namespace OpenFifa.Core
                 Buttons = buttons,
                 SafeArea = safe,
             };
+        }
+
+        /// <summary>Apple's minimum touch target (44 pt) in inches; an iPhone point is 1/153 inch.</summary>
+        public const float MinTargetInches = 44f / 153f;
+
+        /// <summary>
+        /// Side of a square hit area in HUD units: <paramref name="size"/>, or larger when that would be under
+        /// <see cref="MinTargetInches"/> on this screen (iPhones). An unknown <paramref name="dpi"/> (0) keeps <paramref name="size"/>.
+        /// </summary>
+        public static float MinTargetSize(float size, float dpi, float pixelsPerUnit)
+        {
+            if (!(dpi > 0f) || !(pixelsPerUnit > 0f)) return size;
+            float min = MinTargetInches * dpi / pixelsPerUnit;
+            return min > size ? min : size;
         }
 
         private static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
