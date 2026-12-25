@@ -78,11 +78,11 @@ namespace OpenFifa.Editor
         }
 
         /// <summary>
-        /// Deletes every spoken player and club name (<c>name.*</c> and <c>team.*</c> clips) that is not in the fictional
+        /// Deletes every spoken player and club name (every clip but the bank's <c>line.*</c>) that is not in the fictional
         /// default league, from each language's index.json and from disk. Without this an "exclude" build still ships
         /// the real names as audio files. Names are kept by allow-list, so a new pack needs no change here. The engine
         /// picks lines from the index, so a name that is gone is skipped, not requested.
-        /// Returns the number of clips removed, or -1 with an <paramref name="error"/>.
+        /// Returns the number of clips removed (index entry, file or both), or -1 with an <paramref name="error"/>.
         /// </summary>
         public static int StripPackNameClips(string streamingAssetsRoot, out string error)
         {
@@ -155,9 +155,12 @@ namespace OpenFifa.Editor
             File.WriteAllText(indexPath, JsonWriter.Serialize(root));
         }
 
+        /// <summary>
+        /// Every clip that is not a bank line (<c>line.*</c>) speaks a name, as in CommentaryAudioPlayer. A new kind of name
+        /// clip is therefore removed until <see cref="NameClipPrefixes"/> lists it.
+        /// </summary>
         private static bool IsPackName(string clipId, HashSet<string> keep) =>
-            (clipId.StartsWith("name.", StringComparison.Ordinal) || clipId.StartsWith("team.", StringComparison.Ordinal)) &&
-            !keep.Contains(Prefix(clipId));
+            !clipId.StartsWith("line.", StringComparison.Ordinal) && !keep.Contains(Prefix(clipId));
 
         /// <summary>The clip id without its intonation: "name.sabeic.excited" gives "name.sabeic.".</summary>
         private static string Prefix(string clipId) => clipId.Substring(0, clipId.LastIndexOf('.') + 1);

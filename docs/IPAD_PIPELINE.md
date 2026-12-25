@@ -42,7 +42,7 @@ ci/ipad/ship.sh
 - Target device **iPad only** by default. `-iosDevices universal` (env `IOS_DEVICES`) exports for iPhone and iPad; it also defers the bottom-edge home gesture, because the touch stick is dragged up from there. `ipad.yml` does not pass it and `sim-smoke.sh` tests iPad only. An App Store release with iPhone support cannot drop it later, so treat a universal upload as one-way. **Landscape left and right only**. `UIRequiresFullScreen=YES`: a landscape-only iPad app has to opt out of multitasking.
 - IL2CPP, ARM64, Metal only, IL2CPP code generation "optimize size" to cut Xcode compile time, minimum iOS 16.0.
 - `CFBundleVersion` comes from `-ipadBuildNumber` (ship.sh passes 10-second ticks, as ios-ship does). `-ipadMarketingVersion` is optional.
-- League packs: `ipad.yml` passes `-ipadRosterPacks exclude` unless it is dispatched with `roster_packs=include` (`ship.sh --roster-packs include`). So CI builds ship only the fictional league (`opd`) by default. `exclude` deletes `Rosters/Packs` from the export, plus every commentary clip and `index.json` entry that speaks a player or club outside the fictional league. A local `IosBuild` run still defaults to `include`.
+- League packs: `ipad.yml` passes `-ipadRosterPacks exclude` unless it is dispatched with `roster_packs=include` (`ship.sh --roster-packs include`). So `ipad.yml` builds ship only the fictional league (`opd`) by default. (`openfifa-ci.yml`'s `platform-builds` artifacts do not use this flag and contain the packs whenever that job runs.) `exclude` deletes `Rosters/Packs` from the export, plus every commentary clip and `index.json` entry that speaks a player or club outside the fictional league, and the workflow fails if the packs folder is still in the export. A local `IosBuild` run still defaults to `include`.
 - `ITSAppUsesNonExemptEncryption=false` is written into Info.plist by the postprocess step.
 - Device export: `DeviceSDK`, with manual signing on the app target: `Apple Distribution` plus the profile `ios-factory com.tshrjn.openfootball`, which is the name ios-factory's `asc profile` creates. `UnityFramework` gets the identity but no profile. `DEVELOPMENT_TEAM` comes from the repo variable `APPLE_TEAM_ID`.
 - Simulator export: `SimulatorSDK` with ARM64, unsigned.
@@ -100,8 +100,8 @@ ci/ipad/ship.sh --check --roster-packs include   # also ship the real-league pac
 
 - **Never executed.** Validation so far: the C# compiles against the Unity 6000.3.10f1 editor DLLs. The plist helper
   was checked with a throwaway test. `ipad.yml` passes YAML parsing and actionlint. The scripts pass `bash -n`.
-  shellcheck is not installed. The `#if UNITY_IOS` signing block (which uses `UnityEditor.iOS.Xcode.PBXProject`) was **not**
-  compiled, because the iOS module is not installed locally. `archive-upload.sh` refuses to archive if the profile setting is missing.
+  The `#if UNITY_IOS` signing block (which uses `UnityEditor.iOS.Xcode.PBXProject`) compiles against the iOS module DLLs
+  of the GameCI image, but has not run. `archive-upload.sh` refuses to archive if the profile setting is missing.
 - The GameCI image `unityci/editor:ubuntu-6000.3.10f1-ios-3` exists on Docker Hub (checked). Unity 6000.3.10f1 is at or above 8f1, so UIScene support is covered.
 - **Metal in the iPad simulator on GitHub's virtualised Macs** is unconfirmed. If Unity cannot create a Metal device there,
   the smoke test will report a crash or black screenshots even though the device build is fine.
@@ -111,7 +111,6 @@ ci/ipad/ship.sh --check --roster-packs include   # also ship the real-league pac
 - The placeholder icon replaces Unity's AppIcon set only when no iOS icon is configured. Swap in real art before an external TestFlight build.
 - Packages: `com.coplaydev.coplay` is fetched from a GitHub `#beta` branch, and `com.unity.purchasing`/`ads` are present. Either could break
   a headless iOS export.
-- The existing `openfifa-ci.yml` calls `BuildScript.BuildIPad` and `BuildScript.BuildMacOS`, which do not exist (the real methods are
-  `BuildIOS` and `BuildMacOSDev`). It also runs Unity on `macos-latest`. `ipad.yml` is independent of it.
+- The existing `openfifa-ci.yml` runs Unity on `macos-latest`. `ipad.yml` is independent of it.
 - The 22-player performance target and ProMotion (120 Hz) can only be checked on a real iPad via TestFlight.
 - Apple rate-limits frequent uploads, so keep TestFlight uploads to a few a day.

@@ -11,8 +11,9 @@ Players can add their own leagues as local files. This page is the spec. The cod
   `StreamingAssets/Rosters/Packs/premier_league.roster.json`, built from the hand-written squad sheet
   `tools/rosters/premier_league/squads.txt` by `build_premier_league.py`. Its ratings and attributes are OpenFootball's
   own estimates, not copied from any game or ratings site, and its kits use club colours, not licensed designs. Delete
-  the file (or the `Packs/` folder) and the game falls back to the fictional league. Clear the licensing before a
-  public release.
+  the file (or the `Packs/` folder) and the game falls back to the fictional league. The rendered
+  commentary still holds clips of the real names; `-ipadRosterPacks exclude` (the `ipad.yml` default) removes both from
+  an iPad export. Clear the licensing before a public release.
 - **The fictional roster is still bundled.** The league, every club, ground and player name was invented by
   `tools/rosters/generate_fictional_league.py`, and the attributes are on OpenFootball's own scale. The game does not
   ship any real league, club, crest, player name or third-party rating, including EA FC or sofifa data.

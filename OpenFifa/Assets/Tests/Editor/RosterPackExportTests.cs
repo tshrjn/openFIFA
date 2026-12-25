@@ -168,13 +168,14 @@ namespace OpenFifa.Tests.Editor
             Assert.AreEqual(0, RosterPackExport.StripPackNameClips(_root, out _), "a second run has nothing left to remove");
         }
 
-        [Test]
-        public void StripPackNameClips_ClipMissingFromIndex_IsStillDeleted()
+        [TestCase("name.some_real_player.excited")]
+        [TestCase("stadium.some_real_ground.neutral", TestName = "StripPackNameClips_NewKindOfNameClip_IsStillDeleted")]
+        public void StripPackNameClips_ClipMissingFromIndex_IsStillDeleted(string clipId)
         {
             CopyShippedRosters();
             CopyShippedCommentary();
             RosterPackExport.StripPackNameClips(_root, out _);
-            var stray = Path.Combine(_root, "Commentary", "audio", "en", "lead", "name.some_real_player.excited.ogg");
+            var stray = Path.Combine(_root, "Commentary", "audio", "en", "lead", clipId + ".ogg");
             File.WriteAllBytes(stray, new byte[0]);
 
             Assert.AreEqual(1, RosterPackExport.StripPackNameClips(_root, out var error), error);

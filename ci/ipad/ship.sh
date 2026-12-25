@@ -67,7 +67,7 @@ fi
 upload=$([ $check = 1 ] && echo false || echo true)
 log "dispatching ipad.yml on $ref (build $BN, upload=$upload, screenshots=$shots, roster packs=$packs)"
 gh workflow run ipad.yml -R "$REPO" --ref "$ref" -f build_number="$BN" -f upload="$upload" -f screenshots="$shots" \
-  -f roster_packs="$packs" >/dev/null
+  -f roster_packs="$packs" >/dev/null || die "dispatch failed; if $ref predates the roster_packs input, merge main into it first"
 run=""
 for _ in $(seq 1 40); do
   run=$(gh run list -R "$REPO" -w ipad.yml -L 20 --json databaseId,displayTitle \

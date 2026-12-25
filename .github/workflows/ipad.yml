@@ -99,6 +99,17 @@ jobs:
           done
           ls -lh build/*.tgz
 
+      # Checks the export itself, so a -ipadRosterPacks flag that got lost cannot reach TestFlight.
+      - name: Check that no real-league pack is in the export
+        if: inputs.roster_packs != 'include'
+        run: |
+          for k in device simulator; do
+            [ -d "build/ipad/$k" ] || continue
+            r="build/ipad/$k/Data/Raw/Rosters"
+            [ -f "$r/default_league.json" ] || { echo "::error::$r/default_league.json is missing"; exit 1; }
+            [ ! -e "$r/Packs" ] || { echo "::error::$r/Packs is still in the export"; exit 1; }
+          done
+
       - uses: actions/upload-artifact@v4
         if: inputs.upload
         with:

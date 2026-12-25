@@ -263,8 +263,13 @@ namespace OpenFifa.Editor
                     Debug.LogError("[IosBuild] " + error);
                     return false;
                 }
-                Debug.Log($"[IosBuild] {ctx.Kind}: removed {removed} league pack(s) and {clips} commentary clip(s) naming " +
-                          "their players and clubs; the app ships only the fictional league");
+                Debug.Log($"[IosBuild] {ctx.Kind}: removed {removed} league pack(s) and {clips} name clip(s) (index entry, file or both) " +
+                          "outside the fictional league; the app ships only the fictional league");
+            }
+            else
+            {
+                Debug.Log($"[IosBuild] {ctx.Kind}: real-league packs INCLUDED, not for public builds " +
+                          "(-ipadRosterPacks exclude removes them)");
             }
             return true;
         }
