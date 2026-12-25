@@ -99,8 +99,8 @@ namespace OpenFifa.Core
                 if (leftHanded) x = 1f - x;
                 buttons[i] = new TouchButtonSpec(ClusterSlots[i], new ControlVec2(x, y), Cluster[i, 2]);
             }
-            // The stick zone is an invisible spawn area, so it still reaches the outer and bottom screen edges (touches
-            // there are delivered on iOS); only its inner edges follow the safe area.
+            // The stick zone is an invisible spawn area, so it still reaches the outer and bottom screen edges; only its
+            // inner edges follow the safe area. (IosBuild defers the bottom-edge home gesture on iPhone + iPad exports.)
             var zone = new ControlRect(0f, 0f, s.XMin + 0.40f, s.YMin + 0.80f);
             return new TouchLayout
             {

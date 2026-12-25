@@ -4,7 +4,7 @@ namespace OpenFifa.Editor
     internal sealed class IosExportContext
     {
         public IosExportContext(IosExportKind kind, string bundleId, string teamId, string buildNumber,
-            string outputPath, string repoRoot, bool universal = false)
+            string outputPath, string repoRoot, bool universal)
         {
             Kind = kind;
             BundleId = bundleId;

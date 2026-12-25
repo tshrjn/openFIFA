@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
+using UnityEngine.iOS;
 using UnityEngine.Rendering;
 
 namespace OpenFifa.Editor
@@ -51,9 +52,6 @@ namespace OpenFifa.Editor
 
         /// <summary>True when this run strips the league packs from each export (-ipadRosterPacks exclude).</summary>
         private static bool s_excludeRosterPacks;
-
-        /// <summary>True when this run targets iPhone and iPad (-iosDevices universal); default is iPad only.</summary>
-        private static bool s_universal;
 
         /// <summary>Parses the <c>-iosDevices</c> value: "ipad" (or empty) for iPad only, "universal" for iPhone and iPad.</summary>
         public static bool TryParseUniversal(string value, out bool universal)
@@ -124,7 +122,7 @@ namespace OpenFifa.Editor
                 Fail($"-ipadRosterPacks '{rosterPacks}' must be include or exclude");
             }
             var devices = Option("iosDevices", "IOS_DEVICES", "ipad");
-            if (!TryParseUniversal(devices, out s_universal))
+            if (!TryParseUniversal(devices, out var universal))
             {
                 Fail($"-iosDevices '{devices}' must be ipad or universal");
             }
@@ -142,7 +140,7 @@ namespace OpenFifa.Editor
                 foreach (var kind in kinds)
                 {
                     var path = Path.Combine(outDir, kind == IosExportKind.Device ? "device" : "simulator");
-                    var ctx = new IosExportContext(kind, bundleId, teamId, buildNumber, path, RepoRoot(), s_universal);
+                    var ctx = new IosExportContext(kind, bundleId, teamId, buildNumber, path, RepoRoot(), universal);
                     Apply(ctx, marketingVersion);
                     if (!Export(ctx))
                     {
@@ -176,6 +174,12 @@ namespace OpenFifa.Editor
             // iPad only by default (-iosDevices universal adds iPhone), landscape only, no multitasking
             // (a landscape-only iPad app must opt out of it).
             PlayerSettings.iOS.targetDevice = ctx.Universal ? iOSTargetDevice.iPhoneAndiPad : iOSTargetDevice.iPadOnly;
+            if (ctx.Universal)
+            {
+                // The stick is often dragged up from the bottom edge, which is also the swipe-home gesture: make iOS
+                // ask for a second swipe. iPad-only exports keep the project setting.
+                PlayerSettings.iOS.deferSystemGesturesMode = SystemGestureDeferMode.BottomEdge;
+            }
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
