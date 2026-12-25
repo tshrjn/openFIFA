@@ -11,6 +11,7 @@
 #pragma kernel ClearRodGrad
 #pragma kernel RodStretchBendGrad
 #pragma kernel IntegrateRods
+#pragma kernel ConstrainRods
 #pragma kernel RodHeadCollide
 #pragma kernel BuildHairRibbons
 
@@ -23,6 +24,7 @@ float _RodDt;
 float _RodDamping;
 
 float4 _WindDrag;         // xyz = world wind vel (m/s), w = strand aerodynamic drag coeff
+float4 _HeadVel;          // xyz = head velocity WS (m/s): internal damping acts relative to the head
 float4 _HeadCenterRadius; // xyz = head ellipsoid center WS, w = cranial base radius (m)
 float4 _HeadAxesScale;    // xyz = ellipsoid axis scales (rx/r, ry/r, rz/r), w = friction
 float4 _CamPosWidth;      // xyz = camera world pos, w = strand base half-width (m)
@@ -34,7 +36,7 @@ StructuredBuffer<float4> _RodBendMeta;  // [B] (k_bend, l0, l1, 0)
 StructuredBuffer<float4> _RodPins;      // [N] xyz = world root/guide pin target, w = pin weight (0..1)
 
 RWStructuredBuffer<float4> _PosCurr;    // [N] xyz = current pos WS, w = invMass (0 if pinned)
-RWStructuredBuffer<float4> _VelCurr;    // [N] xyz = velocity WS
+RWStructuredBuffer<float4> _VelCurr;    // [N] xyz = velocity WS (IntegrateRods -> ConstrainRods: step start pos)
 RWStructuredBuffer<uint>   _GradU32;    // [N*4] bitcast f32 atomic gradient accumulator
 RWStructuredBuffer<float4> _RibbonPos;  // [N*2] extruded tapered ribbon vertex positions WS
 RWStructuredBuffer<float4> _RibbonNorm; // [N*2] extruded ribbon normals WS
@@ -143,16 +145,59 @@ void IntegrateRods(uint3 id : SV_DispatchThreadID)
         asfloat(_GradU32[baseIdx + 2u])
     );
     float3 vel = _VelCurr[idx].xyz;
-    float dt = clamp(_RodDt, 1e-4, 0.02);
-    // Symplectic implicit-damped Cosserat rod step with gravity & gradient descent
-    float3 acc = float3(0.0, -9.81, 0.0) - grad * (pos.w * 0.0025);
-    vel = (vel + acc * dt) * exp(-_RodDamping * dt);
-    float speed = length(vel);
-    if (speed > 12.0) vel *= (12.0 / speed);
-    pos.xyz += vel * dt;
+    float dt = clamp(_RodDt, 1e-4, 0.034);
+    // Semi-implicit step: bending + air drag + gravity, then internal damping relative to the moving head.
+    float3 acc = float3(0.0, -9.81, 0.0) - grad * pos.w;
+    vel = _HeadVel.xyz + (vel + acc * dt - _HeadVel.xyz) * exp(-_RodDamping * dt);
 
+    float3 startPos = pos.xyz;
+    pos.xyz += vel * dt;
     _PosCurr[idx] = pos;
-    _VelCurr[idx] = float4(vel, 0.0);
+    _VelCurr[idx] = float4(startPos, 0.0); // ConstrainRods turns this back into a velocity
+}
+
+// Makes the strands inextensible. The explicit stretch force alone cannot hold a strand up against gravity and
+// head acceleration at 60 fps, so segment lengths are projected: symmetric passes share the correction between
+// neighbours, and one root-to-tip pass then makes every segment exactly its rest length. One thread per strand.
+[numthreads(8, 1, 1)]
+void ConstrainRods(uint3 id : SV_DispatchThreadID)
+{
+    uint s = id.x;
+    if (s >= _NumStrands) return;
+    uint first = s * _NodesPerStrand;
+    uint firstSeg = s * (_NodesPerStrand - 1u);
+    float dt = clamp(_RodDt, 1e-4, 0.034);
+    uint k;
+
+    _PosCurr[first] = float4(_RodPins[first].xyz, _PosCurr[first].w);
+    _VelCurr[first] = float4(0.0, 0.0, 0.0, 0.0);
+
+    [loop]
+    for (uint sweep = 0u; sweep < 5u; sweep++)
+    {
+        [loop]
+        for (k = 1u; k < _NodesPerStrand; k++)
+        {
+            float4 a = _PosCurr[first + k - 1u];
+            float4 b = _PosCurr[first + k];
+            float3 e = b.xyz - a.xyz;
+            float len = length(e);
+            float3 dir = len > 1.0e-6 ? e / len : float3(0.0, -1.0, 0.0);
+            float3 corr = (len - _RodSegMeta[firstSeg + k - 1u].x) * dir;
+            float shareA = (sweep < 4u && k > 1u) ? 0.5 : 0.0; // the last sweep and the pinned root move only b
+            _PosCurr[first + k - 1u] = float4(a.xyz + corr * shareA, a.w);
+            _PosCurr[first + k] = float4(b.xyz - corr * (1.0 - shareA), b.w);
+        }
+    }
+
+    [loop]
+    for (k = 1u; k < _NodesPerStrand; k++)
+    {
+        float3 vel = (_PosCurr[first + k].xyz - _VelCurr[first + k].xyz) / dt;
+        float speed = length(vel);
+        if (speed > 12.0) vel *= 12.0 / speed;
+        _VelCurr[first + k] = float4(vel, 0.0);
+    }
 }
 
 [numthreads(64, 1, 1)]

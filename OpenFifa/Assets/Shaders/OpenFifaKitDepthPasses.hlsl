@@ -138,4 +138,68 @@ void KitDepthNormalsFragment(
 #endif
 }
 
+// ---------------------------------------------------------------- MotionVectors (tracks ApplyFaceMorphOS + _TINY_NEDO_CLOTH)
+// Mirrors URP 17 ObjectMotionVectors.hlsl: skinned meshes get last frame's skinned position in TEXCOORD4
+// (used when unity_MotionVectorsParams.x == 1), and the NDC delta is y-flipped on UV-starts-at-top APIs (Metal).
+struct KitMVAttributes
+{
+    float4 positionOS  : POSITION;
+    float3 normalOS    : NORMAL;
+    float4 bodyMap1    : TEXCOORD3;
+    float3 positionOld : TEXCOORD4;
+    half4  color       : COLOR;
+    uint   vertexID    : SV_VertexID;
+    UNITY_VERTEX_INPUT_INSTANCE_ID
+};
+
+struct KitMVVaryings
+{
+    float4 positionCS : SV_POSITION;
+    float4 curPosCS   : TEXCOORD0;
+    float4 prevPosCS  : TEXCOORD1;
+    UNITY_VERTEX_INPUT_INSTANCE_ID
+    UNITY_VERTEX_OUTPUT_STEREO
+};
+
+KitMVVaryings KitMotionVectorVert(KitMVAttributes input)
+{
+    KitMVVaryings o = (KitMVVaryings)0;
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, o);
+    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+
+    float3 morphedOS = ApplyFaceMorphOS(input.positionOS.xyz, input.normalOS, input.bodyMap1, input.color);
+    float3 prevOS = (unity_MotionVectorsParams.x == 1.0) ? input.positionOld : input.positionOS.xyz;
+    float3 prevMorphedOS = ApplyFaceMorphOS(prevOS, input.normalOS, input.bodyMap1, input.color);
+    float3 posWS = TransformObjectToWorld(morphedOS);
+    float3 prevWS = mul(UNITY_PREV_MATRIX_M, float4(prevMorphedOS, 1.0)).xyz;
+#if defined(_TINY_NEDO_CLOTH)
+    // No previous-frame cloth buffer: simulated vertices report camera-only motion.
+    float4 nedoPos = _TinyNedoPositions[input.vertexID];
+    if (nedoPos.w > 0.5) { posWS = nedoPos.xyz; prevWS = posWS; }
+#endif
+    o.positionCS = TransformWorldToHClip(posWS);
+    o.curPosCS = mul(_NonJitteredViewProjMatrix, float4(posWS, 1.0));
+    o.prevPosCS = mul(_PrevViewProjMatrix, float4(prevWS, 1.0));
+    return o;
+}
+
+half4 KitMotionVectorFrag(KitMVVaryings input) : SV_Target
+{
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+#if defined(LOD_FADE_CROSSFADE)
+    LODFadeCrossFade(input.positionCS);
+#endif
+    // unity_MotionVectorsParams.y == 0 means "force no motion" (same contract as URP's CalcNdcMotionVectorFromCsPositions).
+    if (unity_MotionVectorsParams.y == 0.0) return half4(0.0, 0.0, 0.0, 0.0);
+    float2 curNdc = input.curPosCS.xy / input.curPosCS.w;
+    float2 prevNdc = input.prevPosCS.xy / input.prevPosCS.w;
+    float2 velocity = curNdc - prevNdc;
+#if UNITY_UV_STARTS_AT_TOP
+    velocity.y = -velocity.y;
+#endif
+    return half4(velocity * 0.5, 0.0, 0.0);
+}
+
 #endif // OPENFIFA_KIT_DEPTH_PASSES_INCLUDED

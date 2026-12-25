@@ -38,15 +38,17 @@ Material:
     m_Ints: []
     m_Floats:
     - _BumpScale: 0.9
-    - _Cutoff: 0.3
-    - _PrimaryExp: 112
-    - _PrimaryShift: -0.1
-    - _PrimarySpec: 0.24
-    - _RimStrength: 0.36
-    - _RootAO: 0.44
-    - _SecondaryExp: 28
-    - _SecondaryShift: 0.22
-    - _SecondarySpec: 0.28
+    - _Cutoff: 0.28
+    - _PrimaryExp: 92
+    - _PrimaryShift: -0.08
+    - _PrimarySpec: 0.36
+    - _RibbonVertCount: 0
+    - _RibbonVertOffset: -1
+    - _RimStrength: 0.5
+    - _RootAO: 0.4
+    - _SecondaryExp: 24
+    - _SecondaryShift: 0.2
+    - _SecondarySpec: 0.36
     - _StrandVariation: 0.26
     m_Colors:
     - _BaseColor: {r: 0.09, g: 0.06, b: 0.04, a: 1}

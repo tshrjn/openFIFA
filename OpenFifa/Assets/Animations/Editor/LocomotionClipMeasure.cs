@@ -6,11 +6,13 @@ using System.Text;
 using OpenFifa.Core;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Animations;
+using UnityEngine.Playables;
 
 namespace OpenFifa.Editor
 {
     /// <summary>
-    /// Measures the locomotion clips on the player model (UAL2 mannequin, the avatar the clips are retargeted onto):
+    /// Measures the locomotion clips on the player model (Athlete.fbx, or the UAL2 mannequin without it):
     /// ground speed implied by the feet, cycle length, right-foot strike phase and trunk lean. The clips are in place
     /// (root baked into pose), so the root velocity is ~0; the ground speed is read from the stance foot instead: a
     /// planted foot moves backwards relative to the body at exactly the speed the body moves over the ground.
@@ -30,13 +32,15 @@ namespace OpenFifa.Editor
             public float LeanDeg;           // mean trunk pitch forward (hips -> head) from vertical
         }
 
-        /// <summary>Model the clips are sampled on: UAL2, or OPENFIFA_MEASURE_MODEL (e.g. the athlete body FBX).</summary>
+        /// <summary>Model the clips are sampled on: Athlete.fbx (with UAL2 fallback), or OPENFIFA_MEASURE_MODEL.</summary>
         public static string MeasureModelPath
         {
             get
             {
                 string v = Environment.GetEnvironmentVariable("OPENFIFA_MEASURE_MODEL");
-                return string.IsNullOrEmpty(v) ? FootballAnimationBuilder.Ual2Path : v;
+                if (!string.IsNullOrEmpty(v)) return v;
+                string athlete = QuaterniusImportPostprocessor.AthleteRoot + "Athlete.fbx";
+                return AssetDatabase.LoadAssetAtPath<GameObject>(athlete) != null ? athlete : FootballAnimationBuilder.Ual2Path;
             }
         }
 
@@ -52,9 +56,17 @@ namespace OpenFifa.Editor
             sb.AppendLine("clip, length_s, avgSpeed, stanceSpeed_mps, stepLength_m, rightStrikePhase, leanDeg");
             foreach (string name in Clips)
             {
-                AnimationClip clip = Find(FootballAnimationBuilder.Ual1Path, name) ?? Find(FootballAnimationBuilder.Ual2Path, name);
+                AnimationClip clip = AssetDatabase.LoadAssetAtPath<AnimationClip>($"{FootballAnimationBuilder.GeneratedDir}/Polished_{name}.anim")
+                    ?? Find(FootballAnimationBuilder.Ual1Path, name) ?? Find(FootballAnimationBuilder.Ual2Path, name);
                 if (clip == null) { sb.AppendLine($"{name}, missing"); continue; }
                 Result r = Measure(clip);
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}, {1:F3}, {2:F3}, {3:F3}, {4:F3}, {5:F3}, {6:F1}",
+                    r.Clip, r.Length, r.AverageSpeed, r.StanceSpeed, r.StepLength, r.RightStrikePhase, r.LeanDeg));
+            }
+            var backpedal = AssetDatabase.LoadAssetAtPath<AnimationClip>(FootballAnimationBuilder.GeneratedDir + "/Gen_Backpedal_Loop.anim");
+            if (backpedal != null)
+            {
+                Result r = Measure(backpedal);
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}, {1:F3}, {2:F3}, {3:F3}, {4:F3}, {5:F3}, {6:F1}",
                     r.Clip, r.Length, r.AverageSpeed, r.StanceSpeed, r.StepLength, r.RightStrikePhase, r.LeanDeg));
             }
@@ -92,8 +104,10 @@ namespace OpenFifa.Editor
             go.hideFlags = HideFlags.HideAndDontSave;
             try
             {
-                var animator = go.GetComponent<Animator>();
+                var animator = go.GetComponentInChildren<Animator>();
                 if (animator == null || !animator.isHuman) return result;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.applyRootMotion = false;
                 Transform lf = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
                 Transform rf = animator.GetBoneTransform(HumanBodyBones.RightFoot);
                 Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
@@ -104,17 +118,31 @@ namespace OpenFifa.Editor
                 var l = new Vector3[N + 1];
                 var r = new Vector3[N + 1];
                 double lean = 0;
-                for (int i = 0; i <= N; i++)
+                var graph = PlayableGraph.Create("MeasureClip");
+                graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
+                try
                 {
-                    go.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
-                    clip.SampleAnimation(go, clip.length * i / N);
-                    // Clips may carry a constant body offset; measure relative to the hips' horizontal position.
-                    Vector3 h = hips.position; h.y = 0f;
-                    // Lowest of ankle and toe: the contact point (heel-strike to toe-off).
-                    l[i] = Lowest(lf.position, lt.position) - h;
-                    r[i] = Lowest(rf.position, rt.position) - h;
-                    Vector3 up = head.position - hips.position;
-                    lean += Mathf.Atan2(up.z, up.y) * Mathf.Rad2Deg;
+                    var output = AnimationPlayableOutput.Create(graph, "Anim", animator);
+                    var clipPlayable = AnimationClipPlayable.Create(graph, clip);
+                    clipPlayable.SetApplyFootIK(false);
+                    output.SetSourcePlayable(clipPlayable);
+                    for (int i = 0; i <= N; i++)
+                    {
+                        go.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                        clipPlayable.SetTime(clip.length * i / N);
+                        graph.Evaluate(0f);
+                        // Clips may carry a constant body offset; measure relative to the hips' horizontal position.
+                        Vector3 h = hips.position; h.y = 0f;
+                        // Lowest of ankle and toe: the contact point (heel-strike to toe-off).
+                        l[i] = Lowest(lf.position, lt.position) - h;
+                        r[i] = Lowest(rf.position, rt.position) - h;
+                        Vector3 up = head.position - hips.position;
+                        lean += Mathf.Atan2(up.z, up.y) * Mathf.Rad2Deg;
+                    }
+                }
+                finally
+                {
+                    if (graph.IsValid()) graph.Destroy();
                 }
                 result.LeanDeg = (float)(lean / (N + 1));
                 string dump = ArgValue("-measureDump");

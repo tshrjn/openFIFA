@@ -161,16 +161,16 @@ namespace OpenFifa.Core
                         new SimVec3(1.70f, 0.70f, 0.10f), NoOffset, NoOffset,
                         0f, 0.80f, 25f, 0.35f, 0.20f, 0.30f, 0f, false);
                 case AnimActionKind.GoalkeeperThrow:
-                    // Plays Quaternius UAL2 "OverhandThrow" (1.333 s); release frame estimated.
+                    // Plays the generated Gen_GkThrow_R.
                     return new ActionClipProfile(kind, 1.33f, 0.70f, 0.20f, 0.8f, 1.4f,
                         new SimVec3(0.25f, 1.90f, 0.20f), NoOffset, NoOffset,
                         0f, 0.20f, 30f, 0.30f, 0.10f, 0.25f, 0f, false);
                 case AnimActionKind.Fall:
-                    // Plays Quaternius UAL2 "Hit_Knockback" (0.833 s), then GetUp ("LayToIdle").
+                    // Plays the generated Gen_Fall_Trip, then GetUp (Polished_LayToIdle).
                     return new ActionClipProfile(kind, 0.83f, 0f, 0f, 0.8f, 1.3f,
                         NoOffset, NoOffset, NoOffset, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false);
                 case AnimActionKind.Celebrate:
-                    // Plays Quaternius UAL1 "Dance_Loop" (1 s loop) for 2.5 s.
+                    // Plays the generated Gen_Celebrate for 2.5 s.
                     return new ActionClipProfile(kind, 2.50f, 0f, 0f, 1f, 1f,
                         NoOffset, NoOffset, NoOffset, 0f, 0f, 0f, 0f, 0f, 0f, 0f, false);
                 case AnimActionKind.SkillMove:

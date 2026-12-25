@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>Open-source next-gen football — built for hyperrealism inspired by GTA VI.</strong><br/>
-  Full 11v11 broadcast matches &bull; Hyper-realistic ball physics &bull; Real-time 3D NeDO cloth &amp; 2K faces &bull; 2026–27 kits &amp; crests.<br/>
+  Full 11v11 broadcast matches &bull; Hyper-realistic ball physics &bull; 3D NeDO-draped kits &amp; 2K faces &bull; 2026–27 kits &amp; crests.<br/>
   Runs today on <strong>Mac, iPad &amp; Linux</strong> when you build it from source (no prebuilt download yet) — with <strong>Live Multiplayer on iPad, Mac &amp; Web</strong> coming soon.
 </p>
 
@@ -45,10 +45,10 @@
 
 OpenFootball is an **open-source, broadcast-grade 11v11 football game** built from scratch in **Unity 6 LTS (URP)** — with a singular visual and simulation ambition: **push open-source sports gaming toward GTA VI–inspired hyperrealism**.
 
-Every layer of the match is engineered from first principles in pure, deterministic C# (`OpenFifa.Core`, 2,400+ automated tests) paired with custom HLSL shaders and neural GPU cloth/hair simulation:
+Every layer of the match is engineered from first principles in pure, deterministic C# (`OpenFifa.Core`, 2,400+ automated tests) paired with custom HLSL shaders and GPU hair-strand simulation:
 
 - **Hyper-realistic ball physics** — RK2 midpoint integration, wind vectors, smooth C² spin-shifted Reynolds drag crisis, Magnus curve/dip, Cross (2002) tangential turf elasticity, spin-coupled woodwork rebounds, and sloped elastic goal-net capture.
-- **Real-time 3D NeDO cloth &amp; 2K facial realism** — Draped 3D jersey &amp; shorts meshes driven by Tiny-NeDO FP16 GPU compute shaders, Cosserat elastic rod hair dynamics, 2K dermal micro-pore normal/SSS maps, and per-player GPU craniofacial bone morphs.
+- **3D NeDO-draped kits &amp; 2K facial realism** — 3D jersey &amp; shorts meshes draped offline with NeDO cloth simulation, GPU Cosserat elastic rod ponytails, 2K dermal micro-pore normal/SSS maps, and per-player GPU craniofacial bone morphs.
 - **Authentic matchday atmosphere** — Custom `OpenFifa/Turf` PBR grass shader with wet puddle reflections, FIFA pitch markings, on-pitch Main Referee &amp; touchline Assistant Referees, 2026–27 Premier League kits &amp; club crests, 4,255 voiced commentary &amp; stadium PA clips, and 54 layered match SFX/crowd tracks.
 
 ---
@@ -73,7 +73,7 @@ There is no prebuilt download yet. An iPad TestFlight build is the first one pla
 |--------|------------------------|
 | **11v11 Match Simulation &amp; Tactics** | Full 11v11 (plus 4v4 Rush &amp; Local 2P), 7 difficulty tiers (Beginner → Ultimate), 8 formations, live tactical styles, 5-star skill moves, `TriggerRun` / `CallShort` / `PassAndGo`, `KeeperRush`, 7-tier `AcceleRATE` kinematics, 7-man bench substitutions |
 | **Hyper-Realistic Ball Physics** | RK2 midpoint integrator, wind vectors, Reynolds drag crisis, Magnus swerve/knuckleball, timed finishing &amp; charge meter, Cross tangential turf bounce, spin-coupled posts &amp; crossbar, deformable 3D goal nets |
-| **3D Cloth, Hair &amp; 2K Faces** | Offline NeDO draped 3D jerseys/shorts + runtime Tiny-NeDO FP16 GPU cloth, Tiny-NeDO hair rods + Kajiya-Kay/Marschner hair shader, 2K facial pore/SSS maps, GPU craniofacial morphs, crisp `1024×512` back prints |
+| **3D Cloth, Hair &amp; 2K Faces** | Offline NeDO draped 3D jerseys/shorts (experimental runtime Tiny-NeDO GPU cloth, off by default), Cosserat hair rods + Kajiya-Kay/Marschner hair shader, 2K facial pore/SSS maps, GPU craniofacial morphs, crisp `1024×512` back prints |
 | **2026–27 Kits, Crests &amp; Officials** | All 20 Premier League 2026–27 home/away/third/GK kits, club-specific metallic Roundel / Classic Shield / Modern crests, custom roster pack loader, skinned **Main Referee &amp; 2 Assistant Referees** with flags, full FIFA chalk markings |
 | **HDR Stadium, Weather &amp; Broadcast Camera** | Tele Broadcast camera framing, procedural `OpenFifa/Turf` PBR grass with wet rain puddles, Daylight / Golden-Hour Dusk / Night Floodlights + Heavy Rain, multi-angle instant replays |
 | **Commentary, PA &amp; Stadium Audio** | 85 commentary categories (1,103 lines, 4,255 voiced lead/analyst/PA `.ogg` clips via `commentary-audio-v3`), 54 layered match SFX/crowd/ambient WAVs, live ducking |

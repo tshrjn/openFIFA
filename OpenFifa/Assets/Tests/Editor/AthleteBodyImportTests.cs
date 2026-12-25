@@ -69,21 +69,28 @@ namespace OpenFifa.Tests.Editor
         }
 
         [Test]
-        public void Importer_EnablesBlendShapes_AndLods0And1Have16BlendShapes()
+        public void Importer_EnablesBlendShapes_AndLods0And1HaveTheShapesTheCodeDrives()
         {
             var model = Load();
             var importer = (ModelImporter)AssetImporter.GetAtPath(Path);
             Assert.IsNotNull(importer);
             Assert.IsTrue(importer.importBlendShapes, "Athlete must import blend shapes");
 
-            // NeDO 3D cloth Athlete.fbx drives per-player facial identity via GPU _FaceMorph shader morphs
-            // rather than CPU blendshape deltas; verify either CPU blendshapes (>= 16) or NeDO garment mesh.
+            // The garment Athlete.fbx carries the six craniofacial shapes; the plain body (athlete_body.py) carries 16.
+            // Build_* and Expr_* are not in the garment mesh yet, so builds and expressions have no effect on it.
             if (AthleteBody.HasGarmentMesh(model))
             {
                 Assert.IsTrue(importer.isReadable, "NeDO garment Athlete must stay CPU-readable");
                 var m1 = JerseyRenderer.ComputeFaceMorph("saka");
                 var m2 = JerseyRenderer.ComputeFaceMorph("saliba");
-                Assert.AreNotEqual(m1, m2, "GPU craniofacial morphs must vary per player");
+                Assert.AreNotEqual(m1, m2, "craniofacial morphs must vary per player");
+                var garmentLods = model.GetComponentInChildren<LODGroup>().GetLODs();
+                for (int i = 0; i < 2; i++)
+                {
+                    var mesh = ((SkinnedMeshRenderer)garmentLods[i].renderers.Single()).sharedMesh;
+                    foreach (string shape in new[] { "Face_JawWide", "Face_Cheekbones", "Face_BrowStrong", "Face_NoseBroad", "Face_LipFull", "Face_ChinStrong" })
+                        Assert.GreaterOrEqual(mesh.GetBlendShapeIndex(shape), 0, $"{mesh.name} missing {shape}");
+                }
                 return;
             }
 

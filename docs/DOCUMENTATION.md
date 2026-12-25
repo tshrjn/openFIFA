@@ -36,6 +36,53 @@
 
 ## Log
 
+## 2026-12-25 Session — PR #72: GPU hair rods, runtime cloth, two-tier hair LOD fixes
+
+**Status**: Completed (Unity editor, EditMode/PlayMode and Coplay checks not run: no licence in this environment)
+
+**Changes**:
+- `TinyNedoHairRods.compute` / `TinyNedoHairSimulation`: tied-hair strands are inextensible (new `ConstrainRods` kernel). The
+  old step scaled every elastic force by 0.0025, so an 8.5 cm ponytail stretched to metres within a few seconds. Strands
+  now also restart from the current head pose when a player comes back into range or teleports.
+- `TinyNedoJerseyCloth` is **off by default** (`GlobalEnabled = false`). Measured with the real kernels, the solver does not
+  converge on the Athlete garment: the jersey sinks about 0.2 m within a second at rest and trails metres behind a sprint.
+  Matches render the skinned, offline-draped garment, which is also what every software-renderer capture has shown.
+- Runtime cloth fixes for when it is re-enabled: UV-seam copies share one particle (`ScatterMap`), sleeve pins follow the arm on
+  their own side, the pose seed keeps the player's height scale, the eye slot is untouched, and LOD0 follows kit/sweat updates.
+- `AthleteBody.ApplyFaceMorphs` no longer overwrites the calibrated craniofacial weights (two shape names overlap).
+- `OpenFifa/HairOpaque` has its own DepthNormals pass (SSAO) instead of falling back to URP/Lit's.
+
+- Face maps use their mip chain again (explicit gradients) and sparse stubble fades to its mean coverage at range; reading
+  mip 0 made distant heads shimmer. The opaque hair LOD1 is lit by the floodlights and is never culled.
+- Generated and polished clips bind fingers as humanoid muscles (`LeftHand.Index.1 Stretched`); under the `HumanTrait`
+  names they were plain floats, so hands stayed at the default pose.
+- The gait table is in athlete units, so the athlete's 1.05 stride scale is no longer applied a second time. Sprint is
+  9.0 m/s, not 7.31: the polished clip has the library clip's legs, so its stride did not get shorter.
+- Beards, stubble and buzz cuts have a base density under the new sparse shaft tile, which alone covered ~6% of a beard.
+- `Gen_GkDive_R` no longer carries its own 78 degree body roll: the animation driver already rolls the body for
+  dives with more than 0.85 m of reach (fading out 0.7 s after contact), and the two together put the keeper head down.
+  Do not key a root roll or drop into the dive clips.
+- Foot grounding had flattened the authored jumps. Jumps are now explicit (`ClipSpec.Hops`) and added on top of the
+  grounded curve. These four clips and the finger bindings were patched outside Unity; run Build Footballer Animator
+  once in the editor (the root height of `Gen_GkDive_R` is an estimate and may move by up to about 5 cm). Known issue, older than this change: Volley, PowerShot, ThrowIn, Stumble, Shield, GkCatch, the
+  high/low dives, both new-style celebrations and the skill moves still use the opposite Front-Back signs from the ones
+  documented in `FootballAnimationBuilder.Poses`, so for example the kicking thigh is back at contact. Re-pose them in
+  the editor.
+- Sculpted hair uses normals of its own surface; before, almost every vertex fell back to a smooth skull normal.
+- Hair rods hold still while time is frozen, and step after the animation driver, replay and camera, so a ponytail no longer lags the floor-clearance lift.
+- The Measure Locomotion Clips menu measures the clips the controller plays (`Polished_*`, `Gen_Backpedal_Loop`).
+- Braids keep the cropped sculpt. The shipped cloth normal/AO maps are the ones baked with the shipped `Athlete.fbx`.
+
+**Decisions**: turning the cloth off is preferred over tuning it blind; none of it has ever run on a hardware GPU.
+**Known Issues**: re-enabling the cloth needs a solver that converges on this mesh (waistband pins start inside the hip
+capsule, sliver triangles dominate the gradient) and a per-step travel cap that follows the player's root motion.
+The garment `Athlete.fbx` has no `Build_*`/`Expr_*` shapes, so builds and expressions have no visible effect (as before).
+After a dive the driver fades its roll out before the lying `GetUp` clip starts, so the keeper briefly stands up in between
+(as before).
+**Next**: check sprint foot contact, hands, faces at broadcast range, the ponytail and both hair LODs on a Mac, then decide whether to keep or remove the runtime cloth.
+
+---
+
 ## 2026-12-24 Session — Hyperreal Blender hero props (PR #73)
 
 **Status**: In review (needs a Unity compile, EditMode run and screenshots; CI's Unity jobs skip without a license)

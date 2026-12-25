@@ -12,7 +12,8 @@ namespace OpenFifa.Gameplay
     public struct TinyNedoTopology
     {
         public int FullVertexCount;
-        public uint[] ClothToFullMap;     // [N_cloth] -> vertex index in full Athlete_LOD0 mesh
+        public uint[] ClothToFullMap;     // [N_cloth] -> representative vertex index in full Athlete_LOD0 mesh
+        public uint[] ScatterMap;         // [N_garment * 2] (full vertex, cloth particle): every garment vertex, split copies included
         public byte[] GarmentKind;        // [N_cloth]: 1 = jersey, 2 = shorts
         public Vector4[] Positions;       // (x, y, z, mass) in local/world init space
         public float[] Pinned;            // [N_cloth] (1 = pinned to bone, 0 = free cloth)
@@ -27,6 +28,11 @@ namespace OpenFifa.Gameplay
         public float[] ClusterInvSize;    // [C]
         public uint[] CoarseRowPtr;       // [C + 1]
         public uint[] CoarseNeighbors;    // [c_nnz]
+        // Tiny-NeDO v3 Level-2 Super-Cluster V-Cycle (~8 coarse clusters per super-cluster)
+        public uint[] SuperId;            // [C]
+        public float[] SuperInvSize;      // [S]
+        public uint[] SuperRowPtr;        // [S + 1]
+        public uint[] SuperNeighbors;     // [s_nnz]
         public bool IsValid => Positions != null && Positions.Length > 0 && FaceArea != null && FaceArea.Length > 0;
     }
 
@@ -36,6 +42,8 @@ namespace OpenFifa.Gameplay
     /// </summary>
     public static class TinyNedoMeshBuilder
     {
+        private const float WeldScale = 1e5f; // 0.01 mm: split copies share the exact position
+
         public static TinyNedoTopology BuildFromGarmentMesh(
             Mesh mesh,
             Transform localToWorld = null,
@@ -64,6 +72,10 @@ namespace OpenFifa.Gameplay
             var garmentKind = new List<byte>(fullN / 3);
             var pinnedList = new List<float>(fullN / 3);
             var posList = new List<Vector3>(fullN / 3);
+            var scatter = new List<uint>(fullN);
+            // Unity splits a garment vertex wherever its UVs differ (side, shoulder and sleeve seams). The copies must be
+            // one particle, or every panel would simulate as its own sheet and the kit would open along its seams.
+            var welded = new Dictionary<(int, int, int, byte), int>(fullN / 3);
 
             bool filterByGarmentTag = false;
             if (hasColors)
@@ -80,12 +92,25 @@ namespace OpenFifa.Gameplay
             for (int i = 0; i < fullN; i++)
             {
                 if (filterByGarmentTag && colors[i].g <= 0.25f) continue;
-                int ci = clothToFull.Count;
-                fullToCloth[i] = ci;
-                clothToFull.Add((uint)i);
                 byte kind = (hasColors && colors[i].g > 0.75f) ? (byte)1 : (byte)2;
-                garmentKind.Add(kind);
                 bool pin = hasColors && colors[i].r > 0.5f;
+                var key = (Mathf.RoundToInt(verts[i].x * WeldScale), Mathf.RoundToInt(verts[i].y * WeldScale),
+                    Mathf.RoundToInt(verts[i].z * WeldScale), kind);
+                if (welded.TryGetValue(key, out int ci))
+                {
+                    fullToCloth[i] = ci;
+                    if (pin) pinnedList[ci] = 1f;
+                    scatter.Add((uint)i);
+                    scatter.Add((uint)ci);
+                    continue;
+                }
+                ci = clothToFull.Count;
+                welded.Add(key, ci);
+                fullToCloth[i] = ci;
+                scatter.Add((uint)i);
+                scatter.Add((uint)ci);
+                clothToFull.Add((uint)i);
+                garmentKind.Add(kind);
                 pinnedList.Add(pin ? 1f : 0f);
                 posList.Add(localToWorld != null ? localToWorld.TransformPoint(verts[i]) : verts[i]);
             }
@@ -100,7 +125,7 @@ namespace OpenFifa.Gameplay
                 int a = fullToCloth[tris[t]];
                 int b = fullToCloth[tris[t + 1]];
                 int c = fullToCloth[tris[t + 2]];
-                if (a >= 0 && b >= 0 && c >= 0)
+                if (a >= 0 && b >= 0 && c >= 0 && a != b && b != c && c != a)
                 {
                     faceIndices.Add(a);
                     faceIndices.Add(b);
@@ -272,7 +297,74 @@ namespace OpenFifa.Gameplay
             }
             coarseRow[C] = (uint)coarseNbr.Count;
 
+            // 6. Build Level-2 Super-Clusters (~8 coarse clusters each) for Tiny-NeDO v3 V-Cycle!
+            const int targetSuperSize = 8;
+            var superId = new uint[C];
+            var cAssigned = new bool[C];
+            var superSizes = new List<int>();
+            var cQueue = new Queue<int>(targetSuperSize * 2);
+            for (int seed = 0; seed < C; seed++)
+            {
+                if (cAssigned[seed]) continue;
+                uint sid = (uint)superSizes.Count;
+                int count = 0;
+                cQueue.Clear();
+                cQueue.Enqueue(seed);
+                cAssigned[seed] = true;
+                while (cQueue.Count > 0 && count < targetSuperSize)
+                {
+                    int u = cQueue.Dequeue();
+                    superId[u] = sid;
+                    count++;
+                    foreach (int nb in coarseAdj[u])
+                    {
+                        if (!cAssigned[nb] && count + cQueue.Count < targetSuperSize)
+                        {
+                            cAssigned[nb] = true;
+                            cQueue.Enqueue(nb);
+                        }
+                    }
+                }
+                while (cQueue.Count > 0)
+                {
+                    int u = cQueue.Dequeue();
+                    superId[u] = sid;
+                    count++;
+                }
+                superSizes.Add(count);
+            }
+            int S = superSizes.Count;
+            var superInvSize = new float[S];
+            var superAdj = new HashSet<int>[S];
+            for (int s = 0; s < S; s++)
+            {
+                superInvSize[s] = 1f / Mathf.Max(superSizes[s], 1);
+                superAdj[s] = new HashSet<int> { s };
+            }
+            for (int c = 0; c < C; c++)
+            {
+                int si = (int)superId[c];
+                foreach (int nb in coarseAdj[c])
+                {
+                    int sj = (int)superId[nb];
+                    if (si != sj)
+                    {
+                        superAdj[si].Add(sj);
+                        superAdj[sj].Add(si);
+                    }
+                }
+            }
+            var superRow = new uint[S + 1];
+            var superNbr = new List<uint>(S * 7);
+            for (int s = 0; s < S; s++)
+            {
+                superRow[s] = (uint)superNbr.Count;
+                foreach (int nb in superAdj[s]) superNbr.Add((uint)nb);
+            }
+            superRow[S] = (uint)superNbr.Count;
+
             result.ClothToFullMap = clothToFull.ToArray();
+            result.ScatterMap = scatter.ToArray();
             result.GarmentKind = garmentKind.ToArray();
             result.Positions = positions;
             result.Pinned = pinnedList.ToArray();
@@ -287,6 +379,10 @@ namespace OpenFifa.Gameplay
             result.ClusterInvSize = clusterInvSize;
             result.CoarseRowPtr = coarseRow;
             result.CoarseNeighbors = coarseNbr.ToArray();
+            result.SuperId = superId;
+            result.SuperInvSize = superInvSize;
+            result.SuperRowPtr = superRow;
+            result.SuperNeighbors = superNbr.ToArray();
             return result;
         }
     }

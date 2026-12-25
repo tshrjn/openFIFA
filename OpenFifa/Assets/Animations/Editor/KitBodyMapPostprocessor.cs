@@ -16,7 +16,7 @@ namespace OpenFifa.Editor
     /// </summary>
     public sealed class KitBodyMapPostprocessor : AssetPostprocessor
     {
-        public const int Version = 23;
+        public const int Version = 27;
 
         /// <summary>Mesh UV channel holding (armT, legT, armWeight, legWeight).</summary>
         public const int LimbChannel = 2;
@@ -45,6 +45,23 @@ namespace OpenFifa.Editor
 
         private bool IsOurs => QuaterniusImportPostprocessor.IsCharacterModel(assetPath);
 
+        private static void ConfigureIosAstc(TextureImporter ti, int maxSize, TextureImporterFormat fmt)
+        {
+            var ios = ti.GetPlatformTextureSettings("iPhone");
+            ios.overridden = true;
+            ios.maxTextureSize = maxSize;
+            ios.format = fmt;
+            ti.SetPlatformTextureSettings(ios);
+        }
+
+        private void OnPreprocessModel()
+        {
+            if (!assetPath.StartsWith(QuaterniusImportPostprocessor.AthleteRoot, StringComparison.Ordinal)) return;
+            var mi = (ModelImporter)assetImporter;
+            mi.importBlendShapes = true;
+            mi.importBlendShapeNormals = ModelImporterNormals.Calculate;
+        }
+
         private void OnPreprocessTexture()
         {
             if (assetPath.EndsWith("AthleteCloth_Normal.png", StringComparison.OrdinalIgnoreCase))
@@ -54,6 +71,7 @@ namespace OpenFifa.Editor
                 ti.mipmapEnabled = true;
                 ti.anisoLevel = 4;
                 ti.maxTextureSize = 1024;
+                ConfigureIosAstc(ti, 1024, TextureImporterFormat.ASTC_6x6);
             }
             else if (assetPath.EndsWith("AthleteCloth_AO.png", StringComparison.OrdinalIgnoreCase))
             {
@@ -62,6 +80,18 @@ namespace OpenFifa.Editor
                 ti.sRGBTexture = false;
                 ti.mipmapEnabled = true;
                 ti.maxTextureSize = 512;
+                ConfigureIosAstc(ti, 512, TextureImporterFormat.ASTC_6x6);
+            }
+            else if (assetPath.EndsWith("AthleteCloth_KnitTile.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;
+                ti.wrapMode = TextureWrapMode.Repeat;
+                ti.mipmapEnabled = true;
+                ti.anisoLevel = 4;
+                ti.maxTextureSize = 512;
+                ConfigureIosAstc(ti, 512, TextureImporterFormat.ASTC_6x6);
             }
             else if (assetPath.EndsWith("AthleteFace_DetailNormal.png", StringComparison.OrdinalIgnoreCase))
             {
@@ -71,6 +101,7 @@ namespace OpenFifa.Editor
                 ti.anisoLevel = 4;
                 ti.maxTextureSize = 4096;
                 ti.textureCompression = TextureImporterCompression.CompressedHQ;
+                ConfigureIosAstc(ti, 2048, TextureImporterFormat.ASTC_4x4);
             }
             else if (assetPath.EndsWith("AthleteFace_DetailMask.png", StringComparison.OrdinalIgnoreCase))
             {
@@ -80,6 +111,19 @@ namespace OpenFifa.Editor
                 ti.mipmapEnabled = true;
                 ti.maxTextureSize = 4096;
                 ti.textureCompression = TextureImporterCompression.CompressedHQ;
+                ConfigureIosAstc(ti, 1024, TextureImporterFormat.ASTC_6x6);
+            }
+            else if (assetPath.EndsWith("AthleteFace_MicroTile.png", StringComparison.OrdinalIgnoreCase))
+            {
+                var ti = (TextureImporter)assetImporter;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;
+                ti.wrapMode = TextureWrapMode.Repeat;
+                ti.mipmapEnabled = true;
+                ti.anisoLevel = 4;
+                ti.maxTextureSize = 512;
+                ti.textureCompression = TextureImporterCompression.CompressedHQ;
+                ConfigureIosAstc(ti, 512, TextureImporterFormat.ASTC_6x6);
             }
             else if (assetPath.EndsWith("AthleteFace_IrisAndBrow.png", StringComparison.OrdinalIgnoreCase))
             {
@@ -89,6 +133,7 @@ namespace OpenFifa.Editor
                 ti.mipmapEnabled = true;
                 ti.maxTextureSize = 1024;
                 ti.textureCompression = TextureImporterCompression.CompressedHQ;
+                ConfigureIosAstc(ti, 1024, TextureImporterFormat.ASTC_4x4);
             }
             else if (assetPath.EndsWith("HairCard_Normal.png", StringComparison.OrdinalIgnoreCase))
             {
@@ -97,6 +142,7 @@ namespace OpenFifa.Editor
                 ti.mipmapEnabled = true;
                 ti.anisoLevel = 4;
                 ti.maxTextureSize = 1024;
+                ConfigureIosAstc(ti, 1024, TextureImporterFormat.ASTC_6x6);
             }
             else if (assetPath.EndsWith("HairCard_IDMask.png", StringComparison.OrdinalIgnoreCase))
             {
@@ -105,6 +151,7 @@ namespace OpenFifa.Editor
                 ti.sRGBTexture = false;
                 ti.mipmapEnabled = true;
                 ti.maxTextureSize = 1024;
+                ConfigureIosAstc(ti, 1024, TextureImporterFormat.ASTC_6x6);
             }
             else if (assetPath.EndsWith("HairCard_AlbedoAlpha.png", StringComparison.OrdinalIgnoreCase))
             {
@@ -114,8 +161,9 @@ namespace OpenFifa.Editor
                 ti.alphaIsTransparency = true;
                 ti.mipmapEnabled = true;
                 ti.mipMapsPreserveCoverage = true;
-                ti.alphaTestReferenceValue = 0.32f;
+                ti.alphaTestReferenceValue = 0.26f;
                 ti.maxTextureSize = 1024;
+                ConfigureIosAstc(ti, 1024, TextureImporterFormat.ASTC_6x6);
             }
         }
 

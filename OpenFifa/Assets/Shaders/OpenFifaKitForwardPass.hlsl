@@ -74,6 +74,9 @@ KitVaryings KitForwardVertex(KitAttributes input)
         if (dot(nedoNrm.xyz, nedoNrm.xyz) > 1e-6)
         {
             normalInput.normalWS = normalize(nedoNrm.xyz);
+            // Re-orthogonalize tangentWS against live Tiny-NeDO fold normal so knit/crease normals track folds!
+            float3 reT = normalInput.tangentWS.xyz - normalInput.normalWS * dot(normalInput.normalWS, normalInput.tangentWS.xyz);
+            if (dot(reT, reT) > 1e-5) normalInput.tangentWS = normalize(reT);
         }
     }
 #endif
@@ -221,74 +224,84 @@ void KitForwardFragment(
 
     half4 color = UniversalFragmentPBR(inputData, surfaceData);
 
-    // --- Skin: Pre-integrated-style RGB channel-separated warm Subsurface Scattering (ZERO double-specular plastic glare!) ---
+    // Fetch MainLight ONCE and share across Skin SSS, Wet Corneal Eyes, and Fabric Sheen (saves 2x-3x shadow PCF taps on iPad!).
+    half sheenAmount = _SheenStrength * surf.sheenMask;
+    bool needCustomLight = (surf.skinMask > 0.001 && _SkinWrap > 0.001) || (surf.eyeWetMask > 0.001) || (sheenAmount > 0.001);
+    Light mainLight = (Light)0;
+    if (needCustomLight)
+    {
+        mainLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
+    }
+
+    // --- Skin: RGB Channel-Separated Warm SSS + Dual-Lobe Dermal Sebum Pore Glints + Stadium Rim Kick ---
     if (surf.skinMask > 0.001 && _SkinWrap > 0.001)
     {
-        Light skinLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
-        half ndl = dot(inputData.normalWS, skinLight.direction);
-        half sssScale = lerp(0.70, 1.45, surf.sssWeight);
-        // Channel-separated RGB wrap diffuse: Red scatters deepest through dermal blood, Blue stays sharpest!
-        half3 rgbWrap = saturate(half3(0.58, 0.28, 0.13) * (_SkinWrap * 1.8 * sssScale));
+        half ndl = dot(inputData.normalWS, mainLight.direction);
+        half sssScale = lerp(0.75, 1.48, surf.sssWeight);
+        half3 rgbWrap = saturate(half3(0.60, 0.30, 0.14) * (_SkinWrap * 1.85 * sssScale));
         half3 wrapDiff = saturate((ndl + rgbWrap) / (1.0 + rgbWrap));
         half3 extraSSS = max(wrapDiff - saturate(ndl), 0.0);
-        // Warm crimson-amber hemoglobin bleed across the light terminator (prevents chalky grey shadows on light skin!)
-        half terminatorBand = exp(-abs(ndl + 0.08) * 5.2) * surf.sssWeight * 0.22;
-        half3 lightCol = skinLight.color * skinLight.distanceAttenuation * lerp(0.55, 1.0, skinLight.shadowAttenuation);
-        color.rgb += surf.albedo * lightCol * (extraSSS * half3(1.0, 0.56, 0.36) + terminatorBand * half3(1.0, 0.32, 0.16)) * surf.skinMask;
+        half terminatorBand = exp(-abs(ndl + 0.08) * 5.0) * surf.sssWeight * 0.24;
+        half3 lightCol = mainLight.color * mainLight.distanceAttenuation * lerp(0.58, 1.0, mainLight.shadowAttenuation);
+        color.rgb += surf.albedo * lightCol * (extraSSS * half3(1.0, 0.58, 0.38) + terminatorBand * half3(1.0, 0.34, 0.17)) * surf.skinMask;
 
-        // Delicate, energy-conserving secondary micro-sebum lobe + soft rim (UniversalFragmentPBR already handles primary GGX!)
+        // Dual-lobe dermal sebum pore micro-glints (broad dermal base + crisp oily T-zone pore specular!)
         half3 V = inputData.viewDirectionWS;
-        half3 H = SafeNormalize(skinLight.direction + V);
+        half3 H = SafeNormalize(mainLight.direction + V);
         half ndh = saturate(dot(inputData.normalWS, H));
-        half oilMask = saturate((surf.smoothness - 0.28) * 3.0 + surf.lipWetMask * 0.65);
-        half specMicro = pow(ndh, 72.0) * (0.025 + 0.055 * oilMask) * saturate(ndl * 4.0);
-        half fres = pow(1.0 - saturate(dot(inputData.normalWS, V)), 3.6);
-        half backTrans = pow(saturate(dot(V, -skinLight.direction)), 3.2) * surf.sssWeight * 0.30;
-        half3 specLight = skinLight.color * skinLight.distanceAttenuation * skinLight.shadowAttenuation;
-        half3 skinAdd = specLight * specMicro
-                      + lightCol * surf.albedo * half3(1.0, 0.34, 0.18) * backTrans
-                      + inputData.bakedGI * surf.occlusion * (0.07 * fres);
+        half oilMask = saturate((surf.smoothness - 0.28) * 3.2 + surf.lipWetMask * 0.85);
+        half specPore = pow(ndh, 110.0) * (0.04 + 0.14 * oilMask) * saturate(ndl * 3.5 + 0.15);
+        half specLip = pow(ndh, 48.0) * 0.12 * surf.lipWetMask * saturate(ndl * 3.0 + 0.2);
+        half fres = pow(1.0 - saturate(dot(inputData.normalWS, V)), 3.2);
+        half backTrans = pow(saturate(dot(V, -mainLight.direction)), 3.0) * surf.sssWeight * 0.34;
+        // Cool stadium floodlight back-rim kick (gives dark-skinned backlit faces crisp EA FC rim separation!)
+        half3 rimDir = SafeNormalize(half3(-mainLight.direction.x, 0.55, -mainLight.direction.z));
+        half rimNdl = saturate(dot(inputData.normalWS, rimDir) * 0.6 + 0.4);
+        half3 stadiumRim = half3(0.32, 0.38, 0.48) * fres * rimNdl * (0.28 + 0.22 * oilMask);
+        half3 specLight = mainLight.color * mainLight.distanceAttenuation * mainLight.shadowAttenuation;
+        half3 skinAdd = specLight * (specPore + specLip)
+                      + lightCol * surf.albedo * half3(1.0, 0.36, 0.20) * backTrans
+                      + inputData.bakedGI * surf.occlusion * (0.09 * fres)
+                      + stadiumRim;
         color.rgb += skinAdd * surf.skinMask;
     }
 
-    // --- Photoreal Wet Corneal Clearcoat & Dual Stadium Catchlights on Eyes ---
+    // --- Photoreal Smooth Spherical Corneal Dome Clearcoat & Dual Stadium Catchlights on Eyes ---
     if (surf.eyeWetMask > 0.001)
     {
-        Light eyeLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
         half3 V = inputData.viewDirectionWS;
-        half3 N = geomNormalWS; // smooth wet corneal dome (zero skin pore bump!)
-        half3 H1 = SafeNormalize(eyeLight.direction + V);
-        half3 L2 = SafeNormalize(half3(-eyeLight.direction.x * 0.65 + 0.35, 0.80, eyeLight.direction.z * 0.5 + 0.48));
+        // Analytical smooth spherical cornea dome normal -> crisp ROUND lifelike eye catchlights!
+        half3 N = SafeNormalize(TransformTangentToWorld(surf.eyeDomeTS, tangentToWorld));
+        half3 H1 = SafeNormalize(mainLight.direction + V);
+        half3 L2 = SafeNormalize(half3(-mainLight.direction.x * 0.60 + 0.40, 0.78, mainLight.direction.z * 0.45 + 0.52));
         half3 H2 = SafeNormalize(L2 + V);
-        half catch1 = pow(saturate(dot(N, H1)), 360.0) * 2.4;
-        half catch2 = pow(saturate(dot(N, H2)), 220.0) * 0.90;
-        half wetEnv = pow(1.0 - saturate(dot(N, V)), 3.5) * 0.20;
-        color.rgb += (eyeLight.color * catch1 + half3(0.88, 0.94, 1.0) * catch2 + inputData.bakedGI * wetEnv) * surf.eyeWetMask;
+        half catch1 = pow(saturate(dot(N, H1)), 420.0) * 2.8;
+        half catch2 = pow(saturate(dot(N, H2)), 240.0) * 1.10;
+        half wetEnv = pow(1.0 - saturate(dot(N, V)), 3.2) * 0.26;
+        color.rgb += (mainLight.color * catch1 + half3(0.90, 0.95, 1.0) * catch2 + inputData.bakedGI * wetEnv) * surf.eyeWetMask;
     }
 
-    // --- Sheen: soft grazing highlight of polyester knit -----------------------------------
-    half sheenAmount = _SheenStrength * surf.sheenMask;
+    // --- Sheen: soft grazing highlight of polyester knit + subtle stadium rim separation ---
     if (sheenAmount > 0.001)
     {
         half3 sheenColor = _SheenColor.rgb * lerp(half3(1, 1, 1), surf.albedo, 0.5) * sheenAmount;
         half3 V = inputData.viewDirectionWS;
         half3 N = inputData.normalWS;
 
-        Light mainLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
         half3 mainColor = mainLight.color * (mainLight.distanceAttenuation * mainLight.shadowAttenuation);
         half3 sheen = KitSheenLobe(sheenColor, _SheenRoughness, N, V, mainLight.direction, mainColor);
 
-        // Ambient sheen: rim brightening from the sky / probes.
-        half fresnel = pow(1.0 - saturate(dot(N, V)), 4.0);
-        sheen += sheenColor * fresnel * inputData.bakedGI * surf.occlusion;
+        // Ambient sheen + cool stadium rim brightening so navy/dark kits keep clear silhouette depth
+        half fresnel = pow(1.0 - saturate(dot(N, V)), 3.8);
+        sheen += sheenColor * fresnel * (inputData.bakedGI + half3(0.14, 0.17, 0.22)) * surf.occlusion;
 
         color.rgb += sheen;
     }
 
     color.rgb = MixFog(color.rgb, inputData.fogCoord);
-    // Final NaN/Inf sanitizer + HDR headroom clamp so URP Bloom can NEVER explode a grazing pixel into a white sun-orb.
-    if (any(isnan(color.rgb) || isinf(color.rgb))) color.rgb = surf.albedo * 0.25;
-    color.rgb = clamp(color.rgb, 0.0, 5.5);
+    // Fast-math-safe finite guard + HDR headroom clamp (zero isnan() compiler warnings, zero URP Bloom explosions!).
+    bool finite = all(color.rgb >= 0.0 && color.rgb <= 1e5);
+    color.rgb = finite ? min(color.rgb, 5.5) : (surf.albedo * 0.25);
     color.a = 1.0;
     outColor = color;
 

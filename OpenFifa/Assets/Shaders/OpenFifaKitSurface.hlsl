@@ -59,7 +59,8 @@ struct KitSpace
     half   isGarmentJersey;
     half   isGarmentShorts;
     half   garmentAO;    // baked vertex crease/structural AO
-    half   garmentExt;   // 1 = exterior cloth face, 0 = hem/cuff interior lip
+    half   garmentExt;   // 1 = exterior cloth face (incl. collar), 0 = hem/cuff interior lip
+    half   isCollarBand; // 1 = physical 3D rolled ribbed crew collar band (vertexColor.a ~ 0.58)
     float2 clothUV;      // standardized Kit UV0 atlas on 3D garment meshes
 };
 
@@ -131,14 +132,16 @@ half4 KitOneHotRegion(float region)
 
 // Skinned body map (mode 2). body0 = (armT, legT, armWeight, legWeight), body1 = rest-pose kit-space
 // position (metres; origin on the torso axis at the neck base, +X right, +Y up, +Z front), w = 1 when baked.
-// When _HasGarmentMesh > 0.5, vertexColor carries (R=pin, G=garmentID 0/0.5/1, B=AO, A=exterior).
+// When _HasGarmentMesh > 0.5, vertexColor carries (R=pin, G=garmentID 0 body / 0.38 shorts / 1 jersey, B=AO,
+// A=0 interior / 0.58 collar / 1 exterior). Shorts are painted 0.65 sRGB and read as 0.38 linear.
 void KitComputeSkinnedSpace(inout KitSpace k, float2 meshUV, float4 body0, float4 body1, half4 vertexColor)
 {
     k.isSkinned = 1.0;
     k.bodySpace = 1.0;
     k.clothUV = meshUV;
     k.garmentAO = _HasGarmentMesh > 0.5 ? vertexColor.b : 1.0;
-    k.garmentExt = _HasGarmentMesh > 0.5 ? vertexColor.a : 1.0;
+    // vertexColor.a encodes: 0.0 = interior lip, 0.58 = 3D ribbed collar exterior, 1.0 = main cloth exterior.
+    k.garmentExt = _HasGarmentMesh > 0.5 ? smoothstep(0.14, 0.24, vertexColor.a) : 1.0;
     float3 kp = body1.xyz;
     k.kitPos = kp;
     float2 rad = max(_BodyTorsoLines.zw, 0.02);
@@ -179,6 +182,9 @@ void KitComputeSkinnedSpace(inout KitSpace k, float2 meshUV, float4 body0, float
     half torsoShorts = (1.0 - KitSoftStep(hem, kp.y, soft)) * (1.0 - neckSkin);
     half torsoShirt = (1.0 - neckSkin) * (1.0 - torsoShorts);
     k.neckY = collarY;
+    // Razor-smooth analytical 6.5mm anti-aliased crew-neck collar rim (ZERO diagonal triangle zig-zag!)
+    float collarRimBand = KitBand(kp.y - (collarY - 0.005), 0.0065) * smoothstep(0.118, 0.085, abs(kp.x));
+    k.isCollarBand = _HasGarmentMesh > 0.5 ? saturate(collarRimBand * k.garmentExt) : 0.0;
 
     if (_HasGarmentMesh > 0.5)
     {
@@ -496,23 +502,30 @@ void KitPaintHead(
     out half sssWeight,
     out half faceSmooth,
     out half faceAO,
-    out half3 faceNormal)
+    out half3 faceNormal,
+    out half3 eyeDomeTS)
 {
     hairCover = 0.0;
     eyeWetMask = 0.0;
     lipWetMask = 0.0;
     sssWeight = 0.5;
-    faceSmooth = 0.38;
+    faceSmooth = 0.30;
     faceAO = 1.0;
     faceNormal = half3(0.0, 0.0, 1.0);
+    eyeDomeTS = half3(0.0, 0.0, 1.0);
 
     float3 kp = k.kitPos;
-    // Head features below are laid out around the mannequin head centre (kit z -0.012). Bodies whose head sits
-    // elsewhere along z (the Blender athlete: +0.024) set _HeadParams.y, and the head is re-based onto that centre.
     kp.z -= _HeadParams.y - (-0.012);
     float2 p = kp.xy;
     float nz = (kp.z - (-0.012)) / max(_HeadParams.w, 0.01);
     half onHead = k.torsoW * KitSoftStep(0.085, kp.y, 0.004) * skin;
+    // Derivatives must be taken before the branch; the face maps then sample with explicit gradients, so they keep
+    // their mip chain. Reading mip 0 here makes a 10 px broadcast head skip ~100 texels per pixel and shimmer.
+    float2 faceDx = ddx(k.clothUV), faceDy = ddy(k.clothUV);
+    float2 headDx = ddx(k.kitPos.xy), headDy = ddy(k.kitPos.xy);
+    // Early-out for iPad TBDR performance: 85% of screen pixels (jerseys, shorts, limbs, boots) skip ALL face math!
+    UNITY_BRANCH if (onHead <= 0.001) return;
+
     half front = smoothstep(0.32, 0.65, nz);
     float ax = abs(kp.x);
     half3 skinCol = _SkinColor.rgb;
@@ -520,122 +533,134 @@ void KitPaintHead(
     int hairStyle = (int)round(_HeadStyle.x);
     int facial = (int)round(_HeadStyle.y);
 
-    // Sample 2K/4K canonical Face UV0 micro-detail maps unconditionally using shared linear sampler
     float2 faceUV = k.clothUV;
     half4 detailMask = (_HasFaceDetailMask > 0.5)
-        ? SAMPLE_TEXTURE2D(_FaceDetailMask, sampler_LinearClamp, faceUV)
-        : half4(1.0, 0.28, 0.5, 0.5);
+        ? SAMPLE_TEXTURE2D_GRAD(_FaceDetailMask, sampler_LinearClamp, faceUV, faceDx, faceDy)
+        : half4(1.0, 0.30, 0.5, 0.5);
     half3 sampledFaceN = (_HasFaceDetailNormal > 0.5)
-        ? UnpackNormalScale(SAMPLE_TEXTURE2D(_FaceDetailNormal, sampler_LinearClamp, faceUV), _FaceDetailNormalScale * _FaceDetailStrength)
+        ? UnpackNormalScale(SAMPLE_TEXTURE2D_GRAD(_FaceDetailNormal, sampler_LinearClamp, faceUV, faceDx, faceDy), _FaceDetailNormalScale * _FaceDetailStrength)
         : half3(0.0, 0.0, 1.0);
+
+    // Seamless 512px micro-pore & directional stubble tile (gives crisp 0.30mm dermal pores + real stubble shafts at portrait range!)
+    half4 microPore = (_HasFaceMicroTile > 0.5)
+        ? SAMPLE_TEXTURE2D_GRAD(_FaceMicroTile, sampler_LinearRepeat, faceUV * 16.0, faceDx * 16.0, faceDy * 16.0)
+        : half4(0.5, 0.5, 0.5, 1.0);
+    half4 microStub = (_HasFaceMicroTile > 0.5)
+        ? SAMPLE_TEXTURE2D_GRAD(_FaceMicroTile, sampler_LinearRepeat, faceUV * 13.5, faceDx * 13.5, faceDy * 13.5)
+        : half4(0.5, 0.5, 0.5, 1.0);
+    // The shaft channel is thresholded below, so its mip average is darker than the average of the close-up result.
+    // Past ~1 texel per pixel fade to the value that gives the same mean coverage as the close-up shafts.
+    float stubTexelsPerPixel = sqrt(max(dot(faceDx, faceDx), dot(faceDy, faceDy))) * (13.5 * 512.0);
+    microStub.b = lerp(0.015, microStub.b, saturate(1.5 - 0.5 * stubTexelsPerPixel));
+
     // Optional custom 2K/4K scanned face albedo override
-    if (_HasFaceAlbedoOverride > 0.5 && onHead > 0.5)
+    if (_HasFaceAlbedoOverride > 0.5)
     {
-        half3 customCol = SAMPLE_TEXTURE2D(_FaceAlbedoOverride, sampler_LinearClamp, faceUV).rgb;
+        half3 customCol = SAMPLE_TEXTURE2D_GRAD(_FaceAlbedoOverride, sampler_LinearClamp, faceUV, faceDx, faceDy).rgb;
         albedo = lerp(albedo, customCol, onHead);
     }
 
-    // Subtle organic micro-melanin & dermal variation from 2K FaceDetailMask.a (breaks plastic uniform skin!)
+    // Ultra-subtle physiological skin variation ONLY (ZERO blotchy brown cheek/neck bruises!)
     half lightness = saturate(dot(skinCol, half3(0.3, 0.5, 0.2)) * 1.6);
-    half mottle = (detailMask.a - 0.5) * 0.12 * _FaceDetailStrength;
-    half poreMicro = (1.0 - detailMask.r) * 0.14 * _FaceDetailStrength;
+    half mottle = (detailMask.a - 0.5) * 0.030 * _FaceDetailStrength;
+    half poreMicro = (1.0 - microPore.a) * 0.045 * _FaceDetailStrength * front;
     albedo *= lerp(1.0, saturate(1.0 + mottle - poreMicro), onHead);
 
-    // Subtle anatomical skin-tone regional coloration (warm hemoglobin cheeks/ears/nose, slightly cooler temple/jaw)
+    // Physiological regional hemoglobin/melanin warmth (ruddy cheeks/nose/ears, warm forehead, slightly cooler jaw)
     half earWarm = onHead * smoothstep(0.45, 0.12, abs(nz)) * (1.0 - smoothstep(0.0, 1.0, abs(kp.y - 0.212) / 0.036));
     half foreheadGold = onHead * front * (1.0 - smoothstep(0.0, 1.0, length((float2(ax, kp.y) - float2(0.0, 0.264)) / float2(0.052, 0.026))));
     half jawCool = onHead * smoothstep(0.185, 0.125, kp.y) * smoothstep(0.0, 0.45, nz);
-    albedo = lerp(albedo, albedo * half3(1.09, 0.90, 0.85), earWarm * 0.30 * lerp(0.45, 1.0, lightness));
-    albedo = lerp(albedo, albedo * half3(1.03, 1.01, 0.96), foreheadGold * 0.15);
-    albedo = lerp(albedo, albedo * half3(0.95, 0.97, 1.00), jawCool * 0.14);
+    albedo = lerp(albedo, albedo * half3(1.09, 0.91, 0.86), earWarm * 0.28 * lerp(0.45, 1.0, lightness));
+    albedo = lerp(albedo, albedo * half3(1.03, 1.01, 0.97), foreheadGold * 0.14);
+    albedo = lerp(albedo, albedo * half3(0.96, 0.98, 1.01), jawCool * 0.12);
 
-    float strands = KitValueNoise(kp * float3(820.0, 95.0, 820.0));
-    float fineFollicles = KitValueNoise(kp * float3(2600.0, 2600.0, 2600.0));
-    float buzzFollicles = KitValueNoise(kp * float3(1900.0, 1900.0, 1900.0));
+    float strands = KitValueNoise(kp * float3(720.0, 90.0, 720.0));
+    // Crisp mip-safe scalp/buzz follicle stipple from tiled micro-stubble texture (never collapses to flat mud!)
+    // The tile's shaft channel is zero for ~90% of texels, so shafts sit on a base density; without it a full beard
+    // covers only ~6% of the skin and reads as clean-shaven.
+    half scalpFollicles = saturate(0.45 + microStub.b * 1.35 + (strands - 0.5) * 0.22);
 
-    // --- Scalp base & barbershop skin-fade (supports 3D hair cards cleanly without blocky ear seams!) ---
-    float hairline = lerp(0.148, 0.285, smoothstep(-0.55, 0.72, nz)) + _HeadStyle.z;
+    // --- Scalp base & barbershop skin-fade with WIDE clean ear clearance (ZERO dark hair bleed onto ears!) ---
+    float hairline = lerp(0.150, 0.286, smoothstep(-0.55, 0.72, nz)) + _HeadStyle.z;
     float templeDip = smoothstep(0.052, 0.082, ax) * smoothstep(0.75, 0.18, nz);
-    hairline = min(hairline, lerp(0.285, 0.246, templeDip));
-    // Smooth elliptical ear contour (zero blocky ear cutout!)
-    float earDist = length(float2((kp.z - (-0.022)) / 0.030, (kp.y - 0.214) / 0.034));
-    half earClear = smoothstep(0.068, 0.076, ax) * (1.0 - smoothstep(0.72, 1.18, earDist));
+    hairline = min(hairline, lerp(0.286, 0.250, templeDip));
+    // Generous anatomical ear arch cutout covering entire helix/concha/tragus + 5mm barbershop margin!
+    float earDist = length(float2((kp.z - (-0.020)) / 0.038, (kp.y - 0.214) / 0.044));
+    half earClear = smoothstep(0.056, 0.068, ax) * (1.0 - smoothstep(0.76, 1.18, earDist));
 
-    float strandEdge = KitValueNoise(kp * float3(1050.0, 130.0, 1050.0));
-    float hairEdge = hairline + (strandEdge - 0.5) * 0.008;
-    half hairDots = smoothstep(0.30, 0.72, fineFollicles * 0.65 + buzzFollicles * 0.35);
-    float follicleFP = max(fwidth(kp.x), fwidth(kp.y)) * 2400.0;
-    hairDots = lerp(0.58, hairDots, saturate(1.0 - follicleFP * 1.4));
-    // Graduated barbershop taper fade + feathered baby-hair forehead edge
-    half fadeGrad = smoothstep(0.001, 0.024, kp.y - hairEdge);
-    half hairFill = smoothstep(0.003, 0.015, kp.y - hairEdge);
+    float strandEdge = KitValueNoise(kp * float3(950.0, 120.0, 950.0));
+    float hairEdge = hairline + (strandEdge - 0.5) * 0.007;
+    half hairDots = smoothstep(0.22, 0.72, scalpFollicles);
+    half fadeGrad = smoothstep(0.001, 0.026, kp.y - hairEdge);
+    half hairFill = smoothstep(0.004, 0.018, kp.y - hairEdge);
     half hair = smoothstep(hairEdge - 0.002, hairEdge + 0.004, kp.y) * lerp(hairDots * 0.85, 1.0, hairFill);
-    half sideburn = smoothstep(0.066, 0.078, ax) * smoothstep(0.198, 0.230, kp.y) * smoothstep(0.258, 0.238, kp.y)
-                  * smoothstep(0.05, 0.22, nz) * smoothstep(0.58, 0.34, nz) * lerp(0.45, 1.0, hairDots);
-    hair = saturate(hair + sideburn * 0.80) * onHead * (1.0 - earClear);
-    half templeFade = lerp(1.0, smoothstep(0.160, 0.258, kp.y) * 0.65 + 0.35, smoothstep(0.062, 0.082, ax) * smoothstep(0.55, -0.30, nz));
+    // Clean barbershop sideburn strictly ANTERIOR to tragus (nz > 0.28 -> NEVER touches ear cavity!)
+    half sideburn = smoothstep(0.066, 0.078, ax) * smoothstep(0.206, 0.232, kp.y) * smoothstep(0.256, 0.238, kp.y)
+                  * smoothstep(0.26, 0.36, nz) * smoothstep(0.62, 0.42, nz) * lerp(0.45, 1.0, hairDots);
+    hair = saturate(hair + sideburn * 0.75) * onHead * (1.0 - earClear);
+    half templeFade = lerp(1.0, smoothstep(0.168, 0.262, kp.y) * 0.65 + 0.35, smoothstep(0.060, 0.082, ax) * smoothstep(0.55, -0.30, nz));
     hair *= lerp(1.0, templeFade, step(0.5, (float)hairStyle) * step((float)hairStyle, 2.5));
 
-    // Buzz cut (style 1): crisp matte 2mm barbershop buzzcut density (never shiny paint!)
-    half hairAmount = hairStyle >= 2 ? 0.96 : (hairStyle == 1 ? 0.82 : 0.0);
-    half3 hairShade = hairCol * lerp(0.70, 1.18, strands) * lerp(0.84, 1.0, fadeGrad);
-    half3 buzz = lerp(skinCol * 0.85, hairCol * 0.88, (0.52 + 0.45 * hairDots) * lerp(0.62, 1.0, fadeGrad));
+    // Buzz cut (style 1): smooth velvety 2mm barbershop buzzcut (subtle natural grain, zero harsh speckled dots!)
+    half hairAmount = hairStyle >= 2 ? 0.94 : (hairStyle == 1 ? 0.84 : 0.0);
+    half3 hairShade = hairCol * lerp(0.72, 1.16, strands) * lerp(0.84, 1.0, fadeGrad);
+    half3 buzz = lerp(skinCol * 0.84, hairCol * 0.86, (0.48 + 0.44 * hairDots) * lerp(0.56, 1.0, fadeGrad));
     half3 hairPaint = hairStyle >= 2 ? hairShade : buzz;
     albedo = lerp(albedo, hairPaint, hair * hairAmount);
 
-    // --- Crisp Follicle-Stippled Facial Hair (zero airbrushed soot mud!) ---
-    float edgeNoise = (KitValueNoise(kp * float3(340.0, 340.0, 340.0)) - 0.5) * 0.006;
-    float hairMicro1 = KitValueNoise(kp * float3(2900.0, 1600.0, 2900.0));
-    float hairMicro2 = KitValueNoise(kp * float3(1800.0, 1050.0, 1800.0));
-    // Crisp discrete follicle stippling with high contrast between hair shafts & skin underneath!
-    half foll = smoothstep(0.42, 0.72, hairMicro1 * 0.65 + hairMicro2 * 0.35);
-    float dotFootprint = max(fwidth(kp.x), fwidth(kp.y)) * 2500.0;
-    half dots = lerp(0.50, foll, saturate(1.0 - dotFootprint * 1.4));
+    // --- Crisp Tiled Directional Follicle Facial Hair (ZERO fwidth mud-smudge collapse!) ---
+    float edgeNoise = (KitValueNoise(kp * float3(260.0, 260.0, 260.0)) - 0.5) * 0.007;
+    half stubbleShafts = saturate(0.38 + microStub.b * 1.45);
+    half stubbleFine = smoothstep(0.18, 0.68, stubbleShafts);
     float jawLine = kp.y + edgeNoise * 1.6 - 0.78 * max(ax - 0.027, 0.0);
-    half cheekTaper = smoothstep(0.184, 0.138, jawLine);
-    // Natural patchy-to-dense cheek transition using discrete follicle dots (never a flat stamped border!)
-    half sparseStipple = smoothstep(0.32, 0.74, dots);
-    half lowerFace = saturate(smoothstep(0.08, 0.88, cheekTaper * lerp(0.28, 1.35, sparseStipple))) * smoothstep(0.105, 0.124, kp.y);
-    half sideOk = smoothstep(-0.02, 0.30, nz);
-    half lipZone = smoothstep(0.82, 1.10, length((p - float2(0.0, 0.1605)) / float2(0.0225, 0.0082)));
+    half cheekTaper = smoothstep(0.184, 0.136, jawLine);
+    // Natural patchy-to-dense cheek transition showing individual tapered stubble shafts over real skin!
+    half lowerFace = saturate(smoothstep(0.10, 0.88, cheekTaper * lerp(0.22, 1.45, stubbleFine))) * smoothstep(0.105, 0.124, kp.y);
+    half sideOk = smoothstep(0.02, 0.32, nz);
+    half lipZone = smoothstep(0.84, 1.14, length((p - float2(0.0, 0.1605)) / float2(0.0225, 0.0084)));
     half beardZone = onHead * sideOk * lowerFace * lipZone;
-    half moustache = onHead * front * smoothstep(0.026, 0.018, ax + edgeNoise) * smoothstep(0.1645, 0.1675, kp.y)
-                   * smoothstep(0.176, 0.1705, kp.y + edgeNoise * 0.4) * smoothstep(0.25, 0.78, dots);
-    half chinBoost = 1.0 + 0.30 * (1.0 - smoothstep(0.0, 1.0, length((p - float2(0.0, 0.135)) / float2(0.019, 0.017))));
-    half goatee = onHead * front * smoothstep(1.0, 0.52, length((p - float2(0.0, 0.139)) / float2(0.017, 0.022)) + edgeNoise * 36.0) * lipZone;
+    half moustache = onHead * front * smoothstep(0.026, 0.017, ax + edgeNoise) * smoothstep(0.1645, 0.1678, kp.y)
+                   * smoothstep(0.1755, 0.1700, kp.y + edgeNoise * 0.4) * smoothstep(0.18, 0.72, stubbleShafts);
+    half chinBoost = 1.0 + 0.25 * (1.0 - smoothstep(0.0, 1.0, length((p - float2(0.0, 0.135)) / float2(0.019, 0.017))));
+    // Soft feathered goatee (zero charcoal ink-blot on showcase p2!)
+    half goatee = onHead * front * smoothstep(1.0, 0.32, length((p - float2(0.0, 0.140)) / float2(0.017, 0.021)) + edgeNoise * 28.0) * lipZone; // shaft density comes from facialAmount
     half facialMask = 0.0;
     half facialAmount = 1.0;
-    if (facial == 1) { facialMask = saturate(beardZone + 0.65 * moustache); facialAmount = 0.42 * dots * chinBoost; }
-    else if (facial == 2) { facialMask = saturate(beardZone + 0.85 * moustache); facialAmount = lerp(0.32, 0.86, dots) * min(chinBoost, 1.12); }
-    else if (facial == 3) { facialMask = saturate(goatee + 0.78 * moustache); facialAmount = lerp(0.34, 0.84, dots); }
+    if (facial == 1) { facialMask = saturate(beardZone + 0.65 * moustache); facialAmount = 0.50 * stubbleFine * chinBoost; }
+    else if (facial == 2) { facialMask = saturate(beardZone + 0.85 * moustache); facialAmount = lerp(0.24, 0.88, stubbleFine) * min(chinBoost, 1.12); }
+    else if (facial == 3) { facialMask = saturate(goatee + 0.78 * moustache); facialAmount = lerp(0.26, 0.78, stubbleFine); }
     half facialCover = saturate(facialMask * facialAmount) * (1.0 - hair);
-    half3 beardCol = lerp(hairCol * lerp(0.68, 1.05, foll), skinCol * 0.46, 0.16);
+    half3 beardCol = lerp(hairCol * lerp(0.68, 1.08, stubbleShafts), skinCol * 0.52, 0.14);
     albedo = lerp(albedo, beardCol, facialCover);
 
-    // --- Photoreal Eyes (aligned to measured ky = 0.2245, sclera AO, pink caruncle, radial iris, lashes!) ---
+    // --- Photoreal Eyes (smooth analytical corneal dome + refracted iris parallax + crisp sclera + slim lashes!) ---
     half f = onHead * front * (1.0 - hair * 0.92);
     float eyeY = 0.2245;
     half eyes = 0.0, iris = 0.0, pupil = 0.0, lidLine = 0.0, lowerLid = 0.0, waterline = 0.0;
     half socket = 0.0, bag = 0.0, caruncle = 0.0, lidShadow = 0.0;
     float2 bestIrisUV = float2(0.25, 0.50);
+    float2 bestEyeDome = float2(0.0, 0.0);
     [unroll] for (int side = -1; side <= 1; side += 2)
     {
-        float2 c = float2(side * 0.031, eyeY);
+        float2 c = float2(side * 0.0315, eyeY);
         float2 dEye = p - c;
         float2 q = dEye / float2(0.0124, 0.0053);
         q.y -= 0.24 * q.x * q.x * sign(q.y) - 0.07 * (side * q.x);
-        half e = 1.0 - smoothstep(0.82, 1.0, length(q));
-        eyes = max(eyes, e);
+        half e = 1.0 - smoothstep(0.84, 1.0, length(q));
+        if (e > eyes)
+        {
+            eyes = e;
+            // Smooth spherical corneal dome tilt (makes specular catchlights round & glossy like real 3D eyeballs!)
+            bestEyeDome = clamp(dEye / 0.0115, -0.85, 0.85);
+        }
 
-        // Medial caruncle (warm moist pink tear duct at inner eye corner)
         float2 carC = c + float2(-side * 0.0108, -0.0005);
         caruncle = max(caruncle, (1.0 - smoothstep(0.0014, 0.0034, length(p - carC))) * e);
 
-        // Strong upper-eyelid ambient shadow cast onto top 32% of eyeball (kills doll-eye look!)
-        half topOcc = smoothstep(c.y - 0.0012, c.y + 0.0040, p.y);
+        half topOcc = smoothstep(c.y - 0.0010, c.y + 0.0040, p.y);
         lidShadow = max(lidShadow, topOcc * e);
 
-        float2 iOff = (p - c - float2(0.0, -0.0002)) / 0.0047;
+        float2 iOff = (p - c - float2(0.0, -0.0002)) / 0.0049;
         float iR = length(iOff);
         half ir = 1.0 - smoothstep(0.86, 1.02, iR);
         half pu = 1.0 - smoothstep(0.32, 0.44, iR);
@@ -646,107 +671,117 @@ void KitPaintHead(
         }
         pupil = max(pupil, pu);
 
-        // Crisp dark upper eyelash fringe + lid crease + moist pink lower waterline
-        float2 lq = (dEye - float2(0.0, 0.0041)) / float2(0.0142, 0.0024);
-        lidLine = max(lidLine, (1.0 - smoothstep(0.52, 1.0, length(lq))) * step(c.y + 0.0006, p.y));
-        waterline = max(waterline, (1.0 - smoothstep(0.50, 1.0, length((dEye - float2(0.0, -0.0051)) / float2(0.0115, 0.0014)))) * (1.0 - e));
-        lowerLid = max(lowerLid, (1.0 - smoothstep(0.45, 1.0, length((dEye - float2(0.0, -0.0074)) / float2(0.0125, 0.0026)))));
+        // Refined natural upper eyelash fringe (35% slimmer than Round 3 -> zero heavy eyeliner look!)
+        float2 lq = (dEye - float2(0.0, 0.0043)) / float2(0.0136, 0.0016);
+        lidLine = max(lidLine, (1.0 - smoothstep(0.55, 1.0, length(lq))) * step(c.y + 0.0008, p.y));
+        waterline = max(waterline, (1.0 - smoothstep(0.50, 1.0, length((dEye - float2(0.0, -0.0050)) / float2(0.0114, 0.0013)))) * (1.0 - e));
+        lowerLid = max(lowerLid, (1.0 - smoothstep(0.45, 1.0, length((dEye - float2(0.0, -0.0072)) / float2(0.0124, 0.0024)))));
 
-        socket = max(socket, 1.0 - smoothstep(0.42, 1.0, length((dEye - float2(side * -0.002, 0.0055)) / float2(0.020, 0.013))));
+        socket = max(socket, 1.0 - smoothstep(0.44, 1.0, length((dEye - float2(side * -0.002, 0.0055)) / float2(0.020, 0.013))));
         bag = max(bag, 1.0 - smoothstep(0.35, 1.0, length((dEye - float2(0.0, -0.0112)) / float2(0.014, 0.0052))));
     }
 
-    // Explicit LOD 0 sample outside branch (zero 2x2 quad-derivative mip artifacts!)
     half4 irisSample = (_HasFaceIrisBrow > 0.5)
         ? SAMPLE_TEXTURE2D_LOD(_FaceIrisBrowTex, sampler_LinearClamp, bestIrisUV, 0)
         : half4(0.65, 0.25, 0.85, 1.0);
 
-    half3 deepBrown = half3(0.085, 0.048, 0.026);
-    half3 warmHazel = half3(0.20, 0.14, 0.068);
-    half3 coolBlue  = half3(0.17, 0.29, 0.37);
+    half3 deepBrown = half3(0.095, 0.054, 0.028);
+    half3 warmHazel = half3(0.22, 0.15, 0.072);
+    half3 coolBlue  = half3(0.18, 0.31, 0.40);
     half3 baseIris = (_HeadStyle.w < 0.5)
         ? lerp(deepBrown, warmHazel, _HeadStyle.w * 2.0)
         : lerp(warmHazel, coolBlue, (_HeadStyle.w - 0.5) * 2.0);
-    half3 irisCol = baseIris * lerp(0.48, 1.85, irisSample.r) * irisSample.b;
-    irisCol += half3(0.14, 0.095, 0.040) * irisSample.g * lerp(0.55, 1.0, _HeadStyle.w);
+    half3 irisCol = baseIris * lerp(0.45, 2.05, irisSample.r) * irisSample.b;
+    irisCol += half3(0.16, 0.11, 0.045) * irisSample.g * lerp(0.55, 1.0, _HeadStyle.w);
 
-    albedo *= 1.0 - f * (0.24 * socket * lerp(0.42, 1.0, lightness) + 0.10 * bag);
-    half3 scleraBase = lerp(half3(0.84, 0.80, 0.76), skinCol * 1.15, 0.08);
-    half3 sclera = lerp(scleraBase, half3(0.66, 0.34, 0.30), caruncle * 0.78);
-    sclera *= (1.0 - 0.50 * lidShadow);
+    albedo *= 1.0 - f * (0.20 * socket * lerp(0.42, 1.0, lightness) + 0.08 * bag);
+    half3 scleraBase = lerp(half3(0.90, 0.87, 0.84), half3(0.86, 0.72, 0.70), saturate(length(bestEyeDome) * 0.65));
+    half3 sclera = lerp(scleraBase, half3(0.68, 0.36, 0.32), caruncle * 0.75);
+    sclera *= (1.0 - 0.46 * lidShadow);
     albedo = lerp(albedo, sclera, f * eyes);
-    albedo = lerp(albedo, irisCol * (1.0 - 0.35 * lidShadow), f * eyes * iris);
+    albedo = lerp(albedo, irisCol * (1.0 - 0.30 * lidShadow), f * eyes * iris);
     albedo = lerp(albedo, half3(0.008, 0.008, 0.010), f * eyes * pupil);
-    // Bold dark upper eyelash fringe (anchors eye realism in closeups!)
-    albedo = lerp(albedo, hairCol * 0.22, f * lidLine * 0.94 * lerp(0.65, 1.0, lightness));
-    albedo = lerp(albedo, lerp(skinCol, half3(0.62, 0.34, 0.32), 0.42), f * waterline * 0.48);
-    albedo = lerp(albedo, skinCol * 0.74, f * lowerLid * 0.32 * (1.0 - eyes));
+    albedo = lerp(albedo, hairCol * 0.24, f * lidLine * 0.86 * lerp(0.65, 1.0, lightness));
+    albedo = lerp(albedo, lerp(skinCol, half3(0.66, 0.38, 0.36), 0.40), f * waterline * 0.44);
+    albedo = lerp(albedo, skinCol * 0.78, f * lowerLid * 0.26 * (1.0 - eyes));
 
-    // --- Bold 1,450-Hair Directional Eyebrows (aligned to measured ky = 0.2405!) ---
+    // --- Feathered Natural Athletic Eyebrows (skin peeks through fine individual hairs — ZERO Sharpie bar!) ---
     float browU = saturate((ax - 0.008) / 0.048);
-    float browArchY = 0.2405 + 0.0068 * sin(browU * 2.55) - 0.0020 * browU * browU;
+    float browArchY = 0.2405 + 0.0066 * sin(browU * 2.55) - 0.0020 * browU * browU;
     float browV = saturate((kp.y - (browArchY - 0.0056)) / 0.0112);
     float2 browAtlasUV = float2(0.50 + browU * 0.495, browV);
+    const float2 browScale = float2(0.495 / 0.048, 1.0 / 0.0112);
     half4 browSample = (_HasFaceIrisBrow > 0.5)
-        ? SAMPLE_TEXTURE2D(_FaceIrisBrowTex, sampler_LinearClamp, browAtlasUV)
+        ? SAMPLE_TEXTURE2D_GRAD(_FaceIrisBrowTex, sampler_LinearClamp, browAtlasUV, headDx * browScale, headDy * browScale)
         : half4(1.0 - smoothstep(0.25, 0.5, abs(browV - 0.5)), 0.8, 1.0, 1.0);
-    half browBounds = smoothstep(0.007, 0.011, ax) * smoothstep(0.056, 0.048, ax)
-                    * smoothstep(0.0, 0.08, browV) * smoothstep(1.0, 0.92, browV);
-    half brows = f * browBounds * saturate(browSample.a * 1.25);
-    half3 browHairCol = hairCol * lerp(0.52, 0.95, browSample.g);
-    albedo = lerp(albedo, browHairCol, saturate(brows * 0.96));
+    half browBounds = smoothstep(0.007, 0.012, ax) * smoothstep(0.056, 0.047, ax)
+                    * smoothstep(0.0, 0.10, browV) * smoothstep(1.0, 0.90, browV);
+    // Lush feathered individual athletic brow hairs (neither Sharpie bar nor sparse speckled line!)
+    half brows = f * browBounds * saturate(pow(max(browSample.a, 1e-4), 0.68) * 0.96);
+    half3 browHairCol = hairCol * lerp(0.55, 0.98, browSample.g);
+    albedo = lerp(albedo, browHairCol, brows);
 
-    // --- Nose, Nostrils, Philtrum & Cheek Contour (aligned to measured ky = 0.1865!) ---
+    // --- Nose, Nostrils, Philtrum & Cheek Contour ---
     half noseZone = f * smoothstep(0.234, 0.218, kp.y) * smoothstep(0.180, 0.188, kp.y);
     half noseSide = noseZone * smoothstep(0.004, 0.010, ax) * smoothstep(0.020, 0.013, ax);
-    albedo *= 1.0 - 0.14 * noseSide;
-    albedo = lerp(albedo, albedo * 1.05, noseZone * smoothstep(0.0045, 0.0, ax) * 0.65);
+    albedo *= 1.0 - 0.12 * noseSide;
+    albedo = lerp(albedo, albedo * 1.04, noseZone * smoothstep(0.0045, 0.0, ax) * 0.60);
     half nostrils = f * max(KitEllipse(p, float2(0.0082, 0.1862), float2(0.0042, 0.0022)),
                             KitEllipse(p, float2(-0.0082, 0.1862), float2(0.0042, 0.0022)));
-    albedo = lerp(albedo, skinCol * 0.32, nostrils * 0.62);
+    albedo = lerp(albedo, skinCol * 0.34, nostrils * 0.58);
     half philtrum = f * smoothstep(0.0055, 0.002, ax) * smoothstep(0.165, 0.170, kp.y) * smoothstep(0.184, 0.178, kp.y);
-    albedo *= 1.0 - 0.06 * philtrum;
+    albedo *= 1.0 - 0.05 * philtrum;
 
     half cheeks = f * (1.0 - smoothstep(0.0, 1.0, length((float2(ax, kp.y) - float2(0.039, 0.197)) / float2(0.030, 0.023))));
-    albedo = lerp(albedo, albedo * half3(1.07, 0.89, 0.86), (cheeks + 0.60 * noseZone) * 0.28 * lerp(0.45, 1.0, lightness));
+    albedo = lerp(albedo, albedo * half3(1.07, 0.90, 0.87), (cheeks + 0.60 * noseZone) * 0.26 * lerp(0.45, 1.0, lightness));
     half contour = f * (1.0 - smoothstep(0.38, 1.0, length((float2(ax, kp.y) - float2(0.052, 0.177)) / float2(0.015, 0.022))));
-    albedo *= 1.0 - 0.07 * contour;
+    albedo *= 1.0 - 0.06 * contour;
 
-    // --- Soft Feathered Lips (aligned 1:1 to real MPFB2 sculpted mouth ky = 0.1605; ZERO double-slit scar!) ---
-    float cupidsBow = 0.0014 * cos(clamp(ax / 0.011, 0.0, 1.0) * PI);
+    // --- Soft Full Sculpted Lips (natural rose-mauve vermilion + bright Cupid's bow white-roll + soft occlusion crease!) ---
+    float cupidsBow = 0.0015 * cos(clamp(ax / 0.011, 0.0, 1.0) * PI);
     float2 lipP = p - float2(0.0, 0.1602 + cupidsBow * step(0.1605, kp.y));
-    half lipDist = length(lipP / float2(0.0215, 0.0068));
-    // Soft organic feathered vermilion border (never a harsh painted cutout!)
-    half lipSoft = 1.0 - smoothstep(0.48, 1.04, lipDist);
+    half lipDist = length(lipP / float2(0.0220, 0.0072));
+    half lipSoft = 1.0 - smoothstep(0.46, 1.04, lipDist);
     half upperLip = smoothstep(0.1598, 0.1614, kp.y);
-    // Natural melanin-aware rose-mauve/warm-brown lip tint
-    half3 upperLipCol = skinCol * lerp(half3(0.74, 0.56, 0.54), half3(0.82, 0.62, 0.60), lightness);
-    half3 lowerLipCol = skinCol * lerp(half3(0.84, 0.64, 0.62), half3(0.92, 0.68, 0.65), lightness);
+    half3 upperLipCol = skinCol * lerp(half3(0.76, 0.56, 0.54), half3(0.84, 0.60, 0.58), lightness);
+    half3 lowerLipCol = skinCol * lerp(half3(0.88, 0.64, 0.62), half3(0.96, 0.68, 0.65), lightness);
     half3 lipCol = lerp(lowerLipCol, upperLipCol, upperLip);
-    albedo = lerp(albedo, lipCol, f * lipSoft * (1.0 - facialCover * 0.65));
-    // Subtle dark oral commissures & soft lip seal shadow ONLY (real 3D MPFB2 crease already provides geometric parting!)
-    half mouthSeal = f * smoothstep(0.021, 0.012, ax) * (1.0 - smoothstep(0.0005, 0.0018, abs(kp.y - 0.1605)));
-    albedo = lerp(albedo, skinCol * 0.38, mouthSeal * 0.52);
-    albedo *= 1.0 - f * 0.10 * (1.0 - smoothstep(0.35, 1.0, length((p - float2(0.0, 0.1485)) / float2(0.017, 0.0052))));
+    albedo = lerp(albedo, lipCol, f * lipSoft * (1.0 - facialCover * 0.60));
+    // Subtle bright Cupid's bow white-roll edge highlight
+    half whiteRoll = f * smoothstep(0.018, 0.005, ax) * (1.0 - smoothstep(0.0004, 0.0018, abs(kp.y - (0.1665 + cupidsBow))));
+    albedo = lerp(albedo, skinCol * 1.06, whiteRoll * 0.35);
+    // Soft feathered mouth seal crease (NO harsh dark horizontal slot!)
+    half mouthSeal = f * smoothstep(0.020, 0.011, ax) * (1.0 - smoothstep(0.0003, 0.0014, abs(kp.y - 0.1605)));
+    albedo = lerp(albedo, skinCol * 0.60, mouthSeal * 0.45);
+    albedo *= 1.0 - f * 0.08 * (1.0 - smoothstep(0.35, 1.0, length((p - float2(0.0, 0.1485)) / float2(0.017, 0.0052))));
 
     // Output high-res facial shading channels
     half buzzCover = hair * hairAmount * step(0.5, (float)hairStyle);
     hairCover = saturate(hair * hairAmount * step(1.5, (float)hairStyle) + facialCover * 0.85 + brows * 0.85);
-    eyeWetMask = saturate(f * (eyes + waterline * 0.45));
-    lipWetMask = f * lipSoft * (1.0 - upperLip * 0.45) * (1.0 - mouthSeal);
-    sssWeight = lerp(0.5, detailMask.b, onHead) * (1.0 - eyeWetMask) * (1.0 - facialCover * 0.6);
+    eyeWetMask = saturate(f * (eyes + waterline * 0.35));
+    // Gate lip wetness strictly to the central lower lip pillow (eliminates bright white pixel at mouth corners!)
+    lipWetMask = f * lipSoft * smoothstep(0.015, 0.005, ax) * smoothstep(0.1602, 0.1560, kp.y) * (1.0 - mouthSeal);
+    sssWeight = lerp(0.5, detailMask.b, onHead) * (1.0 - eyeWetMask) * (1.0 - facialCover * 0.60);
     faceAO = lerp(1.0, detailMask.r, onHead * _FaceDetailStrength * (1.0 - eyeWetMask));
-    // Calibrated dermal smoothness: matte buzzcut/beard/scalp (0.18..0.24), velvety skin (0.26..0.38), satin lips (0.46), wet eyes (0.96)!
-    faceSmooth = lerp(0.28, detailMask.g, onHead);
-    faceSmooth = lerp(faceSmooth, 0.46, lipWetMask * 0.72);
-    faceSmooth = lerp(faceSmooth, 0.18, saturate(facialCover + buzzCover * 0.85 + brows * 0.8));
-    faceSmooth = lerp(faceSmooth, 0.96, eyeWetMask);
 
-    // Subtle tactile follicle micro-normal on stubble/beard/buzzcut so facial hair breaks up specular like real hairs!
-    half3 hairBumpN = SafeNormalize(half3((hairMicro1 - 0.5) * 0.38, (hairMicro2 - 0.5) * 0.38, 1.0));
+    // Calibrated non-plastic dermal smoothness (preserved cleanly — NO 0.42 glossy override on beards/brows/scalp!)
+    faceSmooth = lerp(0.28, detailMask.g, onHead);
+    faceSmooth = lerp(faceSmooth, 0.56, lipWetMask * 0.78);
+    faceSmooth = lerp(faceSmooth, 0.17, saturate(facialCover + buzzCover * 0.90 + brows * 0.85));
+    faceSmooth = lerp(faceSmooth, 0.98, eyeWetMask);
+
+    // Combine 2K anatomical creases + crisp 0.30mm tiled dermal micro-pores + directional stubble bump!
+    half poreStrength = onHead * front * (1.0 - eyeWetMask) * (1.0 - lipSoft * 0.9) * (1.0 - hair * 0.85) * smoothstep(0.295, 0.255, kp.y);
+    half2 microPoreXY = (microPore.rg * 2.0 - 1.0) * (0.42 * poreStrength * _FaceDetailStrength);
+    half3 combinedPoreN = SafeNormalize(half3(sampledFaceN.xy + microPoreXY, max(sampledFaceN.z, 0.25)));
+    half3 hairBumpN = SafeNormalize(half3((microStub.r - 0.5) * 0.45, (microStub.b - 0.034) * 0.55, 1.0)); // 0.034 = mean of the shaft channel
     half normalMask = onHead * (1.0 - eyeWetMask) * (1.0 - hair * 0.75);
-    half3 blendedFaceN = SafeNormalize(lerp(sampledFaceN, hairBumpN, saturate(facialCover * 0.85 + buzzCover * 0.45)));
+    half3 blendedFaceN = SafeNormalize(lerp(combinedPoreN, hairBumpN, saturate(facialCover * 0.85 + buzzCover * 0.50)));
     faceNormal = SafeNormalize(lerp(half3(0.0, 0.0, 1.0), blendedFaceN, normalMask));
+
+    // Smooth gentle corneal dome normal in tangent space -> crisp centered round specular catchlights!
+    half domeZ = sqrt(max(0.35, 1.0 - dot(bestEyeDome * 0.48, bestEyeDome * 0.48)));
+    eyeDomeTS = SafeNormalize(half3(bestEyeDome.x * 0.26, bestEyeDome.y * 0.26, domeZ));
 }
 
 // ----------------------------------------------------------------------------------------
@@ -766,6 +801,7 @@ struct KitSurface
     half  lipWetMask;      // 1 on moist lip vermilion
     half  sssWeight;       // anatomical subsurface scattering thickness
     half  useMeshTangent;  // 1 when normalTS is authored in mesh UV0 tangent space (garments & 2K/4K head)
+    half3 eyeDomeTS;       // smooth analytical spherical corneal dome normal in tangent space
 };
 
 KitSurface KitBuildSurface(KitSpace k)
@@ -803,15 +839,11 @@ KitSurface KitBuildSurface(KitSpace k)
         half t = KitPatternMask(k);
         shirt = lerp(_PrimaryColor.rgb, _SecondaryColor.rgb, t);
         half2 collar = KitCollar(k);
-        // B4 FIX: On 3D NeDO jersey meshes, NEVER paint faux brown skin onto the physical cloth chest!
-        // Sleek 8mm ribbed crew-neck trim hugging the actual physical 3D collar opening.
+        // 3D jersey: the trim is an analytic band at the collar height (KitComputeSkinnedSpace), masked by the exterior alpha.
         half is3DJersey = (_HasGarmentMesh > 0.5 && k.isGarmentJersey > 0.5) ? 1.0 : 0.0;
-        half collarTrim = is3DJersey > 0.5
-            ? KitBand(k.neckY - k.kitPos.y - 0.001, 0.0075) * smoothstep(0.110, 0.080, abs(k.kitPos.x))
-            : collar.x;
+        half collarTrim = is3DJersey > 0.5 ? k.isCollarBand : collar.x;
         half collarSkin = collar.y * (1.0 - is3DJersey);
-        half collarRib = 1.0 - 0.05 * collarTrim * is3DJersey * (0.5 + 0.5 * sin(k.kitPos.x * 900.0));
-        shirt = lerp(shirt, _TertiaryColor.rgb * collarRib, collarTrim);
+        shirt = lerp(shirt, _TertiaryColor.rgb, collarTrim);
         shirt = lerp(shirt, _SkinColor.rgb, collarSkin);
         collarSkinW = collarSkin;
     }
@@ -959,34 +991,36 @@ KitSurface KitBuildSurface(KitSpace k)
     half faceSmooth = o.smoothness;
     half faceAO = 1.0;
     half3 faceNormal = half3(0.0, 0.0, 1.0);
+    half3 eyeDomeTS = half3(0.0, 0.0, 1.0);
     half onHeadMesh = 0.0;
     if (k.isSkinned > 0.5)
     {
-        KitPaintHead(k, skin, albedo, hairCover, eyeWetMask, lipWetMask, sssWeight, faceSmooth, faceAO, faceNormal);
+        KitPaintHead(k, skin, albedo, hairCover, eyeWetMask, lipWetMask, sssWeight, faceSmooth, faceAO, faceNormal, eyeDomeTS);
         onHeadMesh = k.torsoW * KitSoftStep(0.085, k.kitPos.y, 0.004) * skin;
+        // Preserve calibrated faceSmooth intact (matte 0.17 beards/brows/scalp, 0.28..0.44 skin, 0.58 lips, 0.98 eyes)!
         o.smoothness = lerp(o.smoothness, faceSmooth, onHeadMesh);
-        o.smoothness = lerp(o.smoothness, 0.42, hairCover * (1.0 - eyeWetMask));
         o.occlusion *= faceAO;
     }
 
-    // --- NeDO 3D garment AO, soft interior rim shading, seam stitch, and baked cloth normal ---
+    // --- NeDO 3D garment AO, engineered athletic jacquard knit tile, and clean baked cloth creases ---
     half3 clothNormal = half3(0, 0, 1);
+    half3 knitTileNormal = half3(0, 0, 1);
     if (_HasGarmentMesh > 0.5)
     {
         half texAO = (_HasClothAOMap > 0.5 && k.isGarment > 0.5)
             ? SAMPLE_TEXTURE2D(_ClothAOMap, sampler_LinearClamp, k.clothUV).r
             : 1.0;
-        half combinedAO = lerp(k.garmentAO, min(k.garmentAO, texAO), 0.55 * k.isGarment);
+        half combinedAO = lerp(k.garmentAO, min(k.garmentAO, texAO), 0.50 * k.isGarment);
         o.occlusion *= lerp(1.0, saturate(combinedAO), _ClothAOStrength);
 
-        // Soft natural interior shadow on hem/cuff return lips (0.58 instead of harsh black 0.32!)
-        half interiorShade = lerp(0.58, 1.0, k.garmentExt);
+        // Soft interior return-lip shade (0.68 avoids any harsh black rim ring!)
+        half interiorShade = lerp(0.68, 1.0, k.garmentExt);
         albedo *= lerp(1.0, interiorShade, k.isGarment);
         o.sheenMask *= lerp(1.0, k.garmentExt, k.isGarment);
 
-        // Subtle athletic garment panel stitching (raglan shoulder seam + cuff hem stitch)
-        half shoulderSeam = k.isGarmentJersey * KitBand(abs(k.kitPos.x) - 0.195, 0.0022) * step(-0.18, k.kitPos.y);
-        albedo *= 1.0 - 0.09 * shoulderSeam;
+        // Subtle athletic raglan shoulder seam stitch
+        half shoulderSeam = k.isGarmentJersey * KitBand(abs(k.kitPos.x) - 0.195, 0.0020) * step(-0.18, k.kitPos.y);
+        albedo *= 1.0 - 0.07 * shoulderSeam;
 
         if (_HasClothNormalMap > 0.5 && k.isGarment > 0.5)
         {
@@ -995,6 +1029,17 @@ KitSurface KitBuildSurface(KitSpace k)
                 _ClothNormalScale * k.garmentExt
             );
         }
+
+        // Seamless 512px engineered athletic jacquard + pinhole polyester mesh (matches EA FC 26 Cole Palmer knit!)
+        if (_HasClothKnitTile > 0.5 && k.isGarment > 0.5)
+        {
+            half4 kt = SAMPLE_TEXTURE2D(_ClothKnitTile, sampler_LinearRepeat, k.clothUV * 16.0);
+            half weaveMask = fabric * (1.0 - cover * 0.85) * k.garmentExt;
+            half2 ktXY = (kt.rg * 2.0 - 1.0) * (0.48 * weaveMask);
+            knitTileNormal = SafeNormalize(half3(ktXY, 1.0));
+            albedo *= lerp(1.0, lerp(0.88, 1.03, kt.b), weaveMask);
+            o.smoothness = lerp(o.smoothness, kt.a, 0.45 * weaveMask);
+        }
     }
 
     o.albedo = albedo;
@@ -1002,24 +1047,17 @@ KitSurface KitBuildSurface(KitSpace k)
     o.eyeWetMask = eyeWetMask;
     o.lipWetMask = lipWetMask;
     o.sssWeight = sssWeight;
+    o.eyeDomeTS = eyeDomeTS;
     o.useMeshTangent = saturate(k.isGarment + onHeadMesh * step(0.5, _HasFaceDetailNormal));
 
-    // --- Micro normal (UV0-aligned fine athletic knit on 3D garments -> ZERO moire!) ---
-    half procWrinkleFabric = fabric * lerp(1.0, 0.12, k.isGarment);
+    // --- Micro normal (jacquard knit tile on 3D garments + fallback procedural knit on proxy/socks) ---
+    half procWrinkleFabric = fabric * lerp(1.0, 0.10, k.isGarment);
+    half procKnitStrength = (_HasClothKnitTile > 0.5 && k.isGarment > 0.5) ? (knitStrength * 0.15) : knitStrength;
     float2 knitCoordAligned = (k.isGarment > 0.5) ? (k.clothUV * 1.45) : k.knitCoord;
-    half3 knit = KitKnitNormalTS(knitCoordAligned, knitStrength, procWrinkleFabric, k.isGarment);
+    half3 knit = KitKnitNormalTS(knitCoordAligned, procKnitStrength, procWrinkleFabric, k.isGarment);
 
-    // Subtle athletic pinhole weave albedo darkening on 3D garments so knit texture reads clearly in shadow too!
-    if (k.isGarment > 0.5)
-    {
-        float2 kpUV = knitCoordAligned * 380.0 * TWO_PI;
-        float fp = max(fwidth(knitCoordAligned.x), fwidth(knitCoordAligned.y)) * 380.0;
-        half pinhole = (0.5 + 0.5 * sin(kpUV.x) * sin(kpUV.y)) * saturate(1.0 - fp * 1.8) * fabric * (1.0 - cover);
-        o.albedo *= 1.0 - 0.032 * pinhole;
-    }
-
-    half detZ = max(licensedNormal.z * clothNormal.z * faceNormal.z, 0.08);
-    half3 detailNormal = SafeNormalize(half3(licensedNormal.xy + clothNormal.xy + faceNormal.xy, detZ));
+    half detZ = max(licensedNormal.z * clothNormal.z * faceNormal.z * knitTileNormal.z, 0.08);
+    half3 detailNormal = SafeNormalize(half3(licensedNormal.xy + clothNormal.xy + faceNormal.xy + knitTileNormal.xy, detZ));
     o.normalTS = SafeNormalize(half3(detailNormal.xy + knit.xy, max(detailNormal.z * knit.z, 0.08)));
 
     return o;

@@ -38,7 +38,8 @@ MPFB's own source code is GPL-3.0-or-later; it is a build tool only and is not p
 `OpenFifa/Assets/Art/Characters/Quaternius/` (Mannequin_F) and `OpenFifa/Assets/Animations/Quaternius/UAL1/` and
 `UAL2/` (Universal Animation Library) are by [Quaternius](https://quaternius.com/), released under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain dedication). Each folder keeps its
-`License.txt`. No attribution is required; credit is given anyway.
+`License.txt`. No attribution is required; credit is given anyway. The seven
+`OpenFifa/Assets/Animations/Generated/Polished_*.anim` clips are derived from UAL1 and UAL2.
 
 ## TextMesh Pro resources (Unity Companion License)
 

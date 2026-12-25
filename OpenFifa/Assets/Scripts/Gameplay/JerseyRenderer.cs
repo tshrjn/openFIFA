@@ -171,33 +171,6 @@ namespace OpenFifa.Gameplay
                 _material.SetFloat(KitShaderIds.FacialHairStyle, (float)facial);
         }
 
-        /// <summary>
-        /// Sets per-player 3D craniofacial bone-structure morphs (jaw width, cheekbones, brow/chin, nose/lips in [-1..+1]).
-        /// </summary>
-        public void SetFaceMorph(Vector4 morph)
-        {
-            _faceMorph = morph;
-            if (_material != null && _material.HasProperty(KitShaderIds.FaceMorph))
-                _material.SetVector(KitShaderIds.FaceMorph, morph);
-        }
-
-        /// <summary>Deterministic subtle masculine bone-structure morph vector derived from a player identifier.</summary>
-        public static Vector4 ComputeFaceMorph(string seedKey)
-        {
-            uint h = 2166136261u;
-            if (!string.IsNullOrEmpty(seedKey))
-            {
-                for (int i = 0; i < seedKey.Length; i++)
-                    h = (h ^ seedKey[i]) * 16777619u;
-            }
-            float Next(ref uint s)
-            {
-                s = s * 1664525u + 1013904223u;
-                return ((s >> 8) & 0xFFFFu) / 32767.5f - 1.0f;
-            }
-            return new Vector4(Next(ref h), Next(ref h), Next(ref h), Next(ref h));
-        }
-
         /// <summary>Sets the per-player iris colour on the athlete eye material (slot 1) and kit material.</summary>
         public void SetIrisColor(Color iris)
         {
@@ -230,6 +203,74 @@ namespace OpenFifa.Gameplay
                 if (t.ShoutIndex >= 0) t.Renderer.SetBlendShapeWeight(t.ShoutIndex, wShout);
                 if (t.SmileIndex >= 0) t.Renderer.SetBlendShapeWeight(t.SmileIndex, wSmile);
             }
+        }
+
+        /// <summary>
+        /// Sets per-player 3D craniofacial bone-structure morphs and drives the 6 real Blender BlendShapes
+        /// (with precomputed delta normals) across all SkinnedMeshRenderer LODs for genuine facial diversity.
+        /// </summary>
+        public void SetFaceMorph(Vector4 morph)
+        {
+            _faceMorph = morph;
+            bool hasBlendShapes = ApplyCraniofacialBlendShapes(morph);
+            // When real FBX BlendShapes (with precomputed delta normals) exist, zero shader _FaceMorph to avoid double-puffing!
+            if (_material != null && _material.HasProperty(KitShaderIds.FaceMorph))
+                _material.SetVector(KitShaderIds.FaceMorph, hasBlendShapes ? Vector4.zero : morph);
+        }
+
+        private bool ApplyCraniofacialBlendShapes(Vector4 morph)
+        {
+            var renderers = _bodyRenderers ?? GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            if (renderers == null) return false;
+            // Calibrated athletic masculine bone-structure weights (subtle natural diversity, zero puffy cheeks!)
+            float jaw = Mathf.Clamp01(0.5f + 0.5f * morph.x) * 34f;
+            float cheeks = Mathf.Clamp01(0.5f + 0.5f * morph.y) * 42f;
+            float brow = Mathf.Clamp01(0.5f + 0.5f * morph.z) * 52f;
+            float nose = Mathf.Clamp01(0.5f + 0.5f * morph.w) * 36f;
+            float lips = Mathf.Clamp01(0.5f + 0.5f * (morph.x * 0.6f - morph.y * 0.6f)) * 42f;
+            float chin = Mathf.Clamp01(0.5f + 0.5f * (morph.z * 0.5f - morph.w * 0.6f)) * 46f;
+
+            bool any = false;
+            foreach (var r in renderers)
+            {
+                var smr = r as SkinnedMeshRenderer;
+                if (smr == null || !HasCraniofacialShapes(smr.sharedMesh)) continue;
+                any = true;
+                SetBlendIfFound(smr, "Face_JawWide", jaw);
+                SetBlendIfFound(smr, "Face_Cheekbones", cheeks);
+                SetBlendIfFound(smr, "Face_BrowStrong", brow);
+                SetBlendIfFound(smr, "Face_NoseBroad", nose);
+                SetBlendIfFound(smr, "Face_LipFull", lips);
+                SetBlendIfFound(smr, "Face_ChinStrong", chin);
+            }
+            return any;
+        }
+
+        /// <summary>Whether the mesh carries the garment athlete's calibrated craniofacial shape set.</summary>
+        public static bool HasCraniofacialShapes(Mesh mesh) =>
+            mesh != null && mesh.blendShapeCount > 0 && mesh.GetBlendShapeIndex("Face_Cheekbones") >= 0;
+
+        private static void SetBlendIfFound(SkinnedMeshRenderer smr, string shapeName, float weight)
+        {
+            int idx = smr.sharedMesh.GetBlendShapeIndex(shapeName);
+            if (idx >= 0) smr.SetBlendShapeWeight(idx, weight);
+        }
+
+        /// <summary>Deterministic subtle masculine bone-structure morph vector derived from a player identifier.</summary>
+        public static Vector4 ComputeFaceMorph(string seedKey)
+        {
+            uint h = 2166136261u;
+            if (!string.IsNullOrEmpty(seedKey))
+            {
+                for (int i = 0; i < seedKey.Length; i++)
+                    h = (h ^ seedKey[i]) * 16777619u;
+            }
+            float Next(ref uint s)
+            {
+                s = s * 1664525u + 1013904223u;
+                return ((s >> 8) & 0xFFFFu) / 32767.5f - 1.0f;
+            }
+            return new Vector4(Next(ref h), Next(ref h), Next(ref h), Next(ref h));
         }
 
         /// <summary>
@@ -479,6 +520,8 @@ namespace OpenFifa.Gameplay
                 nameNumberTextureWidth = Mathf.Min(nameNumberTextureWidth, 1024);
                 nameNumberTextureHeight = Mathf.Min(nameNumberTextureHeight, 512);
                 bool isAthlete = AthleteBody.IsAthlete(gameObject);
+                _bodyRenderers = GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                _exprTargets = null;
                 if (isAthlete)
                 {
                     EnsureAthleteResources();
@@ -498,9 +541,10 @@ namespace OpenFifa.Gameplay
                         _material.SetFloat(KitShaderIds.SkinSweat, _skinSweat);
                     EnsureEyeMaterial();
                     ApplyIrisColorToMaterials();
+                    if (ApplyCraniofacialBlendShapes(_faceMorph ?? ComputeFaceMorph(gameObject.name))
+                        && _material.HasProperty(KitShaderIds.FaceMorph))
+                        _material.SetVector(KitShaderIds.FaceMorph, Vector4.zero);
                 }
-                _bodyRenderers = GetComponentsInChildren<SkinnedMeshRenderer>(true);
-                _exprTargets = null;
                 foreach (var r in _bodyRenderers)
                 {
                     if (isAthlete) AssignAthleteSlots(r);

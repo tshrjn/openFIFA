@@ -97,22 +97,26 @@ Shader "OpenFifa/Kit"
         [ToggleUI] _HasGarmentMesh("Has 3D Garment Mesh", Float) = 0
         [NoScaleOffset][Normal] _ClothNormalMap("NeDO Cloth Normal", 2D) = "bump" {}
         [ToggleUI] _HasClothNormalMap("Has Cloth Normal Map", Float) = 0
-        _ClothNormalScale("Cloth Normal Scale", Range(0, 2)) = 0.90
+        _ClothNormalScale("Cloth Normal Scale", Range(0, 2)) = 1.05
         [NoScaleOffset] _ClothAOMap("NeDO Cloth AO", 2D) = "white" {}
         [ToggleUI] _HasClothAOMap("Has Cloth AO Map", Float) = 0
-        _ClothAOStrength("Cloth AO Strength", Range(0, 1)) = 0.65
+        _ClothAOStrength("Cloth AO Strength", Range(0, 1)) = 0.55
+        [NoScaleOffset] _ClothKnitTile("Athletic Jacquard Knit Tile", 2D) = "bump" {}
+        [ToggleUI] _HasClothKnitTile("Has Cloth Knit Tile", Float) = 0
 
         [Header(High Res Facial Detail)]
         [NoScaleOffset][Normal] _FaceDetailNormal("Face Micro-Pore Normal (2K/4K)", 2D) = "bump" {}
         [ToggleUI] _HasFaceDetailNormal("Has Face Detail Normal", Float) = 0
-        _FaceDetailNormalScale("Face Detail Normal Scale", Range(0, 2)) = 0.36
-        [NoScaleOffset] _FaceDetailMask("Face Detail Mask (R AO, G Smooth, B SSS, A Sweat/Var)", 2D) = "white" {}
+        _FaceDetailNormalScale("Face Detail Normal Scale", Range(0, 2)) = 0.52
+        [NoScaleOffset] _FaceDetailMask("Face Detail Mask (R AO, G Smooth, B SSS, A Var)", 2D) = "white" {}
         [ToggleUI] _HasFaceDetailMask("Has Face Detail Mask", Float) = 0
+        [NoScaleOffset] _FaceMicroTile("Face Micro-Pore & Stubble Tile (512)", 2D) = "gray" {}
+        [ToggleUI] _HasFaceMicroTile("Has Face Micro Tile", Float) = 0
         [NoScaleOffset] _FaceIrisBrowTex("Face Iris & Brow Atlas (1K)", 2D) = "white" {}
         [ToggleUI] _HasFaceIrisBrow("Has Face Iris/Brow Atlas", Float) = 0
         [NoScaleOffset] _FaceAlbedoOverride("Custom 2K/4K Face Albedo Override", 2D) = "white" {}
         [ToggleUI] _HasFaceAlbedoOverride("Has Custom Face Albedo Override", Float) = 0
-        _FaceDetailStrength("Face Micro-Detail Strength", Range(0, 2)) = 0.85
+        _FaceDetailStrength("Face Micro-Detail Strength", Range(0, 2)) = 0.90
         _FaceMorph("Face Craniofacial Morphs (jaw, cheeks, brow/chin, nose/lips)", Vector) = (0, 0, 0, 0)
     }
 
@@ -141,18 +145,18 @@ Shader "OpenFifa/Kit"
             #pragma vertex KitForwardVertex
             #pragma fragment KitForwardFragment
 
-            // Universal Pipeline keywords (as URP 17.3 Lit)
+            // Lean URP 17.3 keyword set for dynamic characters (cuts shader variant bloat >75% for iPad/mobile!)
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile _ EVALUATE_SH_MIXED EVALUATE_SH_VERTEX
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
-            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
+            // Kept in step with OpenFifaTurf/OpenFifaEye: URPPipelineAsset enables the reflection probe atlas,
+            // light cookies and Medium soft-shadow quality (which URP can select via _SHADOWS_SOFT_MEDIUM).
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
-            #pragma multi_compile _ _LIGHT_LAYERS
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
 
@@ -243,9 +247,13 @@ Shader "OpenFifa/Kit"
             ColorMask RG
 
             HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex KitMotionVectorVert
+            #pragma fragment KitMotionVectorFrag
             #pragma multi_compile _ LOD_FADE_CROSSFADE
-            #include "OpenFifaKitInput.hlsl"
-            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
+            #pragma multi_compile_instancing
+            #pragma multi_compile_local_vertex _ _TINY_NEDO_CLOTH
+            #include "OpenFifaKitDepthPasses.hlsl"
             ENDHLSL
         }
     }

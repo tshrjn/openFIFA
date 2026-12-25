@@ -46,17 +46,17 @@ Run **OpenFifa > Animation > Build Footballer Animator**. In batch mode, use `-e
 
 1. Samples the Quaternius idle pose and writes placeholder humanoid clips into `Generated/`. Each clip is keyed as muscle offsets from that pose, so they all start and end on a valid idle. The clips are `Gen_Pass_R`, `Gen_Shot_R`, `Gen_Cross_R`, `Gen_FirstTouch_R`, `Gen_Header`, `Gen_TackleStand_R`, `Gen_GkDive_R`, `Gen_Jockey_R_Loop`, and two idle loops: `Gen_Idle_WeightShift_Loop` (3 s, weight rocks left/right, free knee softens) and `Gen_Ready_Loop` (1.2 s, knees bent, chest over the toes, small bounce). In each clip the contact pose sits exactly at `ActionClipProfile.ContactTime`, and the clip fires `OnActionContact` there.
 2. Creates `Controllers/Footballer.controller`:
-   - **Parameters:** `Speed`, `Forward`, `Strafe`, `TurnRate`, `LocoRate` (default 1), `ActionRate` (default 1), `Mirror`, `IdleVariant` (0..1), `Ready` (0..1).
+   - **Parameters:** `Speed`, `Forward`, `Strafe`, `TurnRate`, `LocoRate` (default 1), `ActionRate` (default 1), `Mirror`, `IdleVariant` (0..1), `Ready` (0..1), `Guard`.
    - **Base layer:** IK Pass is on.
    - **`Locomotion` state:** a 2D Freeform Directional blend tree on (`Strafe`, `Forward`) in m/s:
-     - idle at (0, 0): a nested 1D tree on `Ready` (0 = standing idles, 1 = `Gen_Ready_Loop`) over a 1D tree on `IdleVariant` (0 = UAL1 `Idle_Loop`, 1 = `Gen_Idle_WeightShift_Loop`). `PlayerAnimationDriver` drives both from `OpenFifa.Core.IdleVariety`: each player starts the locomotion state at his own idle phase and plays the idle at his own rate (0.85-1.15), swaps between the plain and weight-shift idle every 2.5-6 s, eases into the ready stance when the ball is within 12-20 m, and turns his head toward the ball in saccades (with an occasional shoulder check) through the Animator look-at. A controller built before these parameters existed still gets the phase/rate desync and the look-at;
-     - walk at (0, 1.0);
-     - jog at (0, 5.9);
-     - sprint at (0, 8.5);
-     - backpedal at (0, -1.0), which is the walk clip reversed;
+     - idle at (0, 0): a nested 1D tree on `Ready` (0 = standing idles, 1 = `Gen_Ready_Loop`) over a 1D tree on `IdleVariant` (0 = `Polished_Idle_Loop`, 1 = `Gen_Idle_WeightShift_Loop`). `PlayerAnimationDriver` drives both from `OpenFifa.Core.IdleVariety`: each player starts the locomotion state at his own idle phase and plays the idle at his own rate (0.85-1.15), swaps between the plain and weight-shift idle every 2.5-6 s, eases into the ready stance when the ball is within 12-20 m, and turns his head toward the ball in saccades (with an occasional shoulder check) through the Animator look-at. A controller built before these parameters existed still gets the phase/rate desync and the look-at;
+     - walk at (0, 1.12);
+     - jog at (0, 5.51);
+     - sprint at (0, 9.0);
+     - backpedal at (0, -1.12), `Gen_Backpedal_Loop`;
      - jockey at (±0.7, 0), with the left side mirrored.
 
-     The positions are the clips' **measured natural ground speeds** (`OpenFifa.Core.LocomotionGaitTable`, measured by `LocomotionClipMeasure` from the planted foot on the UAL2 mannequin). The state's speed multiplier is `LocoRate`; `LocomotionGaitSolver` sets it to ground speed / blended natural speed, so the feet do not slide. The jog clip covers the sim's whole non-sprint range (time-scaled); the sprint clip blends in only from 6.2 m/s (full at 7.6 m/s, capped at 35% unless the sim flags a sprint). After `BuildAll` the log prints each measured speed against the table and a runtime facing check; a mismatch over 12% or a backwards clip is reported.
+     The positions are the clips' **measured natural ground speeds** (`OpenFifa.Core.LocomotionGaitTable`, measured by `LocomotionClipMeasure` from the planted foot on `Athlete.fbx`; other bodies set `PlayerAnimationDriver.GaitScale`). The state's speed multiplier is `LocoRate`; `LocomotionGaitSolver` sets it to ground speed / blended natural speed, so the feet do not slide. The jog clip covers the sim's whole non-sprint range (time-scaled); the sprint clip blends in only from 6.2 m/s (full at 7.6 m/s, capped at 35% unless the sim flags a sprint). After `BuildAll` the log prints each measured speed against the table and a runtime facing check; a mismatch over 12% or a backwards clip is reported.
    - **Action states,** each using the `ActionRate` speed multiplier and the `Mirror` parameter. Each returns to `Locomotion` through an exit-time transition:
      - `Pass`, `Shot`, `Cross`, `FirstTouch`, `Header` and `TackleStand`;
      - `TackleSlide`, then `TackleSlideExit`;
@@ -67,7 +67,7 @@ Run **OpenFifa > Animation > Build Footballer Animator**. In batch mode, use `-e
 
    The state and parameter names live in `OpenFifa.Core.AnimStateNames`. Change them there, never in the controller alone.
 
-The generated clips are **blockouts**: the poses are hand-tuned muscle offsets, not mocap. Open each clip in the Animation window on the mannequin and adjust the offsets in `FootballAnimationBuilder.Poses` (muscle signs are documented there), then rebuild. When real kick/tackle mocap arrives, point the controller states at it and update `ActionClipLibrary` with the measured contact times and contact offsets. `ActionClipProfile` describes what to measure.
+The `Gen_*` clips are **blockouts**: the poses are hand-tuned muscle offsets, not mocap. The seven `Polished_*` clips are resampled from the Quaternius library (CC0) with football adjustments. Open each clip in the Animation window on the mannequin and adjust the offsets in `FootballAnimationBuilder.Poses` (muscle signs are documented there), then rebuild. When real kick/tackle mocap arrives, point the controller states at it and update `ActionClipLibrary` with the measured contact times and contact offsets. `ActionClipProfile` describes what to measure.
 
 ## 3. Player prefab
 
@@ -109,7 +109,7 @@ The driver then sends locomotion to motion matching instead of the blend tree. M
 
 - Run EditMode tests in category `FID_ANIM`: these are the timing, warp, stride, IK and trajectory solvers.
 - Put the mannequin in a scene with a stub `IPlayerAnimSource` and check four things:
-  1. no foot skating at 1.0, 5.9 and 8.5 m/s; if the feet skate, re-measure (OpenFootball > Animation > Measure Locomotion Clips) and update `LocomotionGaitTable`, then rebuild;
+  1. no foot skating at 1.12, 5.51 and 9.0 m/s; if the feet skate, re-measure (OpenFootball > Animation > Measure Locomotion Clips) and update `LocomotionGaitTable`, then rebuild. The tool under-reads the sprint (7.31 m/s on the current clip); the reason is on `LocomotionGaitTable.SprintSpeed`;
   2. a scheduled pass hits `ContactReached` with |error| < 1 frame;
   3. the strike foot visibly meets the ball;
   4. a left-footed action plays mirrored.
