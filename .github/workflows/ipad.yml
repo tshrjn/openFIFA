@@ -2,7 +2,7 @@
 # Job 1 (Linux) exports the Xcode projects with Unity; jobs 2-3 (macOS, Xcode 26) never run Unity.
 # See docs/IPAD_PIPELINE.md.
 name: ipad
-run-name: "ipad #${{ inputs.build_number || github.run_id }} (${{ inputs.upload && 'testflight' || 'check' }})"
+run-name: "ipad #${{ inputs.build_number || github.run_id }} (${{ inputs.upload && 'testflight' || 'check' }}, roster packs: ${{ inputs.roster_packs || 'exclude' }})"
 
 on:
   workflow_dispatch:
@@ -20,7 +20,7 @@ on:
         type: boolean
         default: true
       roster_packs:
-        description: league packs in StreamingAssets/Rosters/Packs (exclude = ship only the fictional league)
+        description: real-league packs and the commentary clips naming their players (exclude = only the fictional league)
         type: choice
         options: [exclude, include]
         default: exclude

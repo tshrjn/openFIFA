@@ -1,11 +1,11 @@
 #!/bin/bash
 # Build OpenFifa for iPad on GitHub Actions (.github/workflows/ipad.yml) from the VPS, modelled on
 # ios-factory's bin/ios-ship. Does NOT push: the ref must already be on GitHub.
-# usage: ci/ipad/ship.sh [--check] [--no-shots] [--ref <branch>] [--notes "what to test"]
+# usage: ci/ipad/ship.sh [--check] [--no-shots] [--ref <branch>] [--notes "what to test"] [--roster-packs exclude|include]
 #   --check     export + simulator smoke test + screenshots only (needs only the Unity secrets)
 #   (default)   also archive, sign, upload to TestFlight, wait for Apple and add the internal testers
 #   --roster-packs exclude|include  default exclude: the app ships only the fictional league (opd);
-#               include also ships the real-league packs in StreamingAssets/Rosters/Packs
+#               include also ships the real-league packs in StreamingAssets/Rosters/Packs and their name clips
 # Output: OpenFifa/.build/<build number>/{shots,logs,result.env,failed.log}
 set -euo pipefail
 REPO=${OPENFIFA_REPO:-tshrjn/openFIFA}
@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --check) check=1 ;; --no-shots) shots=false ;;
     --ref) ref=$2; shift ;; --notes) notes=$2; shift ;;
-    --roster-packs) packs=${2:-}; shift ;;
+    --roster-packs) [ $# -ge 2 ] || die "--roster-packs needs a value: exclude or include"; packs=$2; shift ;;
     *) die "unknown option $1" ;;
   esac; shift
 done
