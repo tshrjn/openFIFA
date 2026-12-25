@@ -226,6 +226,7 @@ namespace OpenFifa.Editor
             }
 
             Debug.Log($"[IosBuild] exporting {ctx.Kind} Xcode project: bundle {ctx.BundleId}, build {ctx.BuildNumber}, " +
+                      $"devices {(ctx.Universal ? "iPhone + iPad" : "iPad only")}, " +
                       $"scenes [{string.Join(", ", scenes)}] -> {ctx.OutputPath}");
             Current = ctx;
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions

@@ -112,18 +112,28 @@ namespace OpenFifa.Core
             };
         }
 
+        /// <summary>Touch pause button: drawn diameter and centre inset from the safe area's top-right corner (720-line HUD units).</summary>
+        public const float PauseButtonSize = 44f, PauseButtonInset = 38f;
+
         /// <summary>Apple's minimum touch target (44 pt) in inches; an iPhone point is 1/153 inch.</summary>
         public const float MinTargetInches = 44f / 153f;
 
         /// <summary>
-        /// Side of a square hit area in HUD units: <paramref name="size"/>, or larger when that would be under
-        /// <see cref="MinTargetInches"/> on this screen (iPhones). An unknown <paramref name="dpi"/> (0) keeps <paramref name="size"/>.
+        /// Hit area of the touch pause button in HUD units, origin top-left (as IMGUI). It covers the drawn button and grows
+        /// to <see cref="MinTargetInches"/> on iPhones, where the drawn button is only about 24 pt, staying inside the safe
+        /// area's top and right edges. An unknown <paramref name="dpi"/> (0) keeps the drawn size.
         /// </summary>
-        public static float MinTargetSize(float size, float dpi, float pixelsPerUnit)
+        public static ControlRect PauseHitArea(ControlRect safe, float width, float height, float dpi, float pixelsPerUnit)
         {
-            if (!(dpi > 0f) || !(pixelsPerUnit > 0f)) return size;
-            float min = MinTargetInches * dpi / pixelsPerUnit;
-            return min > size ? min : size;
+            float size = PauseButtonSize;
+            if (dpi > 0f && pixelsPerUnit > 0f)
+            {
+                float min = MinTargetInches * dpi / pixelsPerUnit;
+                if (min > size) size = min;
+            }
+            float inset = size * 0.5f > PauseButtonInset ? size * 0.5f : PauseButtonInset;
+            float x = safe.XMax * width - inset, y = (1f - safe.YMax) * height + inset;
+            return new ControlRect(x - size * 0.5f, y - size * 0.5f, x + size * 0.5f, y + size * 0.5f);
         }
 
         private static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);

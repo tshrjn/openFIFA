@@ -128,6 +128,7 @@ namespace OpenFifa.Editor
                 $"EXPORT_KIND={Quote(ctx.Kind.ToString().ToLowerInvariant())}\n" +
                 $"BUNDLE_ID={Quote(ctx.BundleId)}\n" +
                 $"BUILD_NUMBER={Quote(ctx.BuildNumber)}\n" +
+                $"DEVICE_FAMILY={Quote(IosBuild.TargetedDeviceFamily(ctx.Universal))}\n" +
                 $"PRODUCT_NAME={Quote(PlayerSettings.productName)}\n" +
                 $"PROFILE_NAME={Quote(ctx.ProvisioningProfileName)}\n" +
                 $"UNITY_VERSION={Quote(Application.unityVersion)}\n");

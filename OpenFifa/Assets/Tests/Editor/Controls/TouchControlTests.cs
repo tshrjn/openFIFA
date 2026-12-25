@@ -398,27 +398,49 @@ namespace OpenFifa.Tests.Editor
             }
         }
 
-        [TestCase(1179f, 460f, 3f, true)]   // iPhone 15 Pro
-        [TestCase(1080f, 476f, 3f, true)]   // iPhone 13 mini
-        [TestCase(750f, 326f, 2f, true)]    // iPhone SE (3rd gen)
-        [TestCase(1620f, 264f, 2f, false)]  // iPad 10.2
-        [TestCase(2064f, 264f, 2f, false)]  // iPad Pro 13
-        public void MinTargetSize_PauseButton_IsAtLeast44Points(float heightPx, float dpi, float pxPerPoint, bool grows)
+        // Pixels, dpi, pixels per point, safe-area insets (side, bottom), whether the hit area must be larger than drawn.
+        [TestCase(2556f, 1179f, 460f, 3f, 177f, 63f, true)]  // iPhone 15 Pro
+        [TestCase(2340f, 1080f, 476f, 3f, 150f, 63f, true)]  // iPhone 13 mini
+        [TestCase(1334f, 750f, 326f, 2f, 0f, 0f, true)]      // iPhone SE (3rd gen)
+        [TestCase(2160f, 1620f, 264f, 2f, 0f, 0f, false)]    // iPad 10.2
+        [TestCase(2752f, 2064f, 264f, 2f, 0f, 40f, false)]   // iPad Pro 13
+        public void PauseHitArea_OnScreen_AtLeast44Points_ClearOfTouchControls(
+            float wPx, float hPx, float dpi, float pxPerPoint, float side, float bottom, bool grows)
         {
-            const float size = 44f; // SinglePlayerHud's pause button, in 720-line HUD units
-            float pxPerUnit = heightPx / 720f;
-            float hit = TouchLayout.MinTargetSize(size, dpi, pxPerUnit);
-            Assert.GreaterOrEqual(hit * pxPerUnit / pxPerPoint, 43.99f, "hit area in points");
-            if (grows) Assert.Greater(hit, size);
-            else Assert.AreEqual(size, hit, "iPad size must not change");
+            float scale = hPx / 720f, w = wPx / scale, h = 720f;
+            foreach (bool left in new[] { false, true })
+            {
+                var l = TouchLayout.ForScreen(wPx, hPx, side, bottom, wPx - 2f * side, hPx - bottom, left);
+                var hit = TouchLayout.PauseHitArea(l.SafeArea, w, h, dpi, scale);
+                Assert.GreaterOrEqual(hit.YMin, -0.01f, "top edge on screen");
+                Assert.LessOrEqual(hit.XMax, l.SafeArea.XMax * w + 0.01f, "right edge inside the safe area");
+                float size = hit.XMax - hit.XMin;
+                Assert.GreaterOrEqual(size * scale / pxPerPoint, 43.99f, "points");
+                Assert.AreEqual(size, hit.YMax - hit.YMin, 1e-3f);
+                if (grows) Assert.Greater(size, TouchLayout.PauseButtonSize);
+                else Assert.AreEqual(TouchLayout.PauseButtonSize, size, 1e-3f, "264 dpi iPads keep the drawn size");
+                // The hit area always covers the drawn button.
+                float cx = l.SafeArea.XMax * w - TouchLayout.PauseButtonInset, r = TouchLayout.PauseButtonSize * 0.5f;
+                Assert.LessOrEqual(hit.XMin, cx - r + 0.01f);
+                Assert.GreaterOrEqual(hit.XMax, cx + r - 0.01f);
+                Assert.GreaterOrEqual(hit.YMax, TouchLayout.PauseButtonInset + r - 0.01f);
+                // Clear of the stick zone and the buttons (their Y runs up from the bottom).
+                Assert.Less(hit.YMax, (1f - l.StickZone.YMax) * h, "stick zone");
+                foreach (var b in l.Buttons) Assert.Less(hit.YMax, (1f - b.Center.Y - b.Radius * l.HitSlop) * h, $"{b.Slot}");
+            }
         }
 
         [Test]
-        public void MinTargetSize_UnknownDpiOrScale_KeepsSize()
+        public void PauseHitArea_UnknownDpiOrScale_KeepsDrawnSize()
         {
-            Assert.AreEqual(44f, TouchLayout.MinTargetSize(44f, 0f, 1.5f));
-            Assert.AreEqual(44f, TouchLayout.MinTargetSize(44f, float.NaN, 1.5f));
-            Assert.AreEqual(44f, TouchLayout.MinTargetSize(44f, 460f, 0f));
+            var full = new ControlRect(0f, 0f, 1f, 1f);
+            foreach (var (dpi, scale) in new[] { (0f, 1.5f), (float.NaN, 1.5f), (460f, 0f) })
+            {
+                var hit = TouchLayout.PauseHitArea(full, 1280f, 720f, dpi, scale);
+                Assert.AreEqual(1220f, hit.XMin, 1e-3f);
+                Assert.AreEqual(16f, hit.YMin, 1e-3f);
+                Assert.AreEqual(44f, hit.XMax - hit.XMin, 1e-3f);
+            }
         }
 
         [Test]

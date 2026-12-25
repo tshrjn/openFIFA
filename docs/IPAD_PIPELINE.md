@@ -39,7 +39,7 @@ ci/ipad/ship.sh
 ## Settings applied at build time (IosBuild.cs)
 
 - Bundle ID `com.tshrjn.openfootball`, following ios-factory's `com.tshrjn.<slug>` convention. Override with `-ipadBundleId`.
-- Target device **iPad only**. **Landscape left and right only**. `UIRequiresFullScreen=YES`: a landscape-only iPad app has to opt out of multitasking.
+- Target device **iPad only** by default. `-iosDevices universal` (env `IOS_DEVICES`) exports for iPhone and iPad; `ipad.yml` does not pass it. An App Store release with iPhone support cannot drop it later, so treat a universal upload as one-way. **Landscape left and right only**. `UIRequiresFullScreen=YES`: a landscape-only iPad app has to opt out of multitasking.
 - IL2CPP, ARM64, Metal only, IL2CPP code generation "optimize size" to cut Xcode compile time, minimum iOS 16.0.
 - `CFBundleVersion` comes from `-ipadBuildNumber` (ship.sh passes 10-second ticks, as ios-ship does). `-ipadMarketingVersion` is optional.
 - `ITSAppUsesNonExemptEncryption=false` is written into Info.plist by the postprocess step.
