@@ -11,6 +11,8 @@ namespace OpenFifa.Gameplay
     /// - _BumpMap (512 x 256): ground undulation and per-stripe blade lean (view-dependent stripe sheen).
     /// - _DetailAlbedoMap / _DetailNormalMap (512 x 512, linear, tiling every ~3 m): blade speckle; their mips fade to
     ///   neutral, which is the distance blend.
+    /// - _BladeNormalMap (Turf_Blades_Normal, Cycles bake, 1 m tile): added over the detail normal in close-ups only
+    ///   (OpenFifa/Turf, tiers with TurfDetailSize >= 512). Everywhere else the material is the procedural one.
     /// - GPU world-space micro-relief, backlit subsurface scattering, mow sheen, and wetness puddles in OpenFifa/Turf.
     /// All textures are mipmapped, trilinear, made non-readable after upload (no CPU copy kept). Sizes, anisotropy and
     /// compression follow the render quality tier (<see cref="BroadcastLighting.Quality"/>): desktop keeps the sizes
@@ -91,6 +93,16 @@ namespace OpenFifa.Gameplay
             TurfMath.DetailTiling(surfaceLength, surfaceWidth, eff.DetailTileMetres, out float tx, out float ty);
             if (mat.HasProperty("_DetailAlbedoMap")) mat.SetTextureScale("_DetailAlbedoMap", new Vector2(tx, ty));
             if (mat.HasProperty("_DetailNormalMap")) mat.SetTextureScale("_DetailNormalMap", new Vector2(tx, ty));
+            // Physical blades for close-ups. Skipped on low-detail tiers (memory) and on the URP Lit fallback (no slot).
+            // The scale stays 0 without the asset, so the shader then renders exactly the procedural turf.
+            if (RenderQualityTiers.UsesBladeNormal(q) && mat.HasProperty("_BladeNormalMap")
+                && HyperrealAssetBinder.TryLoadTurfBladeNormal(out var bladeN))
+            {
+                TurfMath.DetailTiling(surfaceLength, surfaceWidth, HyperrealAssetBinder.TurfBladeTileMetres, out float bx, out float by);
+                mat.SetTexture("_BladeNormalMap", bladeN);
+                mat.SetTextureScale("_BladeNormalMap", new Vector2(bx, by));
+                mat.SetFloat("_BladeNormalScale", 0.85f);
+            }
             SetFloat(mat, "_Metallic", 0f);
             SetFloat(mat, "_Smoothness", 1f);               // multiplier on the base-map alpha
             SetFloat(mat, "_SmoothnessTextureChannel", 1f); // albedo alpha

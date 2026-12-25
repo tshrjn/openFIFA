@@ -109,6 +109,10 @@ docs/references/*.webm
 OpenFifa/.build/
 !OpenFifa/Assets/Editor/Build/
 
+# Blender bakes nothing in the game loads yet (tools/blender/README.md); regenerate locally
+OpenFifa/Assets/Art/Hyperreal/
+OpenFifa/Assets/Art/Hyperreal.meta
+
 # Python bytecode
 __pycache__/
 *.pyc

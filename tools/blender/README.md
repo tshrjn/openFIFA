@@ -103,7 +103,75 @@ skinned, offline-draped garment.
   Lit or kit shader materials in an import postprocessor so a re-import never loses them.
 - **Naming**: `<Asset>_LOD<n>` for LOD meshes, `M_<Name>` for material slots, and one folder per asset under
   `Assets/Art/`.
-- **Binaries**: the repo doesn't use git-lfs yet. Keep the FBX small (Athlete.fbx is about 2.5 MB). Before textures
-  and bakes arrive, add `*.fbx *.png *.exr *.blend filter=lfs` to `.gitattributes`.
+- **Binaries**: the repo doesn't use git-lfs yet. Keep the FBX small (Athlete.fbx is about 2.5 MB). Commit only
+  maps the game loads (`Resources/Art/Ball`, `Stadium`, `Turf`: about 13 MB of plain blobs with their FBX). Bigger sets, or bakes nothing
+  loads yet, need git-lfs first (`*.fbx *.png *.exr *.blend filter=lfs` in `.gitattributes`).
 - **Licences**: MakeHuman / MPFB assets (base mesh, targets, rigs, weights) are CC0. The MPFB code is GPL-3 but
   it never ships in the game; only its output does.
+
+## Hyperreal props: stadium hero props
+
+Shared helpers live in `hyperreal_lib.py` (Cycles/AgX setup, blender-assembly sweeps and checks, high-to-low baking,
+Unity FBX export and re-import verification, numpy grass) and `hyperreal_capture.py` (orthographic capture, PNG output
+and downsampling). The scripts run in stages so a single stage can be re-run. Editable `.blend` files and inspection
+renders go to the review directory (default `~/GameDev/review/blender-hyperreal/track_a`, `track_b` for turf and hair,
+override with `--review`), never into git.
+The bake and export stages write straight over the maps and FBX in `Assets/`, also at low `--samples` / `--res`: check
+`git status` after a trial run.
+
+```bash
+# goal frame, corner flag, dugout, broadcast camera (scenes: goal, dugout, kit = flag + camera)
+blender -b --factory-startup --python tools/blender/build_stadium_hero_props.py -- \
+    --stage all [--only goal,flag,dugout,camera] [--samples 64] [--pct 50]
+```
+
+Only what the game loads at runtime goes under `Resources/` (Unity ships that folder whole in the player). Authoring
+outputs nothing loads yet go to `Assets/Art/Hyperreal/`, which is git-ignored: re-run the scripts to get them, or restore
+the bakes made for PR #73 with
+`git fetch origin pull/73/head && git restore --source=efd3ded05ba3aeffba78c60364099c700c3f8da9 -- OpenFifa/Assets/Art/Hyperreal OpenFifa/Assets/Art/Hyperreal.meta`.
+
+| Asset | FBX | Maps | Notes |
+|---|---|---|---|
+| Goal frame | `Art/Hyperreal/Stadium/GoalFrame_Pro.fbx` | `GoalFrame_*` 2048 | inner opening 7.32 x 2.44 m, depth 2.255 m; not wired: its curved rear D-stanchions (top run 0.85 m, ground 2.20 m) do not follow the game's flat net / sim net box (roof to 1.0 m, straight slope to 2.0 m at the ground). Re-export with a matching rear profile before wiring it in |
+| Dugout | `Resources/Art/Stadium/Dugout_Pro.fbx` | `Dugout_*` 1024 (baked at 2048, averaged down) | slots `M_Dugout` + `M_Dugout_Polycarb` (transparent); opens toward Unity +Z, back wall at z = -1.5 |
+| Broadcast camera | `Art/Hyperreal/Stadium/BroadcastCamera_Pro.fbx` | `BroadcastCamera_*` 1024 | lens faces Unity +Z (forward); not wired: its ~2 m footprint does not fit behind the goal line between the sim's dead-ball containment (6 m) and the end-stand fascia (7.7 m), so it needs a stand-platform placement |
+| Corner flag | `Art/Hyperreal/Stadium/CornerFlag_Pro.fbx` | `CornerFlag_*` 1024 | pole 1.55 m; not wired yet |
+| Raw roughness | | `Art/Hyperreal/Stadium/*_Roughness.png` | already packed into `*_MetallicSmoothness.png` alpha |
+
+Runtime materials clone the URP/Lit templates in `Resources/OpenFootball/ShaderKeep/KeepHeroPropLit*.mat` so the player
+build keeps their keyword variants; add a keep material if you bind a new keyword set.
+
+- Import settings come from `Assets/Editor/HyperrealAssetImportPostprocessor.cs`, by path and file suffix (`_Albedo`,
+  `_Normal`, `_AO`, `_Roughness`, `_MetallicSmoothness`, `_AlbedoAlpha`). Change them there: Inspector edits are reverted
+  on reimport.
+- Normal maps are tangent space, OpenGL (+Y): no green flip.
+- `*_MetallicSmoothness.png` is the URP Lit metallic map: R = metallic, A = smoothness (1 - roughness). Albedo is
+  sRGB; Normal, Roughness, AO and MetallicSmoothness are linear.
+- Commit runtime maps at their import size (dugout 1024, turf 512): the importer drops anything above it.
+- The dugout seats are neutral grey so they clash with no club: the dugout does not take club colours. The committed
+  `Dugout_Albedo.png` was recoloured to match `mat_leather()`, so a `stadium_dugout.blend` built before that needs
+  `--only dugout --stage build,bake,export`: `bake` alone brings the crimson seats back, and without `export` the new maps may not fit
+  the committed FBX (Blender versions pack the UVs differently).
+- Axes: exported with -Z forward / Y up and the space transform baked, so the Unity import has rotation 0 and scale 1.
+  Blender +Y (goal depth, dugout back) becomes Unity -Z, and Blender +X becomes Unity -X.
+- The match ball is not built here: `Resources/Art/Ball/` holds the 12-panel `MatchBall_Pro` (r = 0.11 m) from the
+  ball-physics work, with its own URP material and import settings.
+- The goal net, grass, stands and LED boards in the renders are render-only set dressing; they are not exported.
+- Verify the exports the way Unity sees them (identity transform, tris, UV overlap, manifold, sizes):
+  `blender -b --factory-startup --python-exit-code 1 --python tools/blender/verify_hyperreal_fbx.py -- --out report.json`
+
+### Turf, concrete and hair bakes
+
+```bash
+blender -b --factory-startup --python tools/blender/bake_hyperreal_turf.py -- --stage all          # turf + concrete
+blender -b --factory-startup --python tools/blender/build_hyperreal_hair_grooms.py -- --stage all  # hair atlas + grooms
+```
+
+- `Resources/Art/Turf/Turf_Blades_Normal.png` is the only runtime turf map: a 1 m periodic tile, imported at 512. The
+  `OpenFifa/Turf` shader fades it in for close-ups only (`_BladeNormalMap`, under about 1 cm per pixel, tiers with
+  `TurfDetailSize >= 512`). Its 2-4 mm blades average out to flat turf at broadcast distance, so the procedural detail
+  normal stays in charge there. The bake re-centres it so its mean normal is +Z
+  (the mowing lean comes from the game's per-stripe base normal). The baked albedo is full-colour, not a neutral x2
+  detail albedo, so it stays in `Art/Hyperreal/Turf/` with the AO and roughness.
+- Concrete (`Art/Hyperreal/Stadium/StadiumConcrete_*`) and the hair grooms (`Art/Hyperreal/Hair/`) are not wired into
+  the game yet.
