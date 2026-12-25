@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Re-import every hyperreal prop FBX the way Unity sees it and print a report.
 
     blender -b --factory-startup --python tools/blender/verify_hyperreal_fbx.py -- [--out report.json]

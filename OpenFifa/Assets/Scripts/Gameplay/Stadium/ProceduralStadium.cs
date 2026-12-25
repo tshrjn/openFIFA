@@ -333,6 +333,7 @@ namespace OpenFifa.Gameplay
         private StadiumMeshBuffer _misc, _roof, _lamps, _halos, _cones;
         private readonly List<StadiumMeshBuffer> _nearParts = new List<StadiumMeshBuffer>();
         private readonly List<string> _nearNames = new List<string>();
+        private readonly List<Renderer> _nearProps = new List<Renderer>(); // same index as _nearParts; set when a prefab replaces the generated mesh
         private StadiumMeshBuffer[] _ledBufs;
 
         private void BuildInternal(StadiumLayout layout, Color home, Color away, uint seed)
@@ -379,7 +380,11 @@ namespace OpenFifa.Gameplay
             Emit("Stadium Misc", ShadowCastingMode.Off, true, (_misc, _structure));
             for (int i = 0; i < _nearParts.Count; i++)
             {
-                if (_nearParts[i] == null) continue; // replaced by hyperreal dugout prefab already added to _nearOccluders
+                if (_nearProps[i] != null)
+                {
+                    _nearOccluders.Add(_nearProps[i]);
+                    continue;
+                }
                 var go = Emit(_nearNames[i], ShadowCastingMode.Off, true, (_nearParts[i], _structure));
                 _nearOccluders.Add(go != null ? go.GetComponent<Renderer>() : null);
             }
@@ -834,7 +839,7 @@ namespace OpenFifa.Gameplay
                     CountProp(proDugout);
                     _nearParts.Add(null);
                     _nearNames.Add(dName);
-                    _nearOccluders.Add(proDugout.GetComponentInChildren<Renderer>());
+                    _nearProps.Add(proDugout.GetComponentInChildren<Renderer>());
                     continue;
                 }
                 var b = NearPart(dName);
@@ -876,6 +881,7 @@ namespace OpenFifa.Gameplay
             var b = new StadiumMeshBuffer();
             _nearParts.Add(b);
             _nearNames.Add(name);
+            _nearProps.Add(null);
             return b;
         }
 

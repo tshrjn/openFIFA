@@ -44,8 +44,9 @@
 `KeepHeroPropLit[Transparent].mat`, `HyperrealAssetImportPostprocessor`, `tools/blender/*` hero-prop / turf / hair scripts.
 **Decisions**:
 - `Resources/Art/{Stadium,Turf}` holds only what the binder loads (Dugout_Pro + maps, Turf_Blades_Normal); every other
-  bake (goal frame, broadcast camera, corner flag, concrete, hair, turf albedo/AO/roughness, raw roughness) lives in
-  `Assets/Art/Hyperreal/` so it stays out of the player build.
+  bake (goal frame, broadcast camera, corner flag, concrete, hair, turf albedo/AO/roughness, raw roughness) is written to
+  the git-ignored `Assets/Art/Hyperreal/` (61 MB, no git LFS). Regenerate with `tools/blender`, or restore the PR #73
+  bakes from commit `efd3ded` (command in `tools/blender/README.md`).
 - Runtime prop materials clone the ShaderKeep templates so player builds keep the URP/Lit keyword variants.
 - Turf_Blades_Normal is re-centred (the raw bake tilted every pixel ~35 deg), imported at 1024 BC5 (same bytes as the
   512 RGBA32 procedural map `TurfBytes` counts), and only used on `OpenFifa/Turf` tiers with TurfDetailSize >= 512.
@@ -54,8 +55,8 @@
   slope to 2.0 m) only at the ground bar. Re-export with a straight rear profile before using it.
 - BroadcastCamera_Pro is not wired: its ~2 m footprint does not fit behind the goal line between the dead-ball
   containment (HalfLength + 6 m) and the end-stand fascia (7.7 m). Needs a stand-platform spot.
-- No git LFS yet (tools/blender/README.md asks for it before bakes land); the PNG/FBX bakes are plain git blobs.
-**Next**: run `ScreenshotCapture.CaptureAll` + EditMode `FID_STADIUM`; decide on LFS; re-export the goal frame.
+- No git LFS yet: the 21 MB of runtime maps are plain git blobs, like `Art/Ball`. Set LFS up before adding more bakes.
+**Next**: run `ScreenshotCapture.CaptureAll` + EditMode `FID_STADIUM`; re-export the goal frame.
 
 ---
 

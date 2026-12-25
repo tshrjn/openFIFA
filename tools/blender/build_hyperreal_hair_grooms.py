@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Hyperreal strand-card hair: Cycles-baked 2K strand atlas + 4 layered card grooms for Athlete.fbx.
 
 Step 2A  atlas  : thousands of real 3D tapered Cycles hair curves (round 'THICK' fibres, per-strand melanin,

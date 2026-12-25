@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -16,8 +17,8 @@ namespace OpenFifa.Gameplay
     /// a bare <c>new Material(URP/Lit)</c> with runtime keywords would hit stripped variants outside the editor.
     /// Mesh extents (the dugout back wall) are read from the imported meshes, not copied from the Blender script, so a
     /// re-export cannot silently drift from the placement code. GoalFrame_Pro is not wired: its curved rear
-    /// D-stanchions do not follow the flat net / sim net box (NetTopDepth 1.0 m, NetBottomDepth 2.0 m), so it waits in
-    /// Assets/Art/Hyperreal for a re-export with a matching rear profile. BroadcastCamera_Pro is not wired either: no
+    /// D-stanchions do not follow the flat net / sim net box (NetTopDepth 1.0 m, NetBottomDepth 2.0 m), so it waits
+    /// for a re-export with a matching rear profile (tools/blender/build_stadium_hero_props.py). BroadcastCamera_Pro is not wired either: no
     /// spot behind the goal line clears both the sim's dead-ball containment (HalfLength + 6 m) and the end-stand
     /// fascia with its ~2 m footprint, so it waits for a placement on a stand platform.
     /// </remarks>

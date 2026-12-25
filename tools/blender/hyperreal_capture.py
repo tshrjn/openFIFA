@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Shared helpers for the hyperreal Blender bakers (turf, concrete, hair atlas).
 
 The core tool is `ortho_capture`: an orthographic Cycles camera that frames an exact square of the scene so

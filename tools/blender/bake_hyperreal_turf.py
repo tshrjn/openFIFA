@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Hyperreal broadcast turf + stadium concrete PBR baker (Blender 5.2 LTS, headless Cycles).
 
 Turf: builds a *periodic* 1.0 m x 1.0 m patch of mown perennial ryegrass as real 3D geometry and Cycles-bakes it

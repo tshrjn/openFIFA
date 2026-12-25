@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """OpenFIFA stadium hero props: goal frame, corner flag, technical dugout, pitchside broadcast camera.
 
     blender -b --factory-startup --python tools/blender/build_stadium_hero_props.py -- \

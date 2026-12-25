@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Shared helpers for the hyperreal prop pipeline (headless Blender 5.2, Cycles CPU).
 
 Used by build_stadium_hero_props.py. Covers:

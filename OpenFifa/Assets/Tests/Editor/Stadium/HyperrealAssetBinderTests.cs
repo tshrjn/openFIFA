@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 using NUnit.Framework;
 using OpenFifa.Gameplay;
 using UnityEditor;
@@ -34,12 +35,26 @@ namespace OpenFifa.Tests.Editor.Stadium
         }
 
         [Test]
+        public void Dugout_ImportedModel_IsOneRendererInsideTheOccluderBox()
+        {
+            var b = ModelBounds(DugoutPath);
+            var spec = new OpenFifa.Core.StadiumLayoutSpec();
+            Assert.That(b.min.y, Is.InRange(-0.05f, 0.05f), $"Dugout_Pro should stand on the ground, bounds {b}.");
+            Assert.That(b.max.y, Is.LessThanOrEqualTo(spec.DugoutHeight + 0.15f),
+                "Dugout_Pro is taller than the NearSideOcclusion box, so its roof would show when the box is judged out of shot.");
+            Assert.That(b.size.x, Is.LessThanOrEqualTo(spec.DugoutWidth), $"Dugout_Pro is wider than its slot, bounds {b}.");
+            var renderers = AssetDatabase.LoadAssetAtPath<GameObject>(DugoutPath).GetComponentsInChildren<Renderer>(true);
+            Assert.That(renderers.Length, Is.EqualTo(1), "ProceduralStadium registers one renderer per near-side occluder.");
+        }
+
+        [Test]
         public void TurfBladeNormal_Imported_IsNormalMapWithRepeatWrap()
         {
             var importer = AssetImporter.GetAtPath(TurfNormalPath) as TextureImporter;
             if (importer == null) Assert.Inconclusive($"{TurfNormalPath} is not in the project.");
             Assert.That(importer.textureType, Is.EqualTo(TextureImporterType.NormalMap));
             Assert.That(importer.wrapMode, Is.EqualTo(TextureWrapMode.Repeat));
+            Assert.That(importer.filterMode, Is.EqualTo(FilterMode.Trilinear), "Bilinear shows the mip steps as bands on the pitch.");
             Assert.That(importer.maxTextureSize, Is.LessThanOrEqualTo(1024),
                 "Turf_Blades_Normal above 1024 exceeds the detail-normal bytes RenderQualityTiers.TurfBytes counts.");
         }

@@ -65,8 +65,9 @@ The script takes about 7 s and is deterministic. It runs these steps:
   Lit or kit shader materials in an import postprocessor so a re-import never loses them.
 - **Naming**: `<Asset>_LOD<n>` for LOD meshes, `M_<Name>` for material slots, and one folder per asset under
   `Assets/Art/`.
-- **Binaries**: the repo doesn't use git-lfs yet. Keep the FBX small (Athlete.fbx is about 2.5 MB). Before textures
-  and bakes arrive, add `*.fbx *.png *.exr *.blend filter=lfs` to `.gitattributes`.
+- **Binaries**: the repo doesn't use git-lfs yet. Keep the FBX small (Athlete.fbx is about 2.5 MB). Commit only
+  maps the game loads (`Resources/Art/Ball`, `Stadium`, `Turf`: about 29 MB of plain blobs). Bigger sets, or bakes nothing
+  loads yet, need git-lfs first (`*.fbx *.png *.exr *.blend filter=lfs` in `.gitattributes`).
 - **Licences**: MakeHuman / MPFB assets (base mesh, targets, rigs, weights) are CC0. The MPFB code is GPL-3 but
   it never ships in the game; only its output does.
 
@@ -84,7 +85,9 @@ blender -b --factory-startup --python tools/blender/build_stadium_hero_props.py 
 ```
 
 Only what the game loads at runtime goes under `Resources/` (Unity ships that folder whole in the player). Authoring
-outputs nothing loads yet go to `Assets/Art/Hyperreal/` (imported, kept out of the build).
+outputs nothing loads yet go to `Assets/Art/Hyperreal/`, which is git-ignored: re-run the scripts to get them, or restore
+the bakes made for PR #73 with
+`git fetch origin pull/73/head && git restore --source=efd3ded05ba3aeffba78c60364099c700c3f8da9 -- OpenFifa/Assets/Art/Hyperreal OpenFifa/Assets/Art/Hyperreal.meta`.
 
 | Asset | FBX | Maps | Notes |
 |---|---|---|---|
@@ -116,7 +119,8 @@ blender -b --factory-startup --python tools/blender/build_hyperreal_hair_grooms.
 ```
 
 - `Resources/Art/Turf/Turf_Blades_Normal.png` is the only runtime turf map: a 1 m periodic tile used as the pitch
-  detail normal (`TurfTextures`, on the `OpenFifa/Turf` shader, tiers with `TurfDetailSize >= 512`). The bake re-centres it so its mean normal is +Z
+  detail normal (`TurfTextures`, on the `OpenFifa/Turf` shader, tiers with `TurfDetailSize >= 512`). It imports trilinear, so the mips
+  fade out smoothly with distance. The bake re-centres it so its mean normal is +Z
   (the mowing lean comes from the game's per-stripe base normal). The baked albedo is full-colour, not a neutral x2
   detail albedo, so it stays in `Art/Hyperreal/Turf/` with the AO and roughness.
 - Concrete (`Art/Hyperreal/Stadium/StadiumConcrete_*`) and the hair grooms (`Art/Hyperreal/Hair/`) are not wired into
