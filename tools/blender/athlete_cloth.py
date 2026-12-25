@@ -17,8 +17,8 @@ Vertex Color (`Col`) channel convention read by OpenFifaKit.shader and TinyNedoJ
 Usage (from the repo root):
   blender -b --factory-startup --python tools/blender/athlete_cloth.py -- \
       [--out OpenFifa/Assets/Art/Characters/Athlete/Athlete.fbx] \
-      [--normal-out OpenFifa/Assets/Art/Characters/Athlete/AthleteCloth_Normal.png] \
-      [--ao-out OpenFifa/Assets/Art/Characters/Athlete/AthleteCloth_AO.png] \
+      [--normal-out OpenFifa/Assets/Resources/Cloth/AthleteCloth_Normal.png] \
+      [--ao-out OpenFifa/Assets/Resources/Cloth/AthleteCloth_AO.png] \
       [--preview-dir /tmp/cloth_preview] [--report path.json] [--blend path.blend]
 """
 import argparse
@@ -74,8 +74,8 @@ def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     p = argparse.ArgumentParser()
     p.add_argument("--out", default="OpenFifa/Assets/Art/Characters/Athlete/Athlete.fbx")
-    p.add_argument("--normal-out", default="OpenFifa/Assets/Art/Characters/Athlete/AthleteCloth_Normal.png")
-    p.add_argument("--ao-out", default="OpenFifa/Assets/Art/Characters/Athlete/AthleteCloth_AO.png")
+    p.add_argument("--normal-out", default="OpenFifa/Assets/Resources/Cloth/AthleteCloth_Normal.png")
+    p.add_argument("--ao-out", default="OpenFifa/Assets/Resources/Cloth/AthleteCloth_AO.png")
     p.add_argument("--height-cm", type=float, default=183.0)
     p.add_argument("--build", choices=sorted(ab.BUILDS), default="average")
     p.add_argument("--name", default="Athlete")

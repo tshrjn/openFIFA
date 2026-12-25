@@ -15,8 +15,8 @@ using UnityEngine.Rendering;
 namespace OpenFifa.Editor
 {
     /// <summary>
-    /// Fast batchmode visual filmstrip renderer for EVERY animation clip in OpenFIFA (all Quaternius UAL1/UAL2
-    /// clips + all generated biomechanical football clips).
+    /// Fast batchmode visual filmstrip renderer for every clip in Animations/Generated (the polished Quaternius
+    /// clips and all generated football clips), as committed.
     /// Evaluates every Humanoid clip through Unity's real PlayableGraph (identical to PlayMode Animator) and
     /// renders a crisp 7-frame dual-angle (Top: 3/4 Front, Bottom: Side Profile) PNG filmstrip on the real
     /// dressed Athlete.fbx (3D NeDO jersey/shorts/hair/face) over a 0.5m pitch reference grid with a football
@@ -25,6 +25,8 @@ namespace OpenFifa.Editor
     /// Usage:
     ///   OPENFIFA_ANIM_OUT=/abs/out/dir xvfb-run -a -s "-screen 0 1280x720x24" "$UNITY" -batchmode -quit \
     ///     -projectPath OpenFifa -executeMethod OpenFifa.Editor.AnimationFilmstripCapture.CaptureAll
+    /// Set OPENFIFA_ANIM_REBUILD=1 to run FootballAnimationBuilder.BuildAll first. That rewrites every generated clip
+    /// and recreates Footballer.controller in the working tree.
     /// </summary>
     public static class AnimationFilmstripCapture
     {
@@ -56,8 +58,8 @@ namespace OpenFifa.Editor
                 outDir = Path.Combine(Path.GetTempPath(), "openfifa-anim-filmstrips");
             Directory.CreateDirectory(outDir);
 
-            // Rebuild all generated clips & Footballer.controller first so filmstrips reflect latest curves!
-            FootballAnimationBuilder.BuildAll();
+            if (Environment.GetEnvironmentVariable("OPENFIFA_ANIM_REBUILD") == "1")
+                FootballAnimationBuilder.BuildAll();
 
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -352,7 +354,7 @@ namespace OpenFifa.Editor
         {
             const string u1 = FootballAnimationBuilder.Ual1Path;
             const string u2 = FootballAnimationBuilder.Ual2Path;
-            return new List<ClipEntry>
+            var entries = new List<ClipEntry>
             {
                 // --- Locomotion & Stances (9) ---
                 new ClipEntry { Key = "01_Idle_Loop", Source = "Quaternius UAL1 CC0 (Polished)", Clip = LoadPolishedOrLib("Polished_Idle_Loop", u1, "Idle_Loop") },
@@ -380,6 +382,18 @@ namespace OpenFifa.Editor
                 new ClipEntry { Key = "21_GetUp", Source = "Quaternius UAL2 CC0 (Polished)", Clip = LoadPolishedOrLib("Polished_LayToIdle", u2, "LayToIdle") },
                 new ClipEntry { Key = "22_Celebrate", Source = "Procedural (FootballAnimationBuilder)", Clip = LoadGen("Gen_Celebrate"), Kind = AnimActionKind.Celebrate },
             };
+
+            // Everything else in Generated/ (skill moves, extra goalkeeper actions, celebrations, ...), without a ball.
+            var listed = new HashSet<AnimationClip>(entries.Where(e => e.Clip != null).Select(e => e.Clip));
+            int next = entries.Count + 1;
+            foreach (string path in AssetDatabase.FindAssets("t:AnimationClip", new[] { FootballAnimationBuilder.GeneratedDir })
+                         .Select(AssetDatabase.GUIDToAssetPath).OrderBy(x => x, StringComparer.Ordinal))
+            {
+                var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+                if (clip == null || !listed.Add(clip)) continue;
+                entries.Add(new ClipEntry { Key = $"{next++:00}_{clip.name}", Source = "Procedural (FootballAnimationBuilder)", Clip = clip });
+            }
+            return entries;
         }
     }
 }

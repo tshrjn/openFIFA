@@ -45,6 +45,8 @@ Shader "OpenFifa/HairOpaque"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile _ EVALUATE_SH_MIXED EVALUATE_SH_VERTEX
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
@@ -72,6 +74,15 @@ Shader "OpenFifa/HairOpaque"
                 return o;
             }
 
+            half3 ShellLight(half3 baseCol, half3 N, half3 T, half3 V, half3 dir, half3 lightCol, half ao)
+            {
+                half ndl = dot(N, dir);
+                half3 H = SafeNormalize(dir + V);
+                half dotTH = clamp(dot(T, H), -1.0, 1.0);
+                half spec = pow(sqrt(max(0.0, 1.0 - dotTH * dotTH)), 56.0) * _PrimarySpec * saturate(ndl * 2.0 + 0.25);
+                return baseCol * lightCol * saturate((ndl + 0.45) / 1.45) * ao + lightCol * spec * 0.55;
+            }
+
             half4 Frag(Vary i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
@@ -85,14 +96,22 @@ Shader "OpenFifa/HairOpaque"
                 half3 lightCol = L.color * L.distanceAttenuation * lerp(0.45, 1.0, L.shadowAttenuation);
                 half3 gi = SAMPLE_GI(0, i.vertexSH, N);
                 half3 baseCol = max(lerp(_BaseColor.rgb, _TipColor.rgb, i.col.r), half3(0.036, 0.030, 0.026)) * lerp(0.75, 1.18, strand);
-                half ndl = dot(N, L.direction);
-                half3 H = SafeNormalize(L.direction + V);
-                half dotTH = clamp(dot(T, H), -1.0, 1.0);
-                half spec = pow(sqrt(max(0.0, 1.0 - dotTH * dotTH)), 56.0) * _PrimarySpec * saturate(ndl * 2.0 + 0.25);
+                half ao = lerp(0.65, 1.0, i.col.g);
                 half fres = pow(1.0 - saturate(dot(N, V)), 2.8);
-                half3 col = baseCol * (gi + lightCol * saturate((ndl + 0.45) / 1.45)) * lerp(0.65, 1.0, i.col.g)
-                          + lightCol * spec * 0.55
+                half3 col = baseCol * gi * ao
+                          + ShellLight(baseCol, N, T, V, L.direction, lightCol, ao)
                           + (gi * 0.5 + half3(0.14, 0.16, 0.20)) * fres * _RimStrength * 0.28;
+            #if defined(_ADDITIONAL_LIGHTS)
+                // Stadium floodlights are additional lights, same as in OpenFifa/Hair (LOD0).
+                InputData inputData = (InputData)0;
+                inputData.positionWS = i.posWS;
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.posCS);
+                uint pixelLightCount = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(pixelLightCount)
+                    Light addL = GetAdditionalLight(lightIndex, i.posWS, half4(1, 1, 1, 1));
+                    col += ShellLight(baseCol, N, T, V, addL.direction, addL.color * addL.distanceAttenuation * addL.shadowAttenuation, ao);
+                LIGHT_LOOP_END
+            #endif
                 col = MixFog(col, i.fog);
                 bool finite = all(col >= 0.0 && col <= 1e5);
                 return half4(finite ? min(col, 4.5) : baseCol * 0.25, 1.0);

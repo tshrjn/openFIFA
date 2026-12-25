@@ -80,9 +80,9 @@ namespace OpenFifa.Gameplay
             {
                 case HairStyle.Curly:
                 case HairStyle.Afro:
+                case HairStyle.Braids:
                     return HairStyle.Curly;
                 case HairStyle.Tied:
-                case HairStyle.Braids:
                     return HairStyle.Tied;
                 default:
                     return HairStyle.Short;
@@ -132,7 +132,7 @@ namespace OpenFifa.Gameplay
             lodGroup.SetLODs(new[]
             {
                 new LOD(0.032f, new Renderer[] { mr0 }),
-                new LOD(0.008f, new Renderer[] { mr1 }),
+                new LOD(0f, new Renderer[] { mr1 }), // never culled, like the body: the shell is ~340 opaque triangles
             });
             lodGroup.RecalculateBounds();
 

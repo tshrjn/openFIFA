@@ -14,6 +14,7 @@ namespace OpenFifa.Gameplay
     ///   cached kernels &amp; buffers) and binds _RibbonPos / _RibbonNorm + _TINY_NEDO_HAIR_RODS directly
     ///   onto the OpenFifa/Hair material so the rendered 3D ponytail deforms live on the GPU!
     /// </summary>
+    [DefaultExecutionOrder(205)] // after the animation driver (100), replay (150) and camera (200) have posed the frame
     public sealed class TinyNedoHairSimulation : MonoBehaviour
     {
         public const string HairRodsComputePath = "Cloth/TinyNedoHairRods";
@@ -206,6 +207,13 @@ namespace OpenFifa.Gameplay
             bool teleported = instVel.sqrMagnitude > 225f;
             if (teleported) instVel = Vector3.zero;
             _smoothedHeadVel = Vector3.Lerp(_smoothedHeadVel, Vector3.ClampMagnitude(instVel, 10f), Mathf.Clamp01(dt * _damping));
+
+            // Nothing below is visible while LOD0 is not drawn; the rods reseed from the head pose when it returns.
+            if (_hairRenderer == null || !_hairRenderer.isVisible)
+            {
+                SetRodsBound(false);
+                return;
+            }
 
             float swayScale = _style == HairStyle.Tied ? 0.0028f : (_style == HairStyle.Curly ? 0.0018f : 0.0014f);
             Vector3 localLag = _hairRoot.InverseTransformDirection(-_smoothedHeadVel);

@@ -12,11 +12,15 @@ namespace OpenFifa.Gameplay
     public static class AthleteBody
     {
         /// <summary>
-        /// Stride of the locomotion clips on the athlete relative to the UAL2 mannequin (foot fore-aft excursion per
-        /// cycle, LocomotionClipMeasure -measureDump, 2026-11-14: walk 1.025, jog 1.049, sprint 1.057). The athlete's
-        /// legs are longer (hip to ankle 0.93 m vs 0.83 m) and Humanoid retargeting keeps joint angles.
+        /// Stride of the locomotion clips on the UAL2 mannequin relative to the athlete, which the gait table
+        /// (<see cref="LocomotionGaitTable"/>) is measured on. Foot fore-aft excursion per cycle, LocomotionClipMeasure
+        /// -measureDump, 2026-11-14: athlete / mannequin = walk 1.025, jog 1.049, sprint 1.057. The athlete's legs are
+        /// longer (hip to ankle 0.93 m vs 0.83 m) and Humanoid retargeting keeps joint angles.
         /// </summary>
-        public const float GaitScale = 1.05f;
+        public const float MannequinGaitScale = 1f / 1.05f;
+
+        /// <summary>Value for <see cref="PlayerAnimationDriver.GaitScale"/> on this model.</summary>
+        public static float GaitScaleFor(GameObject model) => IsAthlete(model) ? 1f : MannequinGaitScale;
 
         /// <summary>Reference height (cm) of the unscaled Athlete.fbx (1.83 m).</summary>
         public const float ReferenceHeightCm = 183f;

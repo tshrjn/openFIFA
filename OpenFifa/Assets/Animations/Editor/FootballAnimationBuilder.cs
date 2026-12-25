@@ -58,6 +58,24 @@ namespace OpenFifa.Editor
             ("Right Little 1 Stretched", -0.38f), ("Right Little 2 Stretched", -0.52f),
         };
 
+        /// <summary>
+        /// Clip property name of a <see cref="HumanTrait.MuscleName"/>. Body muscles use the same name, but fingers do
+        /// not: "Left Index 1 Stretched" is "LeftHand.Index.1 Stretched" in a clip. Unity accepts the wrong name
+        /// silently as a plain Animator float, so the fingers never move.
+        /// </summary>
+        public static string ClipMuscleName(string muscle)
+        {
+            string[] parts = muscle.Split(new[] { ' ' }, 3);
+            if (parts.Length < 3 || (parts[0] != "Left" && parts[0] != "Right")) return muscle;
+            switch (parts[1])
+            {
+                case "Thumb": case "Index": case "Middle": case "Ring": case "Little":
+                    return $"{parts[0]}Hand.{parts[1]}.{parts[2]}";
+                default:
+                    return muscle;
+            }
+        }
+
         [MenuItem("OpenFootball/Animation/Build Footballer Animator")]
         public static void BuildAll()
         {
@@ -312,7 +330,7 @@ namespace OpenFifa.Editor
             foreach (var kv in curves)
             {
                 SmoothCurve(kv.Value, loop);
-                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), kv.Key), kv.Value);
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), ClipMuscleName(kv.Key)), kv.Value);
             }
 
             ApplyClipSettings(clip, outLen, loop, contactTime);
@@ -397,7 +415,7 @@ namespace OpenFifa.Editor
                     curve.AddKey(new Keyframe(k.Time, v));
                 }
                 SmoothCurve(curve, spec.Loop);
-                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), ch), curve);
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), ClipMuscleName(ch)), curve);
             }
             if (clampedCount > 0)
                 Debug.LogWarning($"[FootballAnimationBuilder] {spec.ClipName}: {clampedCount} leg muscle key(s) clamped at +/-1.0 — verify range!");
@@ -411,7 +429,7 @@ namespace OpenFifa.Editor
                     mName.Contains("Ring") || mName.Contains("Little") || mName.Contains("Eye") || mName.Contains("Jaw"))
                     continue;
                 var c = AnimationCurve.Constant(0f, spec.Length, Mathf.Clamp(neutral.Get(mName), -1f, 1f));
-                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), mName), c);
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), ClipMuscleName(mName)), c);
             }
 
             // Dynamic per-keyframe hand curl support (e.g. fist-pump -> open Bellingham palm salute!) or relaxed default
@@ -430,13 +448,13 @@ namespace OpenFifa.Editor
                         fc.AddKey(new Keyframe(k.Time, Mathf.Clamp(fv, -1f, 1f)));
                     }
                     SmoothCurve(fc, spec.Loop);
-                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), fch), fc);
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), ClipMuscleName(fch)), fc);
                 }
                 else
                 {
                     float v = spec.HandOpenOverride.HasValue ? spec.HandOpenOverride.Value : defaultCurl;
                     var c = AnimationCurve.Constant(0f, spec.Length, Mathf.Clamp(v, -1f, 1f));
-                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), fch), c);
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(string.Empty, typeof(Animator), ClipMuscleName(fch)), c);
                 }
             }
 

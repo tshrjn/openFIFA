@@ -504,7 +504,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             cam.transform.position = aim + fwd * CloseDistance + side * (0.25f * CloseDistance) + Vector3.up * 0.1f;
             cam.transform.LookAt(aim);
             // Broadcast telephoto bokeh (f/3.5, 58mm) focused on foreground player so player stays razor-sharp while softening crowd!
-            SetCloseupBokeh(true, Mathf.Max(1.0f, Vector3.Distance(cam.transform.position, aim) * 0.62f), 3.5f, 58f);
+            SetCloseupBokeh(true, Mathf.Max(1.0f, Vector3.Distance(cam.transform.position, aim)), 3.5f, 58f);
 
             yield return new WaitForEndOfFrame();
             Save(Path.Combine(OutputDir, file));

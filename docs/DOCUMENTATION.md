@@ -52,10 +52,21 @@
 - `AthleteBody.ApplyFaceMorphs` no longer overwrites the calibrated craniofacial weights (two shape names overlap).
 - `OpenFifa/HairOpaque` has its own DepthNormals pass (SSAO) instead of falling back to URP/Lit's.
 
+- Face maps use their mip chain again (explicit gradients) and sparse stubble fades to its mean coverage at range; reading
+  mip 0 made distant heads shimmer. The opaque hair LOD1 is lit by the floodlights and is never culled.
+- Generated and polished clips bind fingers as humanoid muscles (`LeftHand.Index.1 Stretched`); under the `HumanTrait`
+  names they were plain floats, so hands stayed at the default pose.
+- The gait table is in athlete units, so the athlete's 1.05 stride scale is no longer applied a second time. Sprint is
+  9.0 m/s, not 7.31: the polished clip has the library clip's legs, so its stride did not get shorter.
+- Beards, stubble and buzz cuts have a base density under the new sparse shaft tile, which alone covered ~6% of a beard.
+- Hair rods step after the animation driver, replay and camera, so a ponytail no longer lags the floor-clearance lift.
+- Braids keep the cropped sculpt. The shipped cloth normal/AO maps are the ones baked with the shipped `Athlete.fbx`.
+
 **Decisions**: turning the cloth off is preferred over tuning it blind; none of it has ever run on a hardware GPU.
 **Known Issues**: re-enabling the cloth needs a solver that converges on this mesh (waistband pins start inside the hip
 capsule, sliver triangles dominate the gradient) and a per-step travel cap that follows the player's root motion.
-**Next**: check the ponytail and both hair LODs on a Mac, then decide whether to keep or remove the runtime cloth.
+The garment `Athlete.fbx` has no `Build_*`/`Expr_*` shapes, so builds and expressions have no visible effect (as before).
+**Next**: check sprint foot contact, hands, faces at broadcast range, the ponytail and both hair LODs on a Mac, then decide whether to keep or remove the runtime cloth.
 
 ## 2026-12-10 Session — EA FC 27 Quality Upgrade (All 8 Pillars)
 

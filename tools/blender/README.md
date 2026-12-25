@@ -64,8 +64,8 @@ The script takes about 7 s and is deterministic. It runs these steps:
 ```bash
 blender -b --factory-startup --python tools/blender/athlete_cloth.py -- \
     [--out OpenFifa/Assets/Art/Characters/Athlete/Athlete.fbx] \
-    [--normal-out OpenFifa/Assets/Art/Characters/Athlete/AthleteCloth_Normal.png] \
-    [--ao-out OpenFifa/Assets/Art/Characters/Athlete/AthleteCloth_AO.png] \
+    [--normal-out OpenFifa/Assets/Resources/Cloth/AthleteCloth_Normal.png] \
+    [--ao-out OpenFifa/Assets/Resources/Cloth/AthleteCloth_AO.png] \
     [--preview-dir /tmp/cloth_preview] [--report out.json]
 ```
 
@@ -76,10 +76,16 @@ and DAT contact truncation), bakes high-res tangent-space Normal (`1024x1024`) a
 standardized Kit UV0 atlas (front/back torso, left/right sleeves, shorts), transfers smooth `game_engine` skeleton
 weights with strict collar-yoke and per-leg shorts separation, encodes Vertex Color channels (`R=Tiny-NeDO pin`,
 `G=garment ID 0/0.65/1.0`, `B=AO`, `A=exterior`), prunes deep hidden interior torso faces, and exports skinned
-`Athlete_LOD0/1/2` (~22.8k / 8.6k / 3.4k tris) within iPad budgets.
+`Athlete_LOD0/1/2` (~17.0k / 7.7k / 3.4k tris) within iPad budgets.
 
-Copy the baked `AthleteCloth_Normal.png` and `AthleteCloth_AO.png` into `OpenFifa/Assets/Resources/Cloth/` so
-`AthleteBody.ApplyGarmentMaps` binds them automatically in player builds. Runtime GPU cloth (`TinyNedoJerseyCloth`)
+The maps go straight to `Resources/Cloth/`, where `AthleteBody.ApplyGarmentMaps` loads them. Commit them together with
+the FBX of the same run. `athlete_body.py` builds only the body this script starts from, but its default `--out` is the
+same `Athlete.fbx`: pass another path, or the 3D kit is lost.
+
+The face maps, `AthleteFace_MicroTile.png` and `AthleteCloth_KnitTile.png` come from `generate_face_maps.py` (plain
+Python with numpy and Pillow).
+
+ Runtime GPU cloth (`TinyNedoJerseyCloth`)
 uses the compressed Apache-2.0 `tiny_nedo_v2_w32.f16.bytes` (`22.5 KB`) / `tiny_nedo_v3_w32.f16.bytes` (`26.8 KB`)
 weights and compute shaders in `OpenFifa/Assets/Resources/Cloth/`. It is off by default
 (`TinyNedoJerseyCloth.GlobalEnabled`): the solver does not yet converge on this garment mesh, so matches render the

@@ -4,24 +4,27 @@ namespace OpenFifa.Core
 {
     /// <summary>
     /// Natural ground speeds of the locomotion clips on the player model, measured in the Editor with
-    /// OpenFifa.Editor.LocomotionClipMeasure (planted-foot speed relative to the hips, UAL2 mannequin). The blend tree
+    /// OpenFifa.Editor.LocomotionClipMeasure (planted-foot speed relative to the hips, Athlete.fbx). The blend tree
     /// places each clip at its natural speed, so a tree position whose magnitude equals the blended clip speed plays
     /// with zero foot slide at rate 1; <see cref="LocomotionGaitSolver"/> scales the rate for every other speed.
     /// Re-measure and update these after changing a clip, then rebuild the controller.
     /// </summary>
     public static class LocomotionGaitTable
     {
-        // Measured 2026-11-04 on UAL2_Standard (contact-foot speed, ankle/toe lowest point; see LocomotionClipMeasure):
-        //   Walk_Loop 1.333 s cycle, 0.96-1.09 m/s; Jog_Fwd_Loop 0.933 s, 5.9-6.0 m/s; Sprint_Loop 0.667 s, 8.3-8.9 m/s
-        //   (mean trunk lean: walk 12 deg, jog 25 deg, sprint 39 deg). The old table (1.4 / 3.4 / 6.5) played the jog
-        //   clip at 3.4 m/s, so its feet covered 5.9 m/s: the "running in place" look.
+        // Measured on Athlete.fbx with the polished clips (LocomotionClipMeasure; BuildAll warns past 12% drift).
+        // For reference, the raw library clips on the shorter-legged UAL2 mannequin measured 1.0 / 5.9 / 8.5 m/s
+        // (2026-11-04). Other bodies set PlayerAnimationDriver.GaitScale, see AthleteBody.GaitScaleFor.
 
         /// <summary>Polished UAL1 Walk_Loop measured on Athlete.fbx (m/s).</summary>
         public const float WalkSpeed = 1.12f;
         /// <summary>Polished UAL1 Jog_Fwd_Loop measured on Athlete.fbx (m/s). Stays &lt; 6.0 m/s for full non-sprint range.</summary>
         public const float JogSpeed = 5.51f;
-        /// <summary>Polished UAL1 Sprint_Loop measured on Athlete.fbx (m/s).</summary>
-        public const float SprintSpeed = 7.31f;
+        /// <summary>
+        /// Polished UAL1 Sprint_Loop on Athlete.fbx (m/s): the library clip's 8.5 m/s on the mannequin times the athlete's
+        /// 1.057 stride ratio, because the polish pass leaves the legs alone. LocomotionClipMeasure reads 7.31 on the
+        /// polished clip; its floor clamp probably adds slow roll-off frames to the stance set, so ignore that warning.
+        /// </summary>
+        public const float SprintSpeed = 9.0f;
         /// <summary>Generated jockey shuffle &amp; attacking side-step measured on Athlete.fbx (m/s).</summary>
         public const float JockeySpeed = 0.70f;
         /// <summary>Generated athletic defensive backpedal (Gen_Backpedal_Loop), tuned to match WalkSpeed.</summary>

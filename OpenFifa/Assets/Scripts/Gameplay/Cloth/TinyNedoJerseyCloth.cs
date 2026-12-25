@@ -17,6 +17,7 @@ namespace OpenFifa.Gameplay
     /// - Zero-readback StructuredBuffer output to OpenFifa/Kit Forward, Shadow, Depth &amp; MotionVectors.
     /// </summary>
     [DisallowMultipleComponent]
+    [DefaultExecutionOrder(205)] // after the animation driver (100), replay (150) and camera (200) have posed the frame
     public sealed class TinyNedoJerseyCloth : MonoBehaviour
     {
         public const string WeightsV2ResourcePath = "Cloth/tiny_nedo_v2_w32.f16";

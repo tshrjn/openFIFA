@@ -170,6 +170,57 @@ namespace OpenFifa.Tests.Editor
         }
 
         [Test]
+        public void ClipMuscleName_FingersUseTheClipForm_BodyMusclesAreUnchanged()
+        {
+            Assert.AreEqual("LeftHand.Index.1 Stretched", FootballAnimationBuilder.ClipMuscleName("Left Index 1 Stretched"));
+            Assert.AreEqual("RightHand.Thumb.Spread", FootballAnimationBuilder.ClipMuscleName("Right Thumb Spread"));
+            Assert.AreEqual("Left Upper Leg Front-Back", FootballAnimationBuilder.ClipMuscleName("Left Upper Leg Front-Back"));
+            Assert.AreEqual("RootT.y", FootballAnimationBuilder.ClipMuscleName("RootT.y"));
+        }
+
+        [Test]
+        public void GeneratedClips_BindFingersAsHumanoidMuscles()
+        {
+            var muscles = new System.Collections.Generic.HashSet<string>(HumanTrait.MuscleName.Select(FootballAnimationBuilder.ClipMuscleName));
+            int clips = 0;
+            foreach (string guid in AssetDatabase.FindAssets("t:AnimationClip", new[] { FootballAnimationBuilder.GeneratedDir }))
+            {
+                var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(AssetDatabase.GUIDToAssetPath(guid));
+                clips++;
+                foreach (var b in AnimationUtility.GetCurveBindings(clip).Where(b => b.type == typeof(Animator)))
+                    Assert.IsTrue(b.propertyName.StartsWith("Root") || muscles.Contains(b.propertyName),
+                        $"{clip.name}: '{b.propertyName}' is not a humanoid muscle, so it would animate nothing");
+            }
+            Assert.GreaterOrEqual(clips, 43);
+        }
+
+        [Test]
+        public void GaitScaleFor_AthleteIsTheReferenceBody_MannequinStridesShorter()
+        {
+            Assert.AreEqual(1f, AthleteBody.GaitScaleFor(LoadAthlete()), 1e-6f, "the gait table is measured on Athlete.fbx");
+            var other = new GameObject("mannequin");
+            try { Assert.Less(AthleteBody.GaitScaleFor(other), 1f); }
+            finally { Object.DestroyImmediate(other); }
+        }
+
+        [Test]
+        public void SprintClip_BlendPosition_MatchesTheGaitTable()
+        {
+            var ctrl = AssetDatabase.LoadAssetAtPath<UnityEditor.Animations.AnimatorController>(FootballAnimationBuilder.ControllerPath);
+            var loco = ctrl.layers[0].stateMachine.states.First(s => s.state.name == AnimStateNames.Locomotion).state;
+            var tree = (UnityEditor.Animations.BlendTree)loco.motion;
+            float top = tree.children.Max(c => c.position.y);
+            Assert.AreEqual(LocomotionGaitTable.SprintSpeed, top, 1e-3f, "rebuild or edit the controller after changing the table");
+        }
+
+        [Test]
+        public void HairMesh_Braids_UsesTheCroppedSculptNotThePonytail()
+        {
+            Assert.AreEqual(HairCapBuilder.GetMesh(HairStyle.Curly).vertexCount, HairCapBuilder.GetMesh(HairStyle.Braids).vertexCount);
+            Assert.AreNotEqual(HairCapBuilder.GetMesh(HairStyle.Tied).vertexCount, HairCapBuilder.GetMesh(HairStyle.Braids).vertexCount);
+        }
+
+        [Test]
         public void ReplaceSlots_SwapsOnlyTheKitSlot_KeepsTheEyeMaterial()
         {
             var shader = Shader.Find("OpenFifa/Kit");

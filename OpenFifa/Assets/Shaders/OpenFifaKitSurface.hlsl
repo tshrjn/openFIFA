@@ -518,6 +518,10 @@ void KitPaintHead(
     float2 p = kp.xy;
     float nz = (kp.z - (-0.012)) / max(_HeadParams.w, 0.01);
     half onHead = k.torsoW * KitSoftStep(0.085, kp.y, 0.004) * skin;
+    // Derivatives must be taken before the branch; the face maps then sample with explicit gradients, so they keep
+    // their mip chain. Reading mip 0 here makes a 10 px broadcast head skip ~100 texels per pixel and shimmer.
+    float2 faceDx = ddx(k.clothUV), faceDy = ddy(k.clothUV);
+    float2 headDx = ddx(k.kitPos.xy), headDy = ddy(k.kitPos.xy);
     // Early-out for iPad TBDR performance: 85% of screen pixels (jerseys, shorts, limbs, boots) skip ALL face math!
     UNITY_BRANCH if (onHead <= 0.001) return;
 
@@ -528,27 +532,30 @@ void KitPaintHead(
     int hairStyle = (int)round(_HeadStyle.x);
     int facial = (int)round(_HeadStyle.y);
 
-    // Explicit LOD 0 / mip-safe sampling inside UNITY_BRANCH (zero derivative warnings, razor-sharp 2K/4K detail!)
     float2 faceUV = k.clothUV;
     half4 detailMask = (_HasFaceDetailMask > 0.5)
-        ? SAMPLE_TEXTURE2D_LOD(_FaceDetailMask, sampler_LinearClamp, faceUV, 0)
+        ? SAMPLE_TEXTURE2D_GRAD(_FaceDetailMask, sampler_LinearClamp, faceUV, faceDx, faceDy)
         : half4(1.0, 0.30, 0.5, 0.5);
     half3 sampledFaceN = (_HasFaceDetailNormal > 0.5)
-        ? UnpackNormalScale(SAMPLE_TEXTURE2D_LOD(_FaceDetailNormal, sampler_LinearClamp, faceUV, 0), _FaceDetailNormalScale * _FaceDetailStrength)
+        ? UnpackNormalScale(SAMPLE_TEXTURE2D_GRAD(_FaceDetailNormal, sampler_LinearClamp, faceUV, faceDx, faceDy), _FaceDetailNormalScale * _FaceDetailStrength)
         : half3(0.0, 0.0, 1.0);
 
     // Seamless 512px micro-pore & directional stubble tile (gives crisp 0.30mm dermal pores + real stubble shafts at portrait range!)
     half4 microPore = (_HasFaceMicroTile > 0.5)
-        ? SAMPLE_TEXTURE2D_LOD(_FaceMicroTile, sampler_LinearRepeat, faceUV * 16.0, 0)
+        ? SAMPLE_TEXTURE2D_GRAD(_FaceMicroTile, sampler_LinearRepeat, faceUV * 16.0, faceDx * 16.0, faceDy * 16.0)
         : half4(0.5, 0.5, 0.5, 1.0);
     half4 microStub = (_HasFaceMicroTile > 0.5)
-        ? SAMPLE_TEXTURE2D_LOD(_FaceMicroTile, sampler_LinearRepeat, faceUV * 13.5, 0)
+        ? SAMPLE_TEXTURE2D_GRAD(_FaceMicroTile, sampler_LinearRepeat, faceUV * 13.5, faceDx * 13.5, faceDy * 13.5)
         : half4(0.5, 0.5, 0.5, 1.0);
+    // The shaft channel is thresholded below, so its mip average is darker than the average of the close-up result.
+    // Past ~1 texel per pixel fade to the value that gives the same mean coverage as the close-up shafts.
+    float stubTexelsPerPixel = sqrt(max(dot(faceDx, faceDx), dot(faceDy, faceDy))) * (13.5 * 512.0);
+    microStub.b = lerp(0.015, microStub.b, saturate(1.5 - 0.5 * stubTexelsPerPixel));
 
     // Optional custom 2K/4K scanned face albedo override
     if (_HasFaceAlbedoOverride > 0.5)
     {
-        half3 customCol = SAMPLE_TEXTURE2D_LOD(_FaceAlbedoOverride, sampler_LinearClamp, faceUV, 0).rgb;
+        half3 customCol = SAMPLE_TEXTURE2D_GRAD(_FaceAlbedoOverride, sampler_LinearClamp, faceUV, faceDx, faceDy).rgb;
         albedo = lerp(albedo, customCol, onHead);
     }
 
@@ -568,7 +575,9 @@ void KitPaintHead(
 
     float strands = KitValueNoise(kp * float3(720.0, 90.0, 720.0));
     // Crisp mip-safe scalp/buzz follicle stipple from tiled micro-stubble texture (never collapses to flat mud!)
-    half scalpFollicles = saturate(microStub.b * 1.35 + (strands - 0.5) * 0.22);
+    // The tile's shaft channel is zero for ~90% of texels, so shafts sit on a base density; without it a full beard
+    // covers only ~6% of the skin and reads as clean-shaven.
+    half scalpFollicles = saturate(0.45 + microStub.b * 1.35 + (strands - 0.5) * 0.22);
 
     // --- Scalp base & barbershop skin-fade with WIDE clean ear clearance (ZERO dark hair bleed onto ears!) ---
     float hairline = lerp(0.150, 0.286, smoothstep(-0.55, 0.72, nz)) + _HeadStyle.z;
@@ -600,7 +609,7 @@ void KitPaintHead(
 
     // --- Crisp Tiled Directional Follicle Facial Hair (ZERO fwidth mud-smudge collapse!) ---
     float edgeNoise = (KitValueNoise(kp * float3(260.0, 260.0, 260.0)) - 0.5) * 0.007;
-    half stubbleShafts = saturate(microStub.b * 1.45);
+    half stubbleShafts = saturate(0.38 + microStub.b * 1.45);
     half stubbleFine = smoothstep(0.18, 0.68, stubbleShafts);
     float jawLine = kp.y + edgeNoise * 1.6 - 0.78 * max(ax - 0.027, 0.0);
     half cheekTaper = smoothstep(0.184, 0.136, jawLine);
@@ -700,8 +709,9 @@ void KitPaintHead(
     float browArchY = 0.2405 + 0.0066 * sin(browU * 2.55) - 0.0020 * browU * browU;
     float browV = saturate((kp.y - (browArchY - 0.0056)) / 0.0112);
     float2 browAtlasUV = float2(0.50 + browU * 0.495, browV);
+    const float2 browScale = float2(0.495 / 0.048, 1.0 / 0.0112);
     half4 browSample = (_HasFaceIrisBrow > 0.5)
-        ? SAMPLE_TEXTURE2D_LOD(_FaceIrisBrowTex, sampler_LinearClamp, browAtlasUV, 0)
+        ? SAMPLE_TEXTURE2D_GRAD(_FaceIrisBrowTex, sampler_LinearClamp, browAtlasUV, headDx * browScale, headDy * browScale)
         : half4(1.0 - smoothstep(0.25, 0.5, abs(browV - 0.5)), 0.8, 1.0, 1.0);
     half browBounds = smoothstep(0.007, 0.012, ax) * smoothstep(0.056, 0.047, ax)
                     * smoothstep(0.0, 0.10, browV) * smoothstep(1.0, 0.90, browV);

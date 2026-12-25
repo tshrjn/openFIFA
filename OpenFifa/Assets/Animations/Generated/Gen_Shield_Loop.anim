@@ -1848,7 +1848,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Thumb 1 Stretched
+    attribute: LeftHand.Thumb.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -1878,7 +1878,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Index 1 Stretched
+    attribute: LeftHand.Index.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -1908,7 +1908,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Index 2 Stretched
+    attribute: LeftHand.Index.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -1938,7 +1938,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Middle 1 Stretched
+    attribute: LeftHand.Middle.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -1968,7 +1968,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Middle 2 Stretched
+    attribute: LeftHand.Middle.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -1998,7 +1998,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Ring 1 Stretched
+    attribute: LeftHand.Ring.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2028,7 +2028,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Ring 2 Stretched
+    attribute: LeftHand.Ring.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2058,7 +2058,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Little 1 Stretched
+    attribute: LeftHand.Little.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2088,7 +2088,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Little 2 Stretched
+    attribute: LeftHand.Little.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2118,7 +2118,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Thumb 1 Stretched
+    attribute: RightHand.Thumb.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2148,7 +2148,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Index 1 Stretched
+    attribute: RightHand.Index.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2178,7 +2178,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Index 2 Stretched
+    attribute: RightHand.Index.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2208,7 +2208,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Middle 1 Stretched
+    attribute: RightHand.Middle.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2238,7 +2238,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Middle 2 Stretched
+    attribute: RightHand.Middle.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2268,7 +2268,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Ring 1 Stretched
+    attribute: RightHand.Ring.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2298,7 +2298,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Ring 2 Stretched
+    attribute: RightHand.Ring.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2328,7 +2328,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Little 1 Stretched
+    attribute: RightHand.Little.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -2358,7 +2358,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Little 2 Stretched
+    attribute: RightHand.Little.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -3003,163 +3003,163 @@ AnimationClip:
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 3531981782
+      attribute: 97
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 3294825008
+      attribute: 101
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 1568762929
+      attribute: 103
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 1208518417
+      attribute: 105
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 3521831184
+      attribute: 107
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 485733141
+      attribute: 109
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 2232538388
+      attribute: 111
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 85954593
+      attribute: 113
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 2633889312
+      attribute: 115
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 3741857278
+      attribute: 117
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 3387882520
+      attribute: 121
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 1343003161
+      attribute: 123
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 2108727837
+      attribute: 125
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 3830629404
+      attribute: 127
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 4235175327
+      attribute: 129
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 1703789470
+      attribute: 131
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 816297261
+      attribute: 133
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
     - serializedVersion: 2
       path: 0
-      attribute: 2839925548
+      attribute: 135
       script: {fileID: 0}
       typeID: 95
-      customType: 0
+      customType: 8
       isPPtrCurve: 0
       isIntCurve: 0
       isSerializeReferenceCurve: 0
@@ -5070,7 +5070,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Thumb 1 Stretched
+    attribute: LeftHand.Thumb.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5100,7 +5100,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Index 1 Stretched
+    attribute: LeftHand.Index.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5130,7 +5130,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Index 2 Stretched
+    attribute: LeftHand.Index.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5160,7 +5160,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Middle 1 Stretched
+    attribute: LeftHand.Middle.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5190,7 +5190,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Middle 2 Stretched
+    attribute: LeftHand.Middle.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5220,7 +5220,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Ring 1 Stretched
+    attribute: LeftHand.Ring.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5250,7 +5250,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Ring 2 Stretched
+    attribute: LeftHand.Ring.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5280,7 +5280,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Little 1 Stretched
+    attribute: LeftHand.Little.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5310,7 +5310,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Left Little 2 Stretched
+    attribute: LeftHand.Little.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5340,7 +5340,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Thumb 1 Stretched
+    attribute: RightHand.Thumb.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5370,7 +5370,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Index 1 Stretched
+    attribute: RightHand.Index.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5400,7 +5400,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Index 2 Stretched
+    attribute: RightHand.Index.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5430,7 +5430,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Middle 1 Stretched
+    attribute: RightHand.Middle.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5460,7 +5460,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Middle 2 Stretched
+    attribute: RightHand.Middle.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5490,7 +5490,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Ring 1 Stretched
+    attribute: RightHand.Ring.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5520,7 +5520,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Ring 2 Stretched
+    attribute: RightHand.Ring.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5550,7 +5550,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Little 1 Stretched
+    attribute: RightHand.Little.1 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
@@ -5580,7 +5580,7 @@ AnimationClip:
       m_PreInfinity: 2
       m_PostInfinity: 2
       m_RotationOrder: 4
-    attribute: Right Little 2 Stretched
+    attribute: RightHand.Little.2 Stretched
     path: 
     classID: 95
     script: {fileID: 0}
