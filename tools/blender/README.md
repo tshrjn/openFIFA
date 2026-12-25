@@ -74,9 +74,10 @@ The script takes about 7 s and is deterministic. It runs these steps:
 ## Hyperreal props: stadium hero props
 
 Shared helpers live in `hyperreal_lib.py` (Cycles/AgX setup, blender-assembly sweeps and checks, high-to-low baking,
-Unity FBX export and re-import verification, numpy grass). The scripts run in stages so a single stage can be
-re-run. Editable `.blend` files and inspection renders go to the review directory (default
-`~/GameDev/review/blender-hyperreal/track_a`, `track_b` for turf and hair, override with `--review`), never into git.
+Unity FBX export and re-import verification, numpy grass) and `hyperreal_capture.py` (orthographic capture, PNG output
+and downsampling). The scripts run in stages so a single stage can be re-run. Editable `.blend` files and inspection
+renders go to the review directory (default `~/GameDev/review/blender-hyperreal/track_a`, `track_b` for turf and hair,
+override with `--review`), never into git.
 The bake and export stages write straight over the maps and FBX in `Assets/`, also at low `--samples` / `--res`: check
 `git status` after a trial run.
 
@@ -111,7 +112,7 @@ build keeps their keyword variants; add a keep material if you bind a new keywor
 - Commit runtime maps at their import size (dugout 1024, turf 512): the importer drops anything above it.
 - The dugout seats are neutral grey so they clash with no club: the dugout does not take club colours. The committed
   `Dugout_Albedo.png` was recoloured to match `mat_leather()`, so a `stadium_dugout.blend` built before that needs
-  `--stage build,bake,export`: `bake` alone brings the crimson seats back, and without `export` the new maps may not fit
+  `--only dugout --stage build,bake,export`: `bake` alone brings the crimson seats back, and without `export` the new maps may not fit
   the committed FBX (Blender versions pack the UVs differently).
 - Axes: exported with -Z forward / Y up and the space transform baked, so the Unity import has rotation 0 and scale 1.
   Blender +Y (goal depth, dugout back) becomes Unity -Z, and Blender +X becomes Unity -X.
