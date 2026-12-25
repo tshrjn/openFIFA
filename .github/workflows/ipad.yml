@@ -2,7 +2,7 @@
 # Job 1 (Linux) exports the Xcode projects with Unity; jobs 2-3 (macOS, Xcode 26) never run Unity.
 # See docs/IPAD_PIPELINE.md.
 name: ipad
-run-name: "ipad #${{ inputs.build_number || github.run_id }} (${{ inputs.upload && 'testflight' || 'check' }})"
+run-name: "ipad #${{ inputs.build_number || github.run_id }} (${{ inputs.upload && 'testflight' || 'check' }}, roster packs: ${{ inputs.roster_packs || 'exclude' }})"
 
 on:
   workflow_dispatch:
@@ -19,6 +19,11 @@ on:
         description: simulator build, launch check, screenshots and video
         type: boolean
         default: true
+      roster_packs:
+        description: real-league packs and the commentary clips naming their players (exclude = only the fictional league)
+        type: choice
+        options: [exclude, include]
+        default: exclude
 
 permissions:
   contents: read
@@ -83,6 +88,7 @@ jobs:
             -ipadOutDir build/ipad
             -ipadBuildNumber ${{ env.BUILD_NUMBER }}
             -appleTeamId ${{ vars.APPLE_TEAM_ID }}
+            -ipadRosterPacks ${{ inputs.roster_packs || 'exclude' }}
 
       # tar keeps exec bits and symlinks that upload-artifact would drop.
       - name: Pack Xcode projects
@@ -92,6 +98,17 @@ jobs:
             [ -d "build/ipad/$k" ] && tar -czf "build/xcode-$k.tgz" -C "build/ipad/$k" .
           done
           ls -lh build/*.tgz
+
+      # Checks the export itself, so a -ipadRosterPacks flag that got lost cannot reach TestFlight.
+      - name: Check that no real-league pack is in the export
+        if: inputs.roster_packs != 'include'
+        run: |
+          for k in device simulator; do
+            [ -d "build/ipad/$k" ] || continue
+            r="build/ipad/$k/Data/Raw/Rosters"
+            [ -f "$r/default_league.json" ] || { echo "::error::$r/default_league.json is missing"; exit 1; }
+            [ ! -e "$r/Packs" ] || { echo "::error::$r/Packs is still in the export"; exit 1; }
+          done
 
       - uses: actions/upload-artifact@v4
         if: inputs.upload

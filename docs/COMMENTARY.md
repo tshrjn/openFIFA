@@ -114,7 +114,9 @@ GitHub Release tag that holds exactly those files. The `.ogg` files are git-igno
   `clipsRelease`, creates the release with `gh`), then commit `index.json`. A render that changed any clip clears
   `clipsRelease` until you pack again.
 - On a build machine: `tools/commentary/fetch_clips.sh` downloads the asset, checks every sha256 against the index
-  and installs it into StreamingAssets. The iPad workflow runs it before the Unity export. Tests and captures do not
+  and installs it into StreamingAssets. The iPad workflow runs it before the Unity export. With
+  `-ipadRosterPacks exclude` (that workflow's default) the export then drops every clip except `line.*` and the
+  fictional league's own `name.*`/`team.*` clips (`RosterPackExport.StripPackNameClips`). Tests and captures do not
   need the clips: line choice reads only `index.json`, so `commentary.txt` is the same with or without them.
 - `python3 tools/commentary/clips.py verify` checks local clips against the index.
 

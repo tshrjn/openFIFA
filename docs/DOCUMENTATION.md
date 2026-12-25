@@ -36,6 +36,25 @@
 
 ## Log
 
+## 2026-12-25 Session — iPad CI ships only the fictional league by default (PR #78)
+
+**Status**: In review (needs a Unity compile check and screenshots; CI's Unity jobs skip without a license)
+**Changes**: `ipad.yml` (`roster_packs` input, check of the finished export), `ci/ipad/ship.sh` (`--roster-packs`),
+`RosterPackExport.StripPackNameClips`, `IosBuild`, `RosterPackExportTests`, `docs/{IPAD_PIPELINE,COMMENTARY,ROSTER_FORMAT}.md`.
+**Decisions**:
+- `ipad.yml` and `ship.sh` default to `exclude`; a local `IosBuild` run keeps `include` and logs it.
+- `exclude` also strips the 1,536 commentary clips that speak real players and clubs. Names are kept by allow-list
+  (the fictional league), so a new kind of name clip is dropped until `NameClipPrefixes` lists it.
+**Known Issues**:
+- No real Unity export has run yet. Checked so far: tests in a .NET harness, a compile against the Unity 6000.3.10f1 DLLs,
+  and a strip of the real clips.
+- `openfifa-ci.yml`'s `platform-builds` job strips nothing. Some ids in the binary still derive from real names or clubs
+  (`ClubCrest.StyleFor` codes, skill-move ids in `AnimationVariantCatalog`).
+**Next**: on the first `ship.sh --check`, look for `removed 1 league pack(s) and 1536 name clip(s)` in the export log and
+`opd` teams in the screenshots.
+
+---
+
 ## 2026-12-24 Session — Hyperreal Blender hero props (PR #73)
 
 **Status**: In review (needs a Unity compile, EditMode run and screenshots; CI's Unity jobs skip without a license)

@@ -27,7 +27,8 @@ namespace OpenFifa.Editor
     ///   -ipadMarketingVersion 0.1.0   [IPAD_MARKETING_VERSION] CFBundleShortVersionString; default: PlayerSettings
     ///   -ipadBundleId com.x.y         [IPAD_BUNDLE_ID]     default com.tshrjn.openfootball (ios-factory convention)
     ///   -appleTeamId ABCDE12345       [APPLE_TEAM_ID]      written as DEVELOPMENT_TEAM; may also be passed to xcodebuild
-    ///   -ipadRosterPacks include      [IPAD_ROSTER_PACKS]  "exclude" removes StreamingAssets/Rosters/Packs from the export,
+    ///   -ipadRosterPacks include      [IPAD_ROSTER_PACKS]  "exclude" removes StreamingAssets/Rosters/Packs and the
+    ///                                                      commentary clips naming its players and clubs from the export,
     ///                                                      so the app ships only the fictional league (opd) and defaults to it
     ///   -iosDevices ipad              [IOS_DEVICES]        "universal" targets iPhone and iPad (UIDeviceFamily 1,2); default iPad only.
     ///                                                      Not wired into ipad.yml yet. Once an App Store version ships with iPhone
@@ -256,7 +257,19 @@ namespace OpenFifa.Editor
                     Debug.LogError("[IosBuild] " + error);
                     return false;
                 }
-                Debug.Log($"[IosBuild] {ctx.Kind}: removed {removed} league pack(s); the app ships only the fictional league");
+                var clips = RosterPackExport.StripPackNameClips(streamingAssets, out error);
+                if (clips < 0)
+                {
+                    Debug.LogError("[IosBuild] " + error);
+                    return false;
+                }
+                Debug.Log($"[IosBuild] {ctx.Kind}: removed {removed} league pack(s) and {clips} name clip(s) (index entry, file or both) " +
+                          "outside the fictional league; the app ships only the fictional league");
+            }
+            else
+            {
+                Debug.Log($"[IosBuild] {ctx.Kind}: real-league packs INCLUDED, not for public builds " +
+                          "(-ipadRosterPacks exclude removes them)");
             }
             return true;
         }
