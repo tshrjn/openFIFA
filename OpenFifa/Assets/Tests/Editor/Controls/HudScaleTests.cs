@@ -108,15 +108,18 @@ namespace OpenFifa.Tests.Editor
             }
         }
 
-        [Test]
-        public void Subtitle_IpadWithHomeIndicatorInset_StaysClearAndReadable()
+        // Real safe areas: the buttons sit inside it (TouchLayout.ForScreen) and it lifts the subtitle's band by the bottom inset.
+        [TestCase(2732, 2048, 264f, 0f, 40f, false, TestName = "Subtitle_Ipad13SafeArea_StaysClearAndReadable")]
+        [TestCase(2556, 1179, 460f, 177f, 63f, false, TestName = "Subtitle_Iphone16SafeArea_StaysClearAndReadable")]
+        [TestCase(2556, 1179, 460f, 177f, 63f, true, TestName = "Subtitle_Iphone16SafeAreaLeftHanded_StaysClearAndReadable")]
+        public void Subtitle_InSafeArea_StaysClearAndReadable(int w, int h, float dpi, float side, float bottom, bool leftHanded)
         {
-            // 20 pt home-indicator inset on a 4:3 iPad (1024 pt tall at 720 units) lifts the band by ~14 units.
-            float lift = 20f * 720f / 1024f;
-            var layout = TouchLayout.IPad4x3();
-            float w = HudScale.CentredWidthClearOfButtons(SubW, SubBottom + lift, SubTop + lift, 720f, layout, Gap);
-            Assert.Greater(w, 300f, "Subtitle collapsed");
-            AssertClear(w, 720f, layout, SubBottom + lift, SubTop + lift);
+            float canvasH = HudScale.ReferenceHeight(SinglePlayerHudCanvas.RefHeight, HudScale.ForScreen(w, h, dpi, true));
+            float lift = bottom / h * canvasH;
+            var layout = TouchLayout.ForScreen(w, h, side, bottom, w - 2f * side, h - bottom, leftHanded);
+            float width = HudScale.CentredWidthClearOfButtons(SubW, SubBottom + lift, SubTop + lift, canvasH, layout, Gap);
+            Assert.Greater(width, 400f, "Subtitle collapsed");
+            AssertClear(width, canvasH, layout, SubBottom + lift, SubTop + lift);
         }
 
         [Test]
