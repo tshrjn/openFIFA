@@ -56,9 +56,17 @@ namespace OpenFifa.Editor
             sb.AppendLine("clip, length_s, avgSpeed, stanceSpeed_mps, stepLength_m, rightStrikePhase, leanDeg");
             foreach (string name in Clips)
             {
-                AnimationClip clip = Find(FootballAnimationBuilder.Ual1Path, name) ?? Find(FootballAnimationBuilder.Ual2Path, name);
+                AnimationClip clip = AssetDatabase.LoadAssetAtPath<AnimationClip>($"{FootballAnimationBuilder.GeneratedDir}/Polished_{name}.anim")
+                    ?? Find(FootballAnimationBuilder.Ual1Path, name) ?? Find(FootballAnimationBuilder.Ual2Path, name);
                 if (clip == null) { sb.AppendLine($"{name}, missing"); continue; }
                 Result r = Measure(clip);
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}, {1:F3}, {2:F3}, {3:F3}, {4:F3}, {5:F3}, {6:F1}",
+                    r.Clip, r.Length, r.AverageSpeed, r.StanceSpeed, r.StepLength, r.RightStrikePhase, r.LeanDeg));
+            }
+            var backpedal = AssetDatabase.LoadAssetAtPath<AnimationClip>(FootballAnimationBuilder.GeneratedDir + "/Gen_Backpedal_Loop.anim");
+            if (backpedal != null)
+            {
+                Result r = Measure(backpedal);
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}, {1:F3}, {2:F3}, {3:F3}, {4:F3}, {5:F3}, {6:F1}",
                     r.Clip, r.Length, r.AverageSpeed, r.StanceSpeed, r.StepLength, r.RightStrikePhase, r.LeanDeg));
             }

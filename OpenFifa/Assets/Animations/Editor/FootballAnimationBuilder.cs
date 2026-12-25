@@ -873,7 +873,7 @@ namespace OpenFifa.Editor
             public readonly Animator Animator;
             public readonly float TargetFootY;
             public readonly float HumanScale;
-            private readonly Transform _lf, _rf, _lt, _rt, _hips, _chest, _head, _lh, _rh;
+            private readonly Transform _lf, _rf, _lt, _rt, _hips, _chest, _head, _rh;
 
             private AthleteGrounder(GameObject go, Animator anim, float targetFootY)
             {
@@ -888,7 +888,6 @@ namespace OpenFifa.Editor
                 _hips = anim.GetBoneTransform(HumanBodyBones.Hips);
                 _chest = anim.GetBoneTransform(HumanBodyBones.Chest);
                 _head = anim.GetBoneTransform(HumanBodyBones.Head);
-                _lh = anim.GetBoneTransform(HumanBodyBones.LeftHand);
                 _rh = anim.GetBoneTransform(HumanBodyBones.RightHand);
             }
 
@@ -1162,7 +1161,8 @@ namespace OpenFifa.Editor
             public void LogContactAccuracy(AnimationClip clip, ClipSpec spec)
             {
                 if (spec.ActionKind == AnimActionKind.None || spec.ContactTime <= 0.01f) return;
-                if (spec.ActionKind == AnimActionKind.GoalkeeperDive) return; // the driver adds the dive's roll and reach
+                if (spec.ActionKind == AnimActionKind.GoalkeeperDive || spec.ActionKind == AnimActionKind.GkDiveHigh ||
+                    spec.ActionKind == AnimActionKind.GkDiveLow) return; // the driver adds the dive's roll and reach
                 var profile = ActionClipLibrary.Default(spec.ActionKind);
                 Vector3 target = new Vector3(profile.ContactOffset.X, profile.ContactOffset.Y, profile.ContactOffset.Z);
                 if (target.sqrMagnitude < 1e-4f) return;
@@ -1185,11 +1185,6 @@ namespace OpenFifa.Editor
                     // Forehead is ~0.10m above and ~0.09m forward of head pivot
                     bonePos = _head.position + _head.up * 0.08f + _head.forward * 0.09f;
                     boneLabel = "Forehead";
-                }
-                else if (spec.ActionKind == AnimActionKind.GoalkeeperDive && _rh != null && _lh != null)
-                {
-                    bonePos = 0.5f * (_rh.position + _lh.position);
-                    boneLabel = "GlovesMid";
                 }
                 else if (spec.ActionKind == AnimActionKind.GoalkeeperThrow && _rh != null)
                 {
@@ -1282,7 +1277,7 @@ namespace OpenFifa.Editor
             public List<PoseKey> Keys = new List<PoseKey>();
 
             /// <summary>Jumps: apex time (s) and height, in RootT.y units (~m). Grounding pins the feet to the turf, so a
-            /// raised RootT.y key alone does not leave the ground.</summary>
+            /// raised RootT.y key alone does not leave the ground. Applied to GroundMode.BothFeet keys only.</summary>
             public readonly List<(float Apex, float Height)> Hops = new List<(float, float)>();
 
             /// <summary>Ballistic height above the grounded pose at time <paramref name="t"/>.</summary>
@@ -1569,8 +1564,8 @@ namespace OpenFifa.Editor
                 yield return t;
 
                 // 7: Goalkeeper Dive — lateral power-step -> two-hand reach -> tucked landing, authored UPRIGHT with grounded feet.
-                // PlayerAnimationDriver.ComputeDivePose owns the roll, lift and lateral launch of every dive state; a roll keyed
-                // here is added to it and turns the keeper upside down.
+                // PlayerAnimationDriver.ComputeDivePose adds the roll, lift and lateral launch (GoalkeeperDive: only beyond 0.85 m of
+                // reach); a roll keyed here comes on top of it and turns the keeper upside down.
                 ClipSpec g = Spec(AnimStateNames.GoalkeeperDive, "Gen_GkDive_R", AnimActionKind.GoalkeeperDive);
                 g.HandOpenOverride = 0.22f;
                 float gc = g.ContactTime, gl = g.Length;
@@ -1604,7 +1599,7 @@ namespace OpenFifa.Editor
                     SpFB, -0.20f, SpLR, 0.04f, Nod, -0.06f,
                     LShDU, 0.08f, LArmDU, 0.12f, LArmFB, -0.68f, LFore, -0.78f,
                     RShDU, 0.14f, RArmDU, 0.22f, RArmFB, -0.62f, RFore, -0.74f)));
-                // Chest tuck while the driver settles the body on the turf.
+                // Chest tuck; the driver has faded its roll out by contact + 0.70 s.
                 g.Keys.Add(new PoseKey(gc + (gl - gc) * 0.72f, P(
                     "RootT.x", 1.16f, "RootT.z", 0.08f,
                     LULfb, -0.46f, LULio, -0.38f, LLL, -0.70f,
