@@ -2,6 +2,7 @@
 using NUnit.Framework;
 using OpenFifa.Core;
 using OpenFifa.Gameplay.SinglePlayer;
+using OpenFifa.Gameplay.SinglePlayer.UI;
 
 namespace OpenFifa.Tests.Editor
 {
@@ -40,28 +41,33 @@ namespace OpenFifa.Tests.Editor
         public void BottomRow_OnPhone_Fits(int widthPx, int heightPx, float dpi, float sideInsetPx)
         {
             // Offside plate and nameplate sit bottom-left, the radar bottom-centre, all inside the safe area.
-            float canvasH = HudScale.ReferenceHeight(SinglePlayerHudCanvas.RefHeight, HudScale.ForScreen(widthPx, heightPx, dpi, true));
+            float scale = HudScale.ForScreen(widthPx, heightPx, dpi, true);
+            float canvasH = HudScale.ReferenceHeight(SinglePlayerHudCanvas.RefHeight, scale);
             float safeW = canvasH * (widthPx - 2f * sideInsetPx) / heightPx;
-            float radarLeft = (safeW - SinglePlayerHudCanvas.RadarWidth) * 0.5f;
+            float radarLeft = (safeW - SinglePlayerHudCanvas.RadarWidth / scale) * 0.5f; // the radar keeps its design size on screen
             Assert.Greater(radarLeft, SinglePlayerHudCanvas.SideInset + SinglePlayerOffsideBanner.Width,
                 $"Offside plate overlaps the radar: safe area {safeW:F0}x{canvasH:F0}");
             Assert.Greater(radarLeft, SinglePlayerHudCanvas.SideInset + SinglePlayerHudCanvas.PanelWidth, "Nameplate overlaps the radar");
         }
 
-        // The broadcast overlay canvas is not enlarged, so its plates below the scorebug must move down with the scaled HUD.
+        // The broadcast overlay canvas is not enlarged, so its plates must move down with the scaled scorebug and advantage pill.
         [TestCase(1f)]
         [TestCase(1.2f)]
         [TestCase(HudScale.MaxScale)]
-        public void OverlayOffsetBelow_Scorebug_KeepsDesignedGap(float scale)
+        public void OverlayOffsetBelow_ScorebugAndAdvantagePill_StaysClear(float scale)
         {
-            const float design = 64f, bottom = SinglePlayerHudCanvas.ScorebugBottom;
-            float top = HudScale.OverlayOffsetBelow(design, bottom, scale);
-            Assert.AreEqual(design - bottom, top - bottom * scale, 1e-3f, $"Plate at {top:F1}, scorebug ends at {bottom * scale:F1}");
+            foreach (float bottom in new[] { SinglePlayerHudCanvas.ScorebugBottom, SinglePlayerHudCanvas.AdvantageBottom })
+            {
+                float top = HudScale.OverlayOffsetBelow(bottom, scale, EaFcBroadcastOverlays.BelowScorebugGap);
+                Assert.Greater(top, bottom * scale + 5f, $"Plate at {top:F1} covers the HUD element ending at {bottom * scale:F1}");
+            }
         }
 
-        [Test] public void OverlayOffsetBelow_Unscaled_IsDesignOffset() => Assert.AreEqual(64f, HudScale.OverlayOffsetBelow(64f, 53f, 1f), 0f);
+        [Test]
+        public void OverlayOffsetBelow_Unscaled_IsTheDesignPosition() => Assert.AreEqual(64f,
+            HudScale.OverlayOffsetBelow(SinglePlayerHudCanvas.ScorebugBottom, 1f, EaFcBroadcastOverlays.BelowScorebugGap), 1e-4f);
 
-        private const float SubBottom = SinglePlayerHudCanvas.BottomInset + SinglePlayerHudCanvas.RadarHeight + 6f;
+        private const float SubBottom = SinglePlayerHudCanvas.SubtitleBottom;
         private const float SubTop = SubBottom + SinglePlayerHudCanvas.SubtitleHeight, SubW = SinglePlayerHudCanvas.SubtitleWidth, Gap = 8f;
 
         private static void AssertClear(float width, float canvasH, TouchLayout layout, float bandBottom = SubBottom, float bandTop = SubTop)
@@ -93,7 +99,7 @@ namespace OpenFifa.Tests.Editor
         [Test]
         public void Subtitle_IpadAtDesignSize_StaysClearOfButtons()
         {
-            // At 720 units the 4:3 subtitle already clipped the Primary button's top edge (131 vs 138), so it narrows too.
+            // At 720 units the 4:3 subtitle already clipped the Primary button's top edge (131 vs 137), so it narrows too.
             foreach (var layout in new[] { TouchLayout.IPad4x3(), TouchLayout.IPad3x2() })
             {
                 float w = HudScale.CentredWidthClearOfButtons(SubW, SubBottom, SubTop, 720f, layout, Gap);

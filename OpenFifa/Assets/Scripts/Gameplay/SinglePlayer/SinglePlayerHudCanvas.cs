@@ -33,13 +33,24 @@ namespace OpenFifa.Gameplay.SinglePlayer
         /// <summary>How much larger than its 720-unit design the HUD is drawn (1 on iPad, desktop and external displays).</summary>
         public float Scale => RefHeight / _canvasRefHeight;
 
+        /// <summary>Lowest edge of what the top-left corner shows now (scorebug, or the advantage pill under it), from the top.</summary>
+        public float TopLeftBottom => _advantageShown ? AdvantageBottom : ScorebugBottom;
+
+        /// <summary>
+        /// Height at which a bottom-left plate clears the touch stick or buttons on that side (the design height when no
+        /// touch overlay is drawn over this canvas).
+        /// </summary>
+        public float LowerLeftBottom { get; private set; } = BottomInset + 8f;
+
         // Layout (canvas units).
         public const float ScorebugHeight = 34f, ScorebugTopInset = 16f, ScorebugFrame = 3f;
         /// <summary>Bottom edge of the scorebug's backing frame, from the top of the safe area.</summary>
         public const float ScorebugBottom = ScorebugTopInset + ScorebugHeight + ScorebugFrame;
+        // The advantage pill hangs below the scorebug.
+        public const float AdvantageDrop = 30f, AdvantageHeight = 22f, AdvantageBottom = ScorebugTopInset + ScorebugHeight + AdvantageDrop;
         public const float PanelWidth = 230f, PanelHeight = 46f, SideInset = 16f, BottomInset = 20f;
         public const float RadarWidth = 190f, RadarHeight = 105f, RadarOpacity = 0.65f;
-        public const float SubtitleHeight = 34f, SubtitleWidth = 520f;
+        public const float SubtitleHeight = 34f, SubtitleWidth = 520f, SubtitleBottom = BottomInset + RadarHeight + 6f;
 
         private SinglePlayerMatchController _c;
         private CanvasScaler _scaler;
@@ -217,7 +228,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         }
 
         /// <summary>
-        /// On small handheld screens (iPhone in landscape) shrink the reference height so the whole HUD draws larger.
+        /// On small handheld screens (iPhone in landscape) shrink the reference height so the HUD (all but the radar) draws larger.
         /// iPad and desktop keep the 720-unit design size. Re-run when the screen size or the canvas's display changes:
         /// ExternalDisplayManager can move this canvas to an external monitor, where the phone's size and DPI do not apply.
         /// </summary>
@@ -232,6 +243,16 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 : 1f;
             _canvasRefHeight = HudScale.ReferenceHeight(RefHeight, scale);
             _scaler.referenceResolution = new Vector2(1280f * _canvasRefHeight / RefHeight, _canvasRefHeight);
+            KeepRadarDesignSize();
+        }
+
+        /// <summary>
+        /// The radar has no text to make readable, and it fades whenever a player is behind it: enlarged, it would cover
+        /// more of the pitch and be faded for most of open play. So it keeps its 720-unit size on screen.
+        /// </summary>
+        private void KeepRadarDesignSize()
+        {
+            if (_radar != null) _radar.localScale = Vector3.one / Scale;
         }
 
         private void BuildScorebug(RectTransform root)
@@ -304,7 +325,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             _addedBadge.gameObject.SetActive(false);
 
             // Minimal Law 12 Advantage play-on pill tucked cleanly beneath the scorebug with an 8 px safe gap
-            _advantageBadge = Child(bug, "AdvantageBadge", new Vector2(0f, -30f), new Vector2(120f, 22f));
+            _advantageBadge = Child(bug, "AdvantageBadge", new Vector2(0f, -AdvantageDrop), new Vector2(120f, AdvantageHeight));
             var advBg = _advantageBadge.gameObject.AddComponent<Image>();
             advBg.sprite = EaFcTheme.ChamferFillSprite;
             advBg.type = Image.Type.Sliced;
@@ -426,6 +447,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private void BuildRadar(RectTransform root)
         {
             _radar = MakeRect(root, "Radar", new Vector2(0.5f, 0f), new Vector2(0f, BottomInset), new Vector2(RadarWidth, RadarHeight));
+            KeepRadarDesignSize();
             _radarGroup = _radar.gameObject.AddComponent<CanvasGroup>();
             _radarGroup.blocksRaycasts = false;
             _radarGroup.interactable = false;
@@ -475,7 +497,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
 
         private void BuildSubtitle(RectTransform root)
         {
-            _subtitle = MakeRect(root, "Subtitle", new Vector2(0.5f, 0f), new Vector2(0f, BottomInset + RadarHeight + 6f), new Vector2(SubtitleWidth, SubtitleHeight));
+            _subtitle = MakeRect(root, "Subtitle", new Vector2(0.5f, 0f), new Vector2(0f, SubtitleBottom), new Vector2(SubtitleWidth, SubtitleHeight));
             _subtitleGroup = _subtitle.gameObject.AddComponent<CanvasGroup>();
             _subtitleGroup.alpha = 0f;
             var back = Img(_subtitle, "Back", Vector2.zero, Vector2.zero, new Color(0.03f, 0.05f, 0.09f, 0.82f));
@@ -675,6 +697,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
                 }
             }
 
+            LowerLeftBottom = Canvas.targetDisplay == 0 ? leftY : BottomInset + 8f;
             if (_subtitle.sizeDelta.x != subtitleW) _subtitle.sizeDelta = new Vector2(subtitleW, SubtitleHeight);
 
             for (int side = 0; side < 2; side++)
@@ -934,7 +957,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             {
                 _radar.GetWorldCorners(_radarCorners);
                 float minX = _radarCorners[0].x, minY = _radarCorners[0].y, maxX = _radarCorners[2].x, maxY = _radarCorners[2].y;
-                float margin = HudRadarFade.MarginPx720 * Screen.height / _canvasRefHeight; // canvas units, so it grows with the radar
+                float margin = HudRadarFade.MarginPx720 * Screen.height / RefHeight;
                 if (rig.Ball != null)
                 {
                     Vector3 b = cam.WorldToScreenPoint(rig.Ball.position);

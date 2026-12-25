@@ -8,7 +8,7 @@ namespace OpenFifa.Core
     /// The HUD canvas is laid out for a 720-unit-tall screen. On an iPad in landscape (about 6 in tall) one canvas
     /// unit is about 1.1 pt, but on an iPhone in landscape (about 2.6 in tall, 375-430 pt) it drops to about 0.55 pt,
     /// so 11-unit HUD text renders at about 6 pt. Shrinking the canvas reference height by the returned factor
-    /// makes every HUD element that many times larger on screen.
+    /// makes every element on that canvas that many times larger on screen.
     /// </summary>
     public static class HudScale
     {
@@ -16,9 +16,9 @@ namespace OpenFifa.Core
         public const float FullSizeShortSideInches = 4.0f;
 
         /// <summary>
-        /// Upper bound. On a 16:9 phone (iPhone SE: 883 units wide at this scale) the bottom row still fits: the 324-unit
-        /// offside plate at x 16..340 stays clear of the centred 190-unit radar (x 347..537), and two 230-unit nameplates
-        /// fit either side of it. At 1.5 the canvas is 854 units wide and the offside plate overlaps the radar.
+        /// Upper bound. Takes 11-unit text on an iPhone 16 from about 6 pt to 8.7 pt. On a 16:9 phone (iPhone SE) the canvas is
+        /// then 883 units wide: the 324-unit offside plate (x 16..340) clears the centred radar, and the subtitle still has
+        /// about 435 units between the touch buttons. Every iPhone is 16:9 or wider.
         /// </summary>
         public const float MaxScale = 1.45f;
 
@@ -38,12 +38,10 @@ namespace OpenFifa.Core
         public static float ReferenceHeight(float baseHeight, float scale) => scale > 1f ? baseHeight / scale : baseHeight;
 
         /// <summary>
-        /// Top offset for something drawn on an unscaled overlay canvas just below a HUD element. Moves
-        /// <paramref name="designOffset"/> down by however much the element's bottom edge (HUD canvas units from the top)
-        /// grew at <paramref name="scale"/>, so the designed gap between the two is kept.
+        /// Top offset, on an unscaled overlay canvas, for a plate drawn <paramref name="gap"/> units below a HUD element
+        /// whose bottom edge is <paramref name="elementBottom"/> HUD canvas units from the top.
         /// </summary>
-        public static float OverlayOffsetBelow(float designOffset, float elementBottom, float scale) =>
-            designOffset + elementBottom * Math.Max(0f, scale - 1f);
+        public static float OverlayOffsetBelow(float elementBottom, float scale, float gap) => elementBottom * scale + gap;
 
         /// <summary>
         /// Width for a bar centred on the screen whose vertical band (canvas units from the screen's bottom edge) must not

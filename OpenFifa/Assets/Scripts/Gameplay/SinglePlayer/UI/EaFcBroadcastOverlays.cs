@@ -21,9 +21,11 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         private readonly SinglePlayerMatchController _c;
         private readonly RectTransform _root;
         private SinglePlayerHudCanvas _hud;
+        private SinglePlayerHudCanvas Hud => _hud != null ? _hud : _hud = _c.GetComponent<SinglePlayerHudCanvas>();
 
-        // Top offset of the goal splash and the tactic toast: just below the scorebug at its design size.
-        private const float BelowScorebugTop = 64f;
+        /// <summary>Space between the scorebug (or the advantage pill under it) and the goal splash / tactic toast.</summary>
+        public const float BelowScorebugGap = 11f;
+        private const float BelowScorebugTop = SinglePlayerHudCanvas.ScorebugBottom + BelowScorebugGap;
 
         // Matchday intro
         private RectTransform _introPlate;
@@ -315,13 +317,12 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         }
 
         /// <summary>
-        /// Keeps a top-anchored plate below the scorebug. This canvas is not enlarged on small phones but the HUD's is
+        /// Keeps a top-anchored plate below a HUD element (bottom edge in HUD units from the top). This canvas is not enlarged on small phones but the HUD's is
         /// (<see cref="SinglePlayerHudCanvas.Scale"/>), so at a fixed offset the plate would cover the scorebug's lower edge.
         /// </summary>
-        private void PlaceBelowScorebug(RectTransform plate)
+        private void PlaceBelow(RectTransform plate, float hudBottom)
         {
-            if (_hud == null) _hud = _c.GetComponent<SinglePlayerHudCanvas>();
-            float top = HudScale.OverlayOffsetBelow(BelowScorebugTop, SinglePlayerHudCanvas.ScorebugBottom, _hud != null ? _hud.Scale : 1f);
+            float top = HudScale.OverlayOffsetBelow(hudBottom, Hud != null ? Hud.Scale : 1f, BelowScorebugGap);
             var pos = new Vector2(plate.anchoredPosition.x, -top);
             if (plate.anchoredPosition != pos) plate.anchoredPosition = pos;
         }
@@ -344,7 +345,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
             float inEase = 1f - Mathf.Pow(1f - Mathf.Clamp01(elapsed / 0.12f), 3f);
             float outAlpha = Mathf.Clamp01(_goalTimer / 0.35f);
             float alpha = Mathf.Min(inEase, outAlpha);
-            PlaceBelowScorebug(_goalBanner);
+            PlaceBelow(_goalBanner, SinglePlayerHudCanvas.ScorebugBottom);
             _goalBannerGroup.alpha = alpha;
             _goalLowerGroup.alpha = alpha;
             _goalBanner.localScale = new Vector3(Mathf.Lerp(0.90f, 1f, inEase), 1f, 1f);
@@ -389,7 +390,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                 _tacticSub.text = "D-PAD QUICK TACTIC";
                 _tacticAccent.color = trap ? EaFcTheme.AccentCyan : EaFcTheme.AccentVolt;
             }
-            PlaceBelowScorebug(_tacticPlate);
+            PlaceBelow(_tacticPlate, Hud != null ? Hud.TopLeftBottom : SinglePlayerHudCanvas.ScorebugBottom);
             _tacticGroup.alpha = 1f;
         }
 

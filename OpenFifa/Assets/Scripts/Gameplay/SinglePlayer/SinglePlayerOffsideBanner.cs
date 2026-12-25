@@ -24,6 +24,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
         private static readonly Color AccentColor = EaFcTheme.AccentCrimson;
         private static readonly Color DetailColor = EaFcTheme.TextSecondary;
 
+        private SinglePlayerHudCanvas _hud;
         private RectTransform _plate;
         private CanvasGroup _group;
         private Image _chip;
@@ -112,7 +113,7 @@ namespace OpenFifa.Gameplay.SinglePlayer
             if (_plate == null) return;
             float eased = 1f - Mathf.Pow(1f - _progress, 3f);
             _plate.anchoredPosition = new Vector2(Mathf.Lerp(HiddenOffset, SinglePlayerHudCanvas.SideInset, eased),
-                SinglePlayerHudCanvas.BottomInset + 8f);
+                _hud != null ? _hud.LowerLeftBottom : SinglePlayerHudCanvas.BottomInset + 8f); // clear of the touch controls
             _group.alpha = eased;
         }
 
@@ -126,8 +127,8 @@ namespace OpenFifa.Gameplay.SinglePlayer
         {
             _font = EaFcTheme.LoadFont();
             RectTransform root = null;
-            var hud = GetComponent<SinglePlayerHudCanvas>();
-            if (hud != null && hud.SafeArea != null) root = hud.SafeArea.Root;
+            _hud = GetComponent<SinglePlayerHudCanvas>();
+            if (_hud != null && _hud.SafeArea != null) root = _hud.SafeArea.Root;
             if (root == null) root = BuildOwnCanvas();
 
             _plate = Rect(root, PlateName, Vector2.zero, new Vector2(HiddenOffset, SinglePlayerHudCanvas.BottomInset + 8f),
