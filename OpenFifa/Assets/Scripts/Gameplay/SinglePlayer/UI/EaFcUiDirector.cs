@@ -221,6 +221,9 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         public SafeAreaRoot InteractiveSafeArea { get; private set; }
         public SafeAreaRoot OverlaySafeArea { get; private set; }
 
+        /// <summary>Enlarges and scrolls the interactive screens on iPhone-size screens; a pass-through elsewhere.</summary>
+        public MenuScrollRoot MenuScroll { get; private set; }
+
         public string HomeKitSlot { get; private set; }
         public string AwayKitSlot { get; private set; }
 
@@ -317,14 +320,15 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
 
             InteractiveCanvas = EaFcTheme.CreateOverlayCanvas(transform, "OpenFootball UI Canvas", 30, true, out var iSafe);
             InteractiveSafeArea = iSafe;
+            MenuScroll = MenuScrollRoot.Create(InteractiveSafeArea.Root, InteractiveCanvas);
 
             OverlayCanvas = EaFcTheme.CreateOverlayCanvas(transform, "EA FC Broadcast Overlays", 15, false, out var oSafe);
             OverlaySafeArea = oSafe;
 
-            MainMenu = new EaFcMainMenuScreen(this, InteractiveSafeArea.Root);
-            SquadTactics = new EaFcSquadTacticsScreen(this, InteractiveSafeArea.Root);
-            SettingsScreen = new EaFcSettingsScreen(this, InteractiveSafeArea.Root);
-            MatchFlow = new EaFcMatchFlowScreens(this, InteractiveSafeArea.Root);
+            MainMenu = new EaFcMainMenuScreen(this, MenuScroll.Content);
+            SquadTactics = new EaFcSquadTacticsScreen(this, MenuScroll.Content);
+            SettingsScreen = new EaFcSettingsScreen(this, MenuScroll.Content);
+            MatchFlow = new EaFcMatchFlowScreens(this, MenuScroll.Content);
             Overlays = new EaFcBroadcastOverlays(Controller, OverlaySafeArea.Root);
 
             ExternalDisplayManager.Instance?.RequestRoute();
@@ -458,6 +462,7 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
         {
             if (!_built) EnsureBuilt();
             State = next;
+            MenuScroll.SetScrollable(next != EaFcScreenState.InMatch && next != EaFcScreenState.Replay);
             _subOpenedFromPause = openFromPause && (next == EaFcScreenState.SquadTactics || next == EaFcScreenState.Settings);
 
             MainMenu.SetVisible(next == EaFcScreenState.MainMenu);
