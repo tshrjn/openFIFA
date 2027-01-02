@@ -106,9 +106,13 @@ namespace OpenFifa.Gameplay.SinglePlayer.UI
                 _scaledFor = screen;
                 _safeFor = safe;
                 _scaledDisplay = display;
+                var sim = HandheldSimulation.Current; // review-only: -simHandheldDpi / -simSafeInsetX
+                float dpi = sim.Active ? sim.Dpi : UnityEngine.Device.Screen.dpi;
+                bool handheld = sim.Active || UnityEngine.Device.Application.isMobilePlatform;
+                float safeWidth = safe.width;
+                if (sim.Active) HandheldSimulation.SafeX(screen.x, sim.SafeInsetX, out _, out safeWidth);
                 Scale = display == 0
-                    ? MenuScale.ForScreen(screen.x, screen.y, UnityEngine.Device.Screen.dpi,
-                        UnityEngine.Device.Application.isMobilePlatform, safe.width)
+                    ? MenuScale.ForScreen(screen.x, screen.y, dpi, handheld, safeWidth)
                     : 1f;
                 if (_scaler != null)
                 {
