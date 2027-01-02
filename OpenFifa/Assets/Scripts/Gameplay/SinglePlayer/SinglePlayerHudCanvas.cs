@@ -239,8 +239,10 @@ namespace OpenFifa.Gameplay.SinglePlayer
             var screen = new Vector2Int(UnityEngine.Device.Screen.width, UnityEngine.Device.Screen.height);
             _scaledFor = screen;
             _scaledDisplay = Canvas.targetDisplay;
+            var sim = HandheldSimulation.Current; // review-only: -simHandheldDpi
             float scale = _scaledDisplay == 0
-                ? HudScale.ForScreen(screen.x, screen.y, UnityEngine.Device.Screen.dpi, UnityEngine.Device.Application.isMobilePlatform)
+                ? HudScale.ForScreen(screen.x, screen.y, sim.Active ? sim.Dpi : UnityEngine.Device.Screen.dpi,
+                    sim.Active || UnityEngine.Device.Application.isMobilePlatform)
                 : 1f;
             _canvasRefHeight = HudScale.ReferenceHeight(RefHeight, scale);
             _scaler.referenceResolution = new Vector2(1280f * _canvasRefHeight / RefHeight, _canvasRefHeight);
@@ -1143,6 +1145,12 @@ namespace OpenFifa.Gameplay.SinglePlayer
             var rt = (RectTransform)transform;
             if (Screen.width <= 0 || Screen.height <= 0) return;
             var area = _full ? new Rect(0f, 0f, Screen.width, Screen.height) : Screen.safeArea;
+            var sim = HandheldSimulation.Current; // review-only: -simSafeInsetX (notch insets in Xvfb captures)
+            if (!_full && sim.Active && sim.SafeInsetX > 0f)
+            {
+                HandheldSimulation.SafeX(Screen.width, sim.SafeInsetX, out float sx, out float sw);
+                area = new Rect(sx, area.yMin, sw, area.height);
+            }
             var screen = new Vector2Int(Screen.width, Screen.height);
             if (area == _applied && screen == _screen) return;
             _applied = area;

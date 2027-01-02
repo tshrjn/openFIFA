@@ -58,8 +58,11 @@ if [ "$BUILD" = 1 ]; then
 fi
 
 echo "[capture] recording ${SECONDS_TO_RECORD}s..."
-xvfb-run -a -s "-screen 0 1280x720x24" "$PLAYER" \
-  -screen-width 1280 -screen-height 720 -screen-fullscreen 0 \
+# CAPTURE_W / CAPTURE_H set the player resolution (default 1280x720), e.g. 2556x1179 with
+# "-- -spUiShowcase -simHandheldDpi 460 -simSafeInsetX 177" for an iPhone 16 layout review.
+CW="${CAPTURE_W:-1280}"; CH="${CAPTURE_H:-720}"
+xvfb-run -a -s "-screen 0 ${CW}x${CH}x24" "$PLAYER" \
+  -screen-width "$CW" -screen-height "$CH" -screen-fullscreen 0 \
   "${RUN_ARGS[@]}" "${EXTRA[@]}" -logFile "$OUT/player.log" || true
 
 N=$(find "$OUT/frames" -maxdepth 1 -name '*.png' | wc -l)
